@@ -341,7 +341,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     switch (screen) {
       case RoomScreen.error:
         return SessionErrorScreen(
-          onRetry: session.rejoin,
+          onRetry: widget.onReturnToPreJoin,
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:
@@ -349,7 +349,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
       case RoomScreen.disconnected:
         if (isInternetDisconnect || isTechnicalDisconnect) {
           return SessionErrorScreen(
-            onRetry: widget.onReturnToPreJoin ?? session.rejoin,
+            onRetry: widget.onReturnToPreJoin,
             error: disconnectionError,
           );
         }

@@ -622,10 +622,14 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         return PreJoinJoinOutcome.ignored;
       }
       if (result == SessionJoinResult.retryableFailure ||
-          result == SessionJoinResult.fatalFailure) {
+          (admissionRequest != null &&
+              result == SessionJoinResult.fatalFailure)) {
+        // Keep the cause so the join note can say what went wrong; a failed
+        // join otherwise leaves the user on the join card with no feedback.
         final failure = SessionJoinFailure(currentSession.lastJoinFailure);
+        if (admissionRequest != null) await sendFailureReceipt();
         await _resetAfterFailedJoin(currentSession, attempt, serverAdmission);
-        if (ref.mounted) state = state.copyWith(error: failure);
+        if (_isCurrent(attempt)) state = state.copyWith(error: failure);
         return PreJoinJoinOutcome.retryableFailure;
       }
 

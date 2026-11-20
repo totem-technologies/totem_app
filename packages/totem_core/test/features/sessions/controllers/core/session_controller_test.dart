@@ -21,8 +21,6 @@ import 'package:totem_core/core/services/api_service.dart';
 
 import 'package:totem_core/features/sessions/admission/server_participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
-import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
@@ -32,7 +30,6 @@ import '../../../../setup.dart';
 import '../../admission/server_participant_admission_test.dart'
     as admission_test;
 import '../../livekit_mocks.dart';
-import '../../transport/fake_session_transport.dart';
 
 SessionDetailSchema _createSessionEvent(String eventSlug) {
   return SessionDetailSchema(
@@ -164,7 +161,7 @@ class _CountingRoom implements Room {
   });
 
   final MockLocalParticipant participant;
-  final Object? prepareConnectionError;
+  final Error? prepareConnectionError;
 
   final bool emitConnectedOnConnect;
   final Completer<void>? disconnectGate;
@@ -209,8 +206,7 @@ class _CountingRoom implements Room {
   @override
   Future<void> prepareConnection(String url, String? token) async {
     prepareConnectionCount++;
-    if (prepareConnectionError case final Error error) throw error;
-    if (prepareConnectionError case final Exception error) throw error;
+    if (prepareConnectionError case final error?) throw error;
   }
 
   @override
@@ -293,6 +289,34 @@ class _RemoteParticipantWithPublications extends MockRemoteParticipant {
   @override
   List<RemoteTrackPublication<RemoteTrack>> getTrackPublications() {
     return publications;
+  }
+}
+
+class _DelayedInitializeSessionController extends SessionController {
+  final initializationStarted = Completer<void>();
+  final initializationGate = Completer<void>();
+  late Room initializedRoom;
+  int initializationCount = 0;
+  Error? initializationFailure;
+  RoomOptions? lastRoomOptions;
+
+  @override
+  Future<SessionTransport> initializeConnection({
+    required RoomOptions roomOptions,
+    required String url,
+    required String token,
+    SessionAttempt? attempt,
+  }) async {
+    initializationCount++;
+    lastRoomOptions = roomOptions;
+    if (!initializationStarted.isCompleted) {
+      initializationStarted.complete();
+    }
+    await initializationGate.future;
+    attempt?.requireCurrent();
+    if (initializationFailure case final failure?) throw failure;
+    room = initializedRoom;
+    return transport!;
   }
 }
 
@@ -1228,7 +1252,7 @@ void main() {
         );
         controller.room = _CountingRoom(
           MockLocalParticipant('me', 'Me'),
-          prepareConnectionError: timeout,
+          connectError: timeout,
         );
 
         await controller.rejoin();
@@ -1266,7 +1290,7 @@ void main() {
         );
         controller.room = _CountingRoom(
           MockLocalParticipant('me', 'Me'),
-          prepareConnectionError: timeout,
+          connectError: timeout,
         );
 
         check(
@@ -1311,10 +1335,7 @@ void main() {
           );
 
           check(
-            await controller.activateConnectedRoom(
-              room: room,
-              serverAdmission: _approvedAdmission(),
-            ),
+            await controller.activateConnectedRoom(room: room),
           ).equals(SessionJoinResult.retryableFailure);
           check(controller.lastJoinFailure).isA<StateError>();
 
@@ -1323,7 +1344,6 @@ void main() {
           check(
             await controller.activateConnectedRoom(
               room: _CountingRoom(localParticipant),
-              serverAdmission: _approvedAdmission(),
             ),
           ).equals(SessionJoinResult.success);
           check(controller.lastJoinFailure).isNull();
@@ -1916,12 +1936,8 @@ void main() {
         final localParticipant = MockLocalParticipant();
         when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
         final room = _CountingRoom(localParticipant);
-        final serverAdmission = _approvedAdmission();
         check(
-          await controller.activateConnectedRoom(
-            room: room,
-            serverAdmission: serverAdmission,
-          ),
+          await controller.activateConnectedRoom(room: room),
         ).equals(SessionJoinResult.success);
         await room.listener.trigger(const RoomReconnectingEvent());
         check(
@@ -1929,10 +1945,7 @@ void main() {
         ).equals(SessionRuntimePhase.reconnecting);
 
         check(
-          await controller.activateConnectedRoom(
-            room: room,
-            serverAdmission: serverAdmission,
-          ),
+          await controller.activateConnectedRoom(room: room),
         ).equals(SessionJoinResult.success);
 
         check(room.disconnectCount).equals(0);

@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
@@ -632,10 +631,10 @@ class SessionController extends _$SessionController {
   bool get _canPublishInitialMedia {
     if (!ref.mounted) return false;
     final admission = runtime.serverAdmission;
-    return (admission == null ||
-            (admission.status == AdmissionStatus.approved &&
-                admission.connection.isConnected &&
-                admission.connection.hasMediaPermissions)) &&
+    return admission != null &&
+        admission.status == AdmissionStatus.approved &&
+        admission.connection.isConnected &&
+        admission.connection.hasMediaPermissions &&
         state.roomState.status != RoomStatus.ended &&
         switch (state.connectionState) {
           RoomConnectionState.connecting ||
@@ -967,11 +966,10 @@ class SessionController extends _$SessionController {
     // A reconnecting room is still this session's live room; offering it
     // again would disconnect it.
     if (identical(this.room, room) &&
-        (runtime.isJoining ||
-            runtime.phase == SessionRuntimePhase.connected ||
+        (runtime.phase == SessionRuntimePhase.connected ||
             runtime.phase == SessionRuntimePhase.reconnecting)) {
       if (!identical(runtime.serverAdmission, serverAdmission) ||
-          (!runtime.isJoining && !_canPublishInitialMedia)) {
+          !_canPublishInitialMedia) {
         return _rejectAdmissionOffer(serverAdmission, joinMedia);
       }
       return runtime.join(

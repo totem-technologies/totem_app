@@ -798,42 +798,23 @@ void main() {
       },
     );
 
-    testWidgets('retry from disconnected returns to pre-join', (tester) async {
-      var preJoinCalls = 0;
-      await _pumpRoomScreenForResolvedScreen(
-        tester,
-        session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
-        screen: RoomScreen.disconnected,
-        connectionState: RoomConnectionState.disconnected,
-        disconnectReason: DisconnectReason.reconnectAttemptsExceeded,
-        onReturnToPreJoin: () async {
-          preJoinCalls++;
-        },
-      );
-
-      check(find.text('Try Joining Again').evaluate()).length.equals(1);
-      await tester.tap(find.text('Try Joining Again'));
-      await tester.pump();
-      check(preJoinCalls).equals(1);
-    });
-
     testWidgets(
       'retrying a connection error waits for joining before returning to the room',
       (tester) async {
-        final response = Completer<void>();
+        final response = Completer<SessionJoinResult>();
         final screenProvider =
             NotifierProvider<_RoomScreenOverrideNotifier, RoomScreen>(
               () => _RoomScreenOverrideNotifier(RoomScreen.error),
             );
         late ProviderContainer container;
-        var rejoinCalls = 0;
+        var joinCalls = 0;
         when(() => session.rejoin()).thenAnswer((_) async {
-          rejoinCalls++;
-          await response.future;
-          container.read(screenProvider.notifier).set(RoomScreen.listening);
+          joinCalls++;
+          final result = await response.future;
+          if (result == SessionJoinResult.success) {
+            container.read(screenProvider.notifier).set(RoomScreen.listening);
+          }
         });
-
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
@@ -845,13 +826,12 @@ void main() {
           tester.element(find.byType(VideoSessionScreen)),
           listen: false,
         );
-
         await tester.tap(find.text('Try Joining Again'));
         await tester.pump();
-        check(rejoinCalls).equals(1);
+        check(joinCalls).equals(1);
         check(container.read(screenProvider)).equals(RoomScreen.error);
         check(find.text('Try Joining Again').evaluate()).isEmpty();
-        response.complete();
+        response.complete(SessionJoinResult.success);
         await tester.pumpAndSettle();
         check(find.text('Try Joining Again').evaluate()).isEmpty();
         check(
@@ -861,6 +841,29 @@ void main() {
         await _unmountRoomScreen(tester);
       },
     );
+
+    for (final screen in [RoomScreen.error, RoomScreen.disconnected]) {
+      testWidgets('retry from $screen returns to pre-join', (tester) async {
+        var preJoinCalls = 0;
+        await _pumpRoomScreenForResolvedScreen(
+          tester,
+          session: session,
+          event: _createSessionEventWithElapsed(_testNow(tester)),
+          screen: screen,
+          connectionState: RoomConnectionState.disconnected,
+          disconnectReason: DisconnectReason.reconnectAttemptsExceeded,
+          onReturnToPreJoin: () async {
+            preJoinCalls++;
+          },
+        );
+
+        check(preJoinCalls).equals(0);
+        check(find.text('Try Joining Again').evaluate()).length.equals(1);
+        await tester.tap(find.text('Try Joining Again'));
+        await tester.pump();
+        check(preJoinCalls).equals(1);
+      });
+    }
 
     testWidgets('closes session sheets stacked above chat on disconnect', (
       tester,

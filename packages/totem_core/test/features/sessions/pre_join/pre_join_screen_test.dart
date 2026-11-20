@@ -375,21 +375,21 @@ class _SuccessfulSessionController extends SessionController {
   }
 }
 
-class _FailedJoinFlowController extends PreJoinFlowController {
-  _FailedJoinFlowController(this.cause);
-
-  final Object? cause;
+class _FailingSessionController extends SessionController {
+  static Object? cause;
 
   @override
-  PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState();
+  SessionRoomState build(SessionOptions options) => _sessionState;
 
   @override
-  Future<PreJoinJoinOutcome> requestJoin({
-    bool replaceExistingSession = false,
-  }) async {
-    state = state.copyWith(error: SessionJoinFailure(cause));
-    return PreJoinJoinOutcome.retryableFailure;
-  }
+  Object? get lastJoinFailure => cause;
+
+  @override
+  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
+      SessionJoinResult.retryableFailure;
+
+  @override
+  Future<bool> resetAfterFailedJoin() async => true;
 }
 
 class _PendingSessionController extends _SuccessfulSessionController {
@@ -508,6 +508,7 @@ void main() {
     bool alreadyPresent = false,
     bool successfulJoin = false,
     bool pendingJoin = false,
+    bool failingJoin = false,
     bool initiallyOffline = false,
     bool earlyParticipant = false,
     bool waitingForAdmission = false,
@@ -611,10 +612,15 @@ void main() {
             sessionControllerProvider(
               _options,
             ).overrideWith(_SuccessfulSessionController.new),
-          if (pendingJoin)
+          if (failingJoin)
+            sessionControllerProvider(
+              _options,
+            ).overrideWith(_FailingSessionController.new),
+          if (pendingJoin) ...[
             sessionControllerProvider(
               _options,
             ).overrideWith(_PendingSessionController.new),
+          ],
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
@@ -625,25 +631,6 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-  }
-
-  Future<void> approveAdmission(WidgetTester tester) async {
-    for (var i = 0; i < 3; i++) {
-      await tester.pump();
-    }
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(PreJoinScreen)),
-    );
-    final flow =
-        container.read(preJoinFlowControllerProvider(_slug).notifier)
-            as _ServerFlow;
-
-    flow.repository.approved = true;
-    flow.connection.events.add(ServerAdmissionConnectionEvent.notification);
-    await tester.runAsync(() async {
-      await pumpEventQueue();
-    });
-    await tester.pump();
   }
 
   for (final (label, cause, note) in <(String, Object?, String)>[
@@ -669,14 +656,14 @@ void main() {
     ),
   ]) {
     testWidgets('explains a failed join caused by $label', (tester) async {
-      await pumpScreen(
-        tester,
-        flowController: () => _FailedJoinFlowController(cause),
-      );
+      _FailingSessionController.cause = cause;
+      addTearDown(() => _FailingSessionController.cause = null);
+      await pumpScreen(tester, failingJoin: true);
 
       await tester
           .widget<ActionSliderButton>(find.byType(ActionSliderButton))
           .onActionCompleted();
+      await tester.pump();
       await tester.pump();
 
       check(find.textContaining(note).evaluate()).length.equals(1);
@@ -687,6 +674,25 @@ void main() {
             .enabled,
       ).isTrue();
     });
+  }
+
+  Future<void> approveAdmission(WidgetTester tester) async {
+    for (var i = 0; i < 3; i++) {
+      await tester.pump();
+    }
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PreJoinScreen)),
+    );
+    final flow =
+        container.read(preJoinFlowControllerProvider(_slug).notifier)
+            as _ServerFlow;
+
+    flow.repository.approved = true;
+    flow.connection.events.add(ServerAdmissionConnectionEvent.notification);
+    await tester.runAsync(() async {
+      await pumpEventQueue();
+    });
+    await tester.pump();
   }
 
   for (final isKeeper in [true, false]) {
