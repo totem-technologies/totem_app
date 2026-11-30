@@ -1,7 +1,7 @@
 name: totem_core
 description: "Guided introspection groups."
 publish_to: "none"
-version: 0.0.97+97
+version: 0.0.99+99
 environment:
   sdk: ^3.12.2
 resolution: workspace
@@ -30,6 +30,7 @@ dependencies:
   cached_network_image: ^4.0.0
   connectivity_plus: ^7.0.0
   uuid: ^4.5.1
+  http: ^1.6.0
   degenerate_dio: ^0.5.0
   degenerate_runtime: ^0.5.0
 

@@ -192,9 +192,10 @@ class _ResettableSessionController extends _SuccessfulSessionController {
   Completer<void>? resetGate;
 
   @override
-  Future<void> resetAfterFailedJoin() async {
+  Future<bool> resetAfterFailedJoin() async {
     resets++;
     await resetGate?.future;
+    return true;
   }
 }
 

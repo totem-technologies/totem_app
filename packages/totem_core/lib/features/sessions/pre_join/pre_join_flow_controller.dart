@@ -623,12 +623,9 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       }
       if (result == SessionJoinResult.retryableFailure ||
           result == SessionJoinResult.fatalFailure) {
+        final failure = SessionJoinFailure(currentSession.lastJoinFailure);
         await _resetAfterFailedJoin(currentSession, attempt, serverAdmission);
-        if (_isCurrent(attempt) && result == SessionJoinResult.fatalFailure) {
-          state = state.copyWith(
-            error: StateError('Failed to join the approved session'),
-          );
-        }
+        if (ref.mounted) state = state.copyWith(error: failure);
         return PreJoinJoinOutcome.retryableFailure;
       }
 

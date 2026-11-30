@@ -4,6 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart'
     hide ConnectionState, SessionOptions;
@@ -374,6 +375,23 @@ class _SuccessfulSessionController extends SessionController {
   }
 }
 
+class _FailedJoinFlowController extends PreJoinFlowController {
+  _FailedJoinFlowController(this.cause);
+
+  final Object? cause;
+
+  @override
+  PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState();
+
+  @override
+  Future<PreJoinJoinOutcome> requestJoin({
+    bool replaceExistingSession = false,
+  }) async {
+    state = state.copyWith(error: SessionJoinFailure(cause));
+    return PreJoinJoinOutcome.retryableFailure;
+  }
+}
+
 class _PendingSessionController extends _SuccessfulSessionController {
   static Completer<SessionJoinResult>? joinCompleter;
 
@@ -593,11 +611,10 @@ void main() {
             sessionControllerProvider(
               _options,
             ).overrideWith(_SuccessfulSessionController.new),
-          if (pendingJoin) ...[
+          if (pendingJoin)
             sessionControllerProvider(
               _options,
             ).overrideWith(_PendingSessionController.new),
-          ],
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
@@ -627,6 +644,49 @@ void main() {
       await pumpEventQueue();
     });
     await tester.pump();
+  }
+
+  for (final (label, cause, note) in <(String, Object?, String)>[
+    (
+      'the camera or microphone',
+      TrackCreateException(),
+      "We couldn't start your camera or microphone.",
+    ),
+    (
+      'the connection',
+      ConnectException('timed out', reason: ConnectionErrorReason.Timeout),
+      'Check your connection and try again.',
+    ),
+    (
+      'an unreachable video server on web',
+      ClientException('Failed to fetch'),
+      'Check your connection and try again.',
+    ),
+    (
+      'an unknown cause',
+      null,
+      "We couldn't join the session. Please try again.",
+    ),
+  ]) {
+    testWidgets('explains a failed join caused by $label', (tester) async {
+      await pumpScreen(
+        tester,
+        flowController: () => _FailedJoinFlowController(cause),
+      );
+
+      await tester
+          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .onActionCompleted();
+      await tester.pump();
+
+      check(find.textContaining(note).evaluate()).length.equals(1);
+      check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
+      check(
+        tester
+            .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+            .enabled,
+      ).isTrue();
+    });
   }
 
   for (final isKeeper in [true, false]) {
