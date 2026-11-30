@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pinput/pinput.dart';
@@ -17,6 +18,9 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
+import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/router.dart';
 
 UserSchema _testUser({String? slug, String? name}) => UserSchema(
@@ -75,6 +79,15 @@ class _FakeMobileAuthController extends MobileAuthController {
       ),
     );
   }
+}
+
+class _LeavingSessionController extends SessionController {
+  _LeavingSessionController(this.onLeave);
+
+  final Future<void> Function() onLeave;
+
+  @override
+  Future<void> leave() => onLeave();
 }
 
 class _FakeUserProfileController extends UserProfileController {
@@ -145,6 +158,8 @@ Future<GoRouter> _pumpRouter(
   void Function(_FakeMobileAuthController authController)? onAuthController,
   void Function(AppTotemRouter router)? afterRouterCreation,
   List<Override> extraOverrides = const [],
+  Future<SessionDetailSchema>? sessionData,
+  SessionController? currentSession,
 }) async {
   final authController = _FakeMobileAuthController(authState);
   onAuthController?.call(authController);
@@ -163,6 +178,10 @@ Future<GoRouter> _pumpRouter(
           (ref) async => throw StateError('not part of this routing test'),
         ),
         ...extraOverrides,
+        if (sessionData != null)
+          sessionProvider('session-1').overrideWith((ref) => sessionData),
+        if (currentSession != null)
+          currentSessionProvider.overrideWith((ref) => currentSession),
       ],
       child: Consumer(
         builder: (context, ref, child) {
@@ -670,6 +689,88 @@ void main() {
       router.state.uri.queryParameters['next'],
     ).equals(RouteNames.spaceSession('garden', 'gathering'));
   });
+
+  testWidgets(
+    'rejoining the same session creates fresh pre-join state',
+    (tester) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        sessionData: Completer<SessionDetailSchema>().future,
+      );
+      router.go(RouteNames.session('session-1'));
+      await tester.pump();
+      await tester.pump();
+
+      final screen = find.byType(PreJoinScreen);
+      final previousState = tester.state(screen);
+      final operation = (TotemRouter.instance as AppTotemRouter).rejoinSession(
+        tester.element(screen),
+        'session-1',
+      );
+      await tester.pump();
+      await operation;
+      await tester.pump(const Duration(milliseconds: 500));
+
+      check(router.state.uri.path).equals(RouteNames.session('session-1'));
+      check(tester.widgetList(screen).length).equals(1);
+      check(identical(previousState, tester.state(screen))).equals(false);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    },
+    experimentalLeakTesting: LeakTesting.settings.withIgnored(
+      // auto_size_text 3.0.0 does not dispose TextPainters created while sizing.
+      classes: <String>['TextPainter'],
+    ),
+  );
+
+  testWidgets(
+    'rejoining waits for an active session to leave before navigating',
+    (tester) async {
+      final leave = Completer<void>();
+      var leaveCalled = false;
+      final currentSession = _LeavingSessionController(() {
+        leaveCalled = true;
+        return leave.future;
+      });
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        sessionData: Completer<SessionDetailSchema>().future,
+        currentSession: currentSession,
+      );
+      router.go(RouteNames.session('session-1'));
+      await tester.pump();
+      await tester.pump();
+
+      final screen = find.byType(PreJoinScreen);
+      final operation = (TotemRouter.instance as AppTotemRouter).rejoinSession(
+        tester.element(screen),
+        'session-1',
+      );
+      await tester.pump();
+      check(leaveCalled).equals(true);
+      leave.complete();
+      await operation;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      check(router.state.uri.path).equals(RouteNames.session('session-1'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    },
+    experimentalLeakTesting: LeakTesting.settings.withIgnored(
+      classes: <String>['TextPainter'],
+    ),
+  );
 
   testWidgets(
     'invalid participant deep links show a recoverable error screen',

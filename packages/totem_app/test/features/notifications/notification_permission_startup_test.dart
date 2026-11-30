@@ -82,12 +82,9 @@ class _BlankRouter extends AppTotemRouter {
 
   @override
   GoRouter createRouter(WidgetRef ref) => GoRouter(
-    navigatorKey: key,
+    navigatorKey: navigatorKey,
     routes: [GoRoute(path: '/', builder: (_, _) => const SizedBox.shrink())],
   );
-
-  @override
-  void setTabCloseConfirmationEnabled(bool enabled) {}
 }
 
 void main() {
