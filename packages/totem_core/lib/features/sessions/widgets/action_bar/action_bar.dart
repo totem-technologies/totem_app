@@ -379,11 +379,24 @@ class ActionBar extends StatelessWidget {
     return _ActionBarScope.of(context).gap;
   }
 
+  /// Width this bar needs for its current responsive metrics and child count.
+  static double widthFor(
+    BuildContext context,
+    BoxConstraints constraints,
+    int childCount,
+  ) {
+    return _resolveMetrics(
+      context,
+      constraints,
+      childCount,
+    ).widthFor(childCount);
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final metrics = _resolveMetrics(context, constraints);
+        final metrics = _resolveMetrics(context, constraints, children.length);
         final onLightBackground = _onLightBackground(context);
 
         return _ActionBarScope(
@@ -429,9 +442,10 @@ class ActionBar extends StatelessWidget {
   /// prefer comfortable. Either falls back to compact only when the
   /// *finite* constraint (or the screen width, when unbounded) cannot fit
   /// `children.length` via widthFor.
-  _ActionBarMetrics _resolveMetrics(
+  static _ActionBarMetrics _resolveMetrics(
     BuildContext context,
     BoxConstraints constraints,
+    int childCount,
   ) {
     final isPhone = ViewportResolver.getViewportKind(context).isSmall;
     final preferred = isPhone
@@ -441,7 +455,7 @@ class ActionBar extends StatelessWidget {
     final availableWidth = constraints.maxWidth.isFinite
         ? constraints.maxWidth
         : MediaQuery.sizeOf(context).width;
-    if (availableWidth < preferred.widthFor(children.length)) {
+    if (availableWidth < preferred.widthFor(childCount)) {
       return _ActionBarMetrics.compact;
     }
     return preferred;
@@ -683,44 +697,45 @@ class SessionActionBar extends ConsumerWidget {
     const chatButton = ActionBarChatButton();
     const moreButton = _ActionBarMoreButton();
 
+    Widget withAdmissionQueue(List<Widget> children) {
+      return SessionAdmissionQueueControl(
+        actionBarWidthFor: (context, constraints) =>
+            ActionBar.widthFor(context, constraints, children.length),
+        child: ActionBar(
+          key: SessionActionBar.actionBarKey,
+          children: children,
+        ),
+      );
+    }
+
     switch (currentScreen) {
       case RoomScreen.error:
       case RoomScreen.disconnected:
       case RoomScreen.loading:
         return const SizedBox.shrink();
       case RoomScreen.listening:
-        return SessionAdmissionQueueControl(
-          child: ActionBar(
-            key: SessionActionBar.actionBarKey,
-            children: [
-              microphoneButton,
-              cameraButton,
-              emojiBarButton,
-              chatButton,
-              moreButton,
-            ],
-          ),
-        );
+        return withAdmissionQueue([
+          microphoneButton,
+          cameraButton,
+          emojiBarButton,
+          chatButton,
+          moreButton,
+        ]);
       case RoomScreen.speaking:
       case RoomScreen.passing:
-        return SessionAdmissionQueueControl(
-          child: ActionBar(
-            key: SessionActionBar.actionBarKey,
-            children: [microphoneButton, cameraButton, chatButton, moreButton],
-          ),
-        );
+        return withAdmissionQueue([
+          microphoneButton,
+          cameraButton,
+          chatButton,
+          moreButton,
+        ]);
       case RoomScreen.receiving:
-        return SessionAdmissionQueueControl(
-          child: ActionBar(
-            key: SessionActionBar.actionBarKey,
-            children: [
-              if (currentUser?.isStaff == true) microphoneButton,
-              cameraButton,
-              chatButton,
-              moreButton,
-            ],
-          ),
-        );
+        return withAdmissionQueue([
+          if (currentUser?.isStaff == true) microphoneButton,
+          cameraButton,
+          chatButton,
+          moreButton,
+        ]);
     }
   }
 }

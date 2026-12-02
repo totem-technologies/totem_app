@@ -6,12 +6,12 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_panel.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_scope.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
+import 'package:totem_core/features/sessions/admission/session_waiting_queue_button.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 import 'package:totem_core/shared/widgets/responsive_modal.dart';
-import 'package:totem_core/shared/widgets/session_button_style.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 class SessionAdmissionOverlay extends ConsumerStatefulWidget {
@@ -90,27 +90,97 @@ class _SessionAdmissionOverlayState
 }
 
 const sessionAdmissionRouteName = 'session-admission';
+const _queueActionBarGap = 12.0;
+
+typedef ActionBarWidthResolver =
+    double Function(BuildContext context, BoxConstraints constraints);
 
 class SessionAdmissionQueueControl extends ConsumerWidget {
-  const SessionAdmissionQueueControl({this.child, super.key});
+  const SessionAdmissionQueueControl({
+    this.child,
+    this.actionBarWidthFor,
+    super.key,
+  });
 
   final Widget? child;
+  final ActionBarWidthResolver? actionBarWidthFor;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isKeeper = ref.watch(isCurrentUserKeeperProvider);
     final admission = SessionAdmissionScope.maybeOf(context);
-    if (admission == null || !admission.enabled && admission.requests.isEmpty) {
+    if (!isKeeper ||
+        admission == null ||
+        !admission.enabled && admission.requests.isEmpty) {
       return child ?? const SizedBox.shrink();
     }
-    final button = OutlinedButton.icon(
+
+    final count = admission.requests.length;
+    final label = 'Waiting to join ($count)';
+    final button = SessionWaitingQueueButton(
+      count: count,
+      label: label,
       onPressed: () => unawaited(_showSessionAdmission(context, ref)),
-      style: SessionButtonStyle.outlined(compact: true),
-      icon: const Icon(Icons.people_outline),
-      label: Text('Waiting to join (${admission.requests.length})'),
     );
-    return child == null
-        ? button
-        : Column(mainAxisSize: MainAxisSize.min, children: [button, child!]);
+    final actionBar = child;
+    if (actionBar == null) return button;
+
+    final panelOpen = ref.watch(
+      sessionPresentationProvider.select(
+        (presentation) => presentation.panel != SessionPanel.none,
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final media = MediaQuery.sizeOf(context).width;
+        final safeWidth = media - MediaQuery.viewPaddingOf(context).horizontal;
+        final availableWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : safeWidth;
+        final actionBarConstraints = constraints.maxWidth.isFinite
+            ? constraints
+            : BoxConstraints(maxWidth: safeWidth);
+        final buttonWidth = SessionWaitingQueueButton.preferredWidth(
+          context,
+          label: label,
+        );
+        final actionBarWidth = actionBarWidthFor?.call(
+          context,
+          actionBarConstraints,
+        );
+        final panelObstruction = panelOpen
+            ? sessionSidePanelWidth + sessionSidePanelInset
+            : 0.0;
+        final fitsBesideBar =
+            actionBarWidth != null &&
+            availableWidth >=
+                actionBarWidth +
+                    2 * (buttonWidth + _queueActionBarGap + panelObstruction);
+
+        if (!fitsBesideBar) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: _queueActionBarGap,
+            children: [button, actionBar],
+          );
+        }
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          textDirection: TextDirection.ltr,
+          children: [
+            SizedBox(width: buttonWidth + _queueActionBarGap),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: availableWidth),
+              child: actionBar,
+            ),
+            const SizedBox(width: _queueActionBarGap),
+            button,
+          ],
+        );
+      },
+    );
   }
 }
 
