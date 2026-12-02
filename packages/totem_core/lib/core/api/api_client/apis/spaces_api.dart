@@ -12,7 +12,7 @@ import '../models/session_feedback_schema.dart';
 import '../models/session_prompts_schema.dart';
 import '../models/session_prompts_stale_revision_schema.dart';
 import '../models/session_prompts_update_schema.dart';
-import '../models/space_schema2.dart';
+import '../models/space_schema.dart';
 import '../models/summary_spaces_schema.dart';
 
 /// SpacesApi operations.
@@ -80,7 +80,7 @@ final class SpacesApi with ApiExecutor {
   /// List Subscriptions
   ///
   /// `GET /api/mobile/protected/spaces/subscribe`
-  Future<ApiResult<List<SpaceSchema2>, Never>>
+  Future<ApiResult<List<SpaceSchema>, Never>>
   totemSpacesMobileApiListSubscriptions({RequestOptions? options}) async {
     final headers = <String, String>{...apiConfig.defaultHeaders};
 
@@ -96,7 +96,7 @@ final class SpacesApi with ApiExecutor {
       onSuccess: (response) {
         final json = jsonDecode(response.body);
         return (json as List<dynamic>)
-            .map((e) => SpaceSchema2.fromJson(e as Map<String, dynamic>))
+            .map((e) => SpaceSchema.fromJson(e as Map<String, dynamic>))
             .toList();
       },
     );

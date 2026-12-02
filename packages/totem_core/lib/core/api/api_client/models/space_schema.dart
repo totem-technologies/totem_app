@@ -4,8 +4,8 @@ import 'package:degenerate_runtime/degenerate_runtime.dart';
 import 'public_user_schema.dart';
 
 @immutable
-final class SpaceSchema2 {
-  const SpaceSchema2({
+final class SpaceSchema {
+  const SpaceSchema({
     required this.title,
     required this.dateCreated,
     required this.dateModified,
@@ -14,8 +14,8 @@ final class SpaceSchema2 {
     this.slug = const Omittable.absent(),
   });
 
-  factory SpaceSchema2.fromJson(Map<String, dynamic> json) {
-    return SpaceSchema2(
+  factory SpaceSchema.fromJson(Map<String, dynamic> json) {
+    return SpaceSchema(
       title: json['title'] as String,
       slug: json.containsKey('slug')
           ? Omittable(json['slug'] as String?)
@@ -62,7 +62,7 @@ final class SpaceSchema2 {
         json.containsKey('author');
   }
 
-  SpaceSchema2 copyWith({
+  SpaceSchema copyWith({
     String? title,
     Omittable<String?>? slug,
     DateTime? dateCreated,
@@ -70,7 +70,7 @@ final class SpaceSchema2 {
     String? subtitle,
     PublicUserSchema? author,
   }) {
-    return SpaceSchema2(
+    return SpaceSchema(
       title: title ?? this.title,
       slug: slug ?? this.slug,
       dateCreated: dateCreated ?? this.dateCreated,
@@ -83,7 +83,7 @@ final class SpaceSchema2 {
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
-        other is SpaceSchema2 &&
+        other is SpaceSchema &&
             title == other.title &&
             slug == other.slug &&
             dateCreated == other.dateCreated &&
@@ -106,6 +106,6 @@ final class SpaceSchema2 {
 
   @override
   String toString() {
-    return 'SpaceSchema2(title: $title, slug: $slug, dateCreated: $dateCreated, dateModified: $dateModified, subtitle: $subtitle, author: $author)';
+    return 'SpaceSchema(title: $title, slug: $slug, dateCreated: $dateCreated, dateModified: $dateModified, subtitle: $subtitle, author: $author)';
   }
 }

@@ -19,12 +19,12 @@ final class ClientSecurity {
     ),
   };
 
-  static final totemApiMobileApiRegisterFcmTokenRequirements =
+  static final totemApiMobileApiRegisterFcmFidRequirements =
       <ApiSecurityRequirement>[
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),
       ];
-  static final totemApiMobileApiUnregisterFcmTokenRequirements =
+  static final totemApiMobileApiUnregisterFcmFidRequirements =
       <ApiSecurityRequirement>[
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),
@@ -193,6 +193,32 @@ final class ClientSecurity {
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];
   static final totemRoomsApiRemoveRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiGetMyAdmissionRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final totemRoomsApiGetAdmissionRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiUpdateSettingsRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final totemRoomsApiDecideRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiCancelRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiSyncRequirements = <ApiSecurityRequirement>[
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];

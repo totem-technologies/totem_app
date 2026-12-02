@@ -25,7 +25,7 @@ final class RoomsApi with ApiExecutor {
 
   /// Submit a state transition event
   ///
-  /// All state mutations go through this endpoint. The server validates the transition, persists it, and broadcasts the new state to LiveKit.
+  /// All state mutations go through this endpoint. The server validates the transition, persists it, and broadcasts the new state to LiveKit. A ban can commit even if LiveKit removal returns an error. Fetch the state; if the participant is banned, retry POST /{session_slug}/remove/{participant_identity}?reason=ban rather than replaying the ban event.
   ///
   /// `POST /api/mobile/protected/rooms/{session_slug}/event`
   Future<ApiResult<RoomState, RoomErrorResponse>> totemRoomsApiPostEvent({
