@@ -47,6 +47,8 @@ SessionDisconnectedReason resolveDisconnectedReason({
     switch (removeReason) {
       case RemoveReason.ban:
         return SessionDisconnectedReason.banned;
+      case RemoveReason.declined:
+        return SessionDisconnectedReason.temporaryDecline;
       case RemoveReason.remove:
       default:
         return SessionDisconnectedReason.removed;
@@ -386,6 +388,10 @@ class _SessionDisconnectedViewState extends State<SessionDisconnectedView> {
     final (action, onPressed) = switch (reason) {
       SessionDisconnectedReason.movedToAnotherDevice => (
         _DisconnectedAction.rejoin,
+        widget.onRejoin,
+      ),
+      SessionDisconnectedReason.temporaryDecline => (
+        _DisconnectedAction.tryAgain,
         widget.onRejoin,
       ),
       _ => (_DisconnectedAction.upcomingSessions, onGoHome),
@@ -918,6 +924,7 @@ class _SessionHeader extends StatelessWidget {
       SessionDisconnectedReason.keeperAbsent => 'Session will be rescheduled',
       SessionDisconnectedReason.movedToAnotherDevice =>
         'Session moved to another device',
+      SessionDisconnectedReason.temporaryDecline => 'Entrance declined',
       SessionDisconnectedReason.removed =>
         "You've been removed from this session.",
       SessionDisconnectedReason.roomEmpty ||
@@ -974,6 +981,9 @@ class _SessionSubheader extends StatefulWidget {
       ],
     );
     return switch (reason) {
+      SessionDisconnectedReason.temporaryDecline => const TextSpan(
+        text: 'The Keeper declined your entrance.',
+      ),
       SessionDisconnectedReason.keeperAbsent => const TextSpan(
         text:
             'The session ended due to technical difficulties and couldn’t continue. We’ll notify you when it’s rescheduled.',
@@ -1181,6 +1191,7 @@ class _NextSessionsSection extends StatelessWidget {
 
 enum _DisconnectedAction {
   rejoin('Rejoin Here'),
+  tryAgain('Try again'),
   upcomingSessions('See all upcoming sessions');
 
   const _DisconnectedAction(this.label);
@@ -1260,7 +1271,8 @@ class _MediumStatusIcon extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: switch (reason) {
-          SessionDisconnectedReason.movedToAnotherDevice => AppTheme.mauve,
+          SessionDisconnectedReason.movedToAnotherDevice ||
+          SessionDisconnectedReason.temporaryDecline => AppTheme.mauve,
           SessionDisconnectedReason.keeperEnded => AppTheme.paleGreen,
           SessionDisconnectedReason.keeperAbsent => AppTheme.mauve,
           SessionDisconnectedReason.roomEmpty => AppTheme.mauve,
@@ -1272,7 +1284,8 @@ class _MediumStatusIcon extends StatelessWidget {
       alignment: AlignmentDirectional.center,
       child: TotemIcon(
         switch (reason) {
-          SessionDisconnectedReason.movedToAnotherDevice => TotemIcons.info,
+          SessionDisconnectedReason.movedToAnotherDevice ||
+          SessionDisconnectedReason.temporaryDecline => TotemIcons.info,
           SessionDisconnectedReason.keeperEnded => TotemIcons.checkmark,
           SessionDisconnectedReason.keeperAbsent => TotemIcons.clockCircle,
           SessionDisconnectedReason.roomEmpty => TotemIcons.seats,

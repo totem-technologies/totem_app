@@ -89,6 +89,9 @@ enum SessionDisconnectedReason {
   /// The user was banned from the session by the keeper.
   banned,
 
+  /// The user was temporarily declined from the waiting room.
+  temporaryDecline,
+
   /// The user was disconnected for an unknown reason.
   other,
 }
@@ -622,11 +625,11 @@ class SessionController extends _$SessionController {
         return;
       }
       if (!state.removed) {
-        markParticipantRemoved(
-          view.reason.value == 'banned'
-              ? RemoveReason.ban
-              : RemoveReason.remove,
-        );
+        markParticipantRemoved(switch (view.reason.value) {
+          'banned' => RemoveReason.ban,
+          'declined' => RemoveReason.declined,
+          _ => RemoveReason.remove,
+        });
       }
       // leave() already reports teardown failures.
       unawaited(leave().catchError((Object _, StackTrace _) {}));

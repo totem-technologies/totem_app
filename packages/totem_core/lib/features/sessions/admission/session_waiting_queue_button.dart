@@ -48,7 +48,7 @@ class SessionWaitingQueueButton extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: onPressed,
       style: SessionButtonStyle.outlined(
-        compact: true,
+        compact: false,
         backgroundColor: AppTheme.cream,
         foregroundColor: AppTheme.slate,
         side: BorderSide(

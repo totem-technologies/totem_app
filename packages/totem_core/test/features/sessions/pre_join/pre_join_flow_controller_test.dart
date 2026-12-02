@@ -388,6 +388,174 @@ void main() {
   );
 
   test(
+    'temporary decline releases the waiting-room connection as a retryable outcome',
+    () async {
+      final api = _AdmissionApi()..view = _waitingResponse.admission;
+      final factory = FakeSessionTransportFactory();
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _waitingResponse,
+        sessionController: _SuccessfulSessionController.new,
+        transportFactory: factory,
+        api: api,
+      );
+      addTearDown(container.dispose);
+      await _waitForMedia(container);
+      final provider = preJoinFlowControllerProvider(_slug);
+      final flow = container.read(provider.notifier);
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      final transport = factory.created.single;
+      await pumpEventQueue();
+
+      api.view = const AdmissionView(
+        state: AdmissionViewState.notWaiting,
+        reason: Omittable('declined'),
+      );
+      transport.emit(
+        TransportPacketReceived(
+          SessionTransportPacket(
+            bytes: Uint8List(0),
+            topic: sessionAdmissionV2Topic,
+          ),
+        ),
+      );
+      await pumpEventQueue();
+
+      check(
+        container.read(provider).admissionStatus,
+      ).equals(AdmissionStatus.declined);
+      check(container.read(provider).phase).equals(PreJoinFlowPhase.idle);
+      check(transport.underlyingDisposals).equals(1);
+      check(
+        api.requests.where((request) => request.method == 'DELETE'),
+      ).isEmpty();
+    },
+  );
+
+  test(
+    'a disconnect before its admission notification resolves the server outcome first',
+    () async {
+      final api = _AdmissionApi()..view = _waitingResponse.admission;
+      final factory = FakeSessionTransportFactory();
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _waitingResponse,
+        sessionController: _SuccessfulSessionController.new,
+        transportFactory: factory,
+        api: api,
+      );
+      addTearDown(container.dispose);
+      await _waitForMedia(container);
+      final provider = preJoinFlowControllerProvider(_slug);
+      final flow = container.read(provider.notifier);
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      final transport = factory.created.single;
+      await pumpEventQueue();
+
+      api.view = const AdmissionView(
+        state: AdmissionViewState.notWaiting,
+        reason: Omittable('declined'),
+      );
+      transport.emit(
+        const TransportConnectionChanged(
+          SessionTransportConnectionState.disconnected,
+          reason: SessionTransportDisconnectReason.participantRemoved,
+        ),
+      );
+      await pumpEventQueue();
+
+      check(
+        container.read(provider).admissionStatus,
+      ).equals(AdmissionStatus.declined);
+
+      check(transport.underlyingDisposals).equals(1);
+    },
+  );
+
+  test(
+    'a declined participant can re-enter with a fresh token and connection',
+    () async {
+      final api = _AdmissionApi()..view = _waitingResponse.admission;
+      final factory = FakeSessionTransportFactory();
+      var tokenRequests = 0;
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _waitingResponse,
+        getToken: () async {
+          tokenRequests++;
+          return JoinResponse(
+            token: 'token-$tokenRequests',
+            isAlreadyPresent: false,
+            admission: AdmissionView(
+              state: AdmissionViewState.waiting,
+              requestId: Omittable('request-$tokenRequests'),
+              reason: const Omittable('requires_reapproval'),
+            ),
+          );
+        },
+        sessionController: _SuccessfulSessionController.new,
+        transportFactory: factory,
+        api: api,
+      );
+      addTearDown(container.dispose);
+      await _waitForMedia(container);
+      final provider = preJoinFlowControllerProvider(_slug);
+      final flow = container.read(provider.notifier);
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      final first = factory.created.single;
+      await pumpEventQueue();
+
+      api.view = const AdmissionView(
+        state: AdmissionViewState.notWaiting,
+        reason: Omittable('declined'),
+      );
+      first.emit(
+        TransportPacketReceived(
+          SessionTransportPacket(
+            bytes: Uint8List(0),
+            topic: sessionAdmissionV2Topic,
+          ),
+        ),
+      );
+      await pumpEventQueue();
+      check(first.underlyingDisposals).equals(1);
+
+      api.view = const AdmissionView(
+        state: AdmissionViewState.waiting,
+        requestId: Omittable('request-2'),
+      );
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      final second = factory.created.last;
+      check(tokenRequests).equals(2);
+      check(second.lastConnectedToken).equals('token-2');
+      check(identical(second, first)).isFalse();
+      final joined = Completer<void>();
+      container.listen(provider, (_, state) {
+        if (state.phase == PreJoinFlowPhase.joined && !joined.isCompleted) {
+          joined.complete();
+        }
+      });
+
+      api.view = const AdmissionView(state: AdmissionViewState.admitted);
+      second.emit(
+        TransportPacketReceived(
+          SessionTransportPacket(
+            bytes: Uint8List(0),
+            topic: sessionAdmissionV2Topic,
+          ),
+        ),
+      );
+      await joined.future;
+
+      check(container.read(provider).phase).equals(PreJoinFlowPhase.joined);
+      check(
+        factory.created.map((t) => t.lastConnectedToken),
+      ).deepEquals(['token-1', 'token-2']);
+      check(_SuccessfulSessionController.receivedTransport).equals(second);
+    },
+  );
+
+  test(
     'explicit entry again gets a fresh token and waits for reapproval',
     () async {
       final api = _AdmissionApi()..view = _waitingResponse.admission;

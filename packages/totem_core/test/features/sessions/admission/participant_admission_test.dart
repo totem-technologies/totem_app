@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -9,6 +11,98 @@ import '../transport/fake_session_transport.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'temporary and permanent declines have distinct admission outcomes',
+    () async {
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.connected;
+      final temporary = ParticipantAdmission(
+        transport: transport,
+        view: const AdmissionView(
+          state: AdmissionViewState.notWaiting,
+          reason: Omittable('declined'),
+        ),
+        load: () async => const AdmissionView(state: AdmissionViewState.closed),
+        synchronize: () async {},
+      );
+      final permanent = ParticipantAdmission(
+        transport: transport,
+        view: const AdmissionView(
+          state: AdmissionViewState.blocked,
+          reason: Omittable('declined'),
+        ),
+        load: () async => const AdmissionView(state: AdmissionViewState.closed),
+        synchronize: () async {},
+      );
+
+      check(temporary.status).equals(AdmissionStatus.declined);
+      check(permanent.status).equals(AdmissionStatus.denied);
+
+      temporary.dispose();
+      permanent.dispose();
+      await transport.dispose();
+    },
+  );
+
+  testWidgets(
+    'a disconnect already present at startup resolves the server outcome',
+    (tester) async {
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.disconnected;
+      var loads = 0;
+      final admission = ParticipantAdmission(
+        transport: transport,
+        view: const AdmissionView(state: AdmissionViewState.waiting),
+        load: () async {
+          loads++;
+          return const AdmissionView(
+            state: AdmissionViewState.notWaiting,
+            reason: Omittable('declined'),
+          );
+        },
+        synchronize: () async {},
+      );
+
+      check(await admission.start()).equals(AdmissionStatus.declined);
+      check(loads).equals(1);
+      admission.dispose();
+      await transport.dispose();
+    },
+  );
+
+  testWidgets(
+    'a disconnect stays a network failure when the server still reports waiting',
+    (tester) async {
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.connected;
+      final initialLoad = Completer<AdmissionView>();
+      var loads = 0;
+      const waiting = AdmissionView(state: AdmissionViewState.waiting);
+      final admission = ParticipantAdmission(
+        transport: transport,
+        view: waiting,
+        load: () {
+          loads++;
+          return loads == 1 ? initialLoad.future : Future.value(waiting);
+        },
+        synchronize: () async {},
+      );
+      final result = admission.start();
+
+      transport.emit(
+        const TransportConnectionChanged(
+          SessionTransportConnectionState.disconnected,
+        ),
+      );
+      initialLoad.complete(waiting);
+
+      check(await result).equals(AdmissionStatus.failed);
+      check(loads).equals(2);
+      admission.dispose();
+      await transport.dispose();
+    },
+  );
 
   test(
     'admitted view waits for effective local permissions without reconnecting',

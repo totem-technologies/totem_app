@@ -385,6 +385,17 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     );
   }
 
+  Widget _buildTemporaryDecline() {
+    return RoomBackground(
+      status: RoomStatus.ended,
+      child: SessionDisconnectedView(
+        reason: SessionDisconnectedReason.temporaryDecline,
+        onGoHome: () => TotemRouter.instance.popOrHome(context),
+        onRejoin: () => unawaited(_requestJoin()),
+      ),
+    );
+  }
+
   Widget _buildErrorScreen(Object? error, {SessionDetailSchema? session}) {
     return RoomBackground(
       child: SessionErrorScreen(
@@ -459,8 +470,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     } else if (flow.error != null) {
       joinNote = flow.admissionStatus == AdmissionStatus.failed
           ? 'Waiting room connection was lost. Check your connection and try again.'
-          : flow.admissionStatus == AdmissionStatus.declined
-          ? 'The Keeper declined your request. You can request to join again.'
           : _joinFailureNote(flow.error);
     }
     void leaveWaiting() {
@@ -544,6 +553,9 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         widget.now().isBefore(
           session.start.subtract(const Duration(minutes: 10)),
         );
+    if (flow.admissionStatus == AdmissionStatus.declined) {
+      return _buildTemporaryDecline();
+    }
     if (isTerminalSessionJoinError(flow.error) ||
         flow.admissionStatus == AdmissionStatus.denied ||
         flow.admissionStatus == AdmissionStatus.expired ||

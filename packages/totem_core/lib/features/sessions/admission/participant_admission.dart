@@ -44,6 +44,7 @@ class ParticipantAdmission {
   bool _attendanceSynchronized = false;
   bool _approvedForEntry = false;
   bool _lossDelivered = false;
+  bool _resolvingDisconnect = false;
   ValueChanged<AdmissionView>? _onAccessLost;
   int _refreshFailures = 0;
   int _syncFailures = 0;
@@ -107,7 +108,7 @@ class ParticipantAdmission {
     );
     if (transport.connectionState ==
         SessionTransportConnectionState.disconnected) {
-      _entry.complete(AdmissionStatus.failed);
+      unawaited(_resolveDisconnect());
     } else {
       _evaluate();
       if (!_entry.isCompleted) refresh();
@@ -128,9 +129,9 @@ class ParticipantAdmission {
       case TransportConnectionChanged(
         state: SessionTransportConnectionState.disconnected,
       ):
-        if (!_entry.isCompleted) _entry.complete(AdmissionStatus.failed);
         _recovery?.cancel();
         _recovery = null;
+        if (!_entry.isCompleted) unawaited(_resolveDisconnect());
       case TransportMediaChanged() || TransportParticipantUpdated():
         final access = _hasAccess;
         if (access != _lastAccess) {
@@ -140,6 +141,23 @@ class ParticipantAdmission {
         }
       default:
         break;
+    }
+  }
+
+  Future<void> _resolveDisconnect() async {
+    if (_closed || _entry.isCompleted || _resolvingDisconnect) return;
+    _resolvingDisconnect = true;
+    try {
+      _view = await load();
+      if (_closed || _entry.isCompleted) return;
+      final outcome = status;
+      _entry.complete(
+        outcome == AdmissionStatus.pending ? AdmissionStatus.failed : outcome,
+      );
+    } catch (_) {
+      if (!_closed && !_entry.isCompleted) {
+        _entry.complete(AdmissionStatus.failed);
+      }
     }
   }
 
