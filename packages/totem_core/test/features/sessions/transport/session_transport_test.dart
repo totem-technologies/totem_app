@@ -96,6 +96,7 @@ void main() {
           isLocal: true,
           canPublish: true,
           canSubscribe: true,
+          canPublishData: true,
         ),
         participant,
       ]);
