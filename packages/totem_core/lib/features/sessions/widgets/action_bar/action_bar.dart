@@ -101,6 +101,8 @@ class _ActionBarMetrics {
         horizontalPadding * 2 +
         _pillBorderWidth * 2;
   }
+
+  double get height => buttonSize + 2 * verticalPadding + 2 * _pillBorderWidth;
 }
 
 class _ActionBarScope extends InheritedWidget {
@@ -390,6 +392,15 @@ class ActionBar extends StatelessWidget {
       constraints,
       childCount,
     ).widthFor(childCount);
+  }
+
+  /// Visible pill height for its current responsive metrics.
+  static double heightFor(
+    BuildContext context,
+    BoxConstraints constraints,
+    int childCount,
+  ) {
+    return _resolveMetrics(context, constraints, childCount).height;
   }
 
   @override
@@ -699,8 +710,8 @@ class SessionActionBar extends ConsumerWidget {
 
     Widget withAdmissionQueue(List<Widget> children) {
       return SessionAdmissionQueueControl(
-        actionBarWidthFor: (context, constraints) =>
-            ActionBar.widthFor(context, constraints, children.length),
+        actionBarHeightFor: (context, constraints) =>
+            ActionBar.heightFor(context, constraints, children.length),
         child: ActionBar(
           key: SessionActionBar.actionBarKey,
           children: children,

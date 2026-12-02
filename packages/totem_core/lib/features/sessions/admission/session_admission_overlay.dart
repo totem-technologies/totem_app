@@ -92,18 +92,18 @@ class _SessionAdmissionOverlayState
 const sessionAdmissionRouteName = 'session-admission';
 const _queueActionBarGap = 12.0;
 
-typedef ActionBarWidthResolver =
+typedef ActionBarHeightResolver =
     double Function(BuildContext context, BoxConstraints constraints);
 
 class SessionAdmissionQueueControl extends ConsumerWidget {
   const SessionAdmissionQueueControl({
     this.child,
-    this.actionBarWidthFor,
+    this.actionBarHeightFor,
     super.key,
   });
 
   final Widget? child;
-  final ActionBarWidthResolver? actionBarWidthFor;
+  final ActionBarHeightResolver? actionBarHeightFor;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -120,63 +120,42 @@ class SessionAdmissionQueueControl extends ConsumerWidget {
     final button = SessionWaitingQueueButton(
       count: count,
       label: label,
+      compact: true,
       onPressed: () => unawaited(_showSessionAdmission(context, ref)),
     );
     final actionBar = child;
     if (actionBar == null) return button;
 
-    final panelOpen = ref.watch(
-      sessionPresentationProvider.select(
-        (presentation) => presentation.panel != SessionPanel.none,
-      ),
-    );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final media = MediaQuery.sizeOf(context).width;
-        final safeWidth = media - MediaQuery.viewPaddingOf(context).horizontal;
+        final safeWidth =
+            MediaQuery.sizeOf(context).width -
+            MediaQuery.viewPaddingOf(context).horizontal;
         final availableWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : safeWidth;
         final actionBarConstraints = constraints.maxWidth.isFinite
             ? constraints
             : BoxConstraints(maxWidth: safeWidth);
-        final buttonWidth = SessionWaitingQueueButton.preferredWidth(
-          context,
-          label: label,
-        );
-        final actionBarWidth = actionBarWidthFor?.call(
+        final actionBarHeight = actionBarHeightFor?.call(
           context,
           actionBarConstraints,
         );
-        final panelObstruction = panelOpen
-            ? sessionSidePanelWidth + sessionSidePanelInset
-            : 0.0;
-        final fitsBesideBar =
-            actionBarWidth != null &&
-            availableWidth >=
-                actionBarWidth +
-                    2 * (buttonWidth + _queueActionBarGap + panelObstruction);
+        final queueButton = ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: availableWidth),
+          child: button,
+        );
 
-        if (!fitsBesideBar) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: _queueActionBarGap,
-            children: [button, actionBar],
-          );
-        }
-
-        return Row(
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
-          textDirection: TextDirection.ltr,
+          spacing: _queueActionBarGap,
           children: [
-            SizedBox(width: buttonWidth + _queueActionBarGap),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: availableWidth),
-              child: actionBar,
-            ),
-            const SizedBox(width: _queueActionBarGap),
-            button,
+            if (actionBarHeight == null)
+              queueButton
+            else
+              SizedBox(height: actionBarHeight * 0.8, child: queueButton),
+            actionBar,
           ],
         );
       },

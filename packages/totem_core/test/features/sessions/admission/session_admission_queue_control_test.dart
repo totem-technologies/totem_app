@@ -58,8 +58,8 @@ void main() {
                 onAdmitAll: () async => true,
                 child: Center(
                   child: SessionAdmissionQueueControl(
-                    actionBarWidthFor: (context, constraints) =>
-                        ActionBar.widthFor(context, constraints, 5),
+                    actionBarHeightFor: (context, constraints) =>
+                        ActionBar.heightFor(context, constraints, 5),
                     child: ActionBar(
                       key: actionBarKey,
                       children: [
@@ -88,7 +88,7 @@ void main() {
   }
 
   testWidgets(
-    'centers the action bar and places the queue beside it when it fits',
+    'centers the action bar with a proportionally sized queue above it',
     (tester) async {
       for (final scenario in [
         (size: const Size(1440, 900), count: 12345),
@@ -110,8 +110,14 @@ void main() {
           ),
         );
         check(bar.center.dx).equals(scenario.size.width / 2);
-        check(queue.left).equals(bar.right + 12);
-        check(queue.center.dy).equals(bar.center.dy);
+        check(queue.center.dx).equals(bar.center.dx);
+        check(queue.bottom).equals(bar.top - 12);
+        final actionBarHeight = ActionBar.heightFor(
+          tester.element(find.byKey(actionBarKey)),
+          BoxConstraints(maxWidth: scenario.size.width),
+          5,
+        );
+        check((queue.height - actionBarHeight * 0.8).abs() < 0.01).isTrue();
         check(tester.takeException()).isNull();
         await clearTree(tester);
       }
@@ -134,7 +140,7 @@ void main() {
   });
 
   testWidgets(
-    'keeps the queue above the action bar when horizontal space is insufficient',
+    'keeps the queue above across widths, text scaling, counts, and panels',
     (tester) async {
       for (final scenario in [
         (
@@ -153,6 +159,12 @@ void main() {
           size: const Size(900, 800),
           count: 123456,
           textScale: 2.0,
+          panelOpen: false,
+        ),
+        (
+          size: const Size(250, 844),
+          count: 1,
+          textScale: 1.0,
           panelOpen: false,
         ),
         (
@@ -182,6 +194,12 @@ void main() {
         check(bar.center.dx).equals(scenario.size.width / 2);
         check(queue.center.dx).equals(bar.center.dx);
         check(queue.bottom).equals(bar.top - 12);
+        final actionBarHeight = ActionBar.heightFor(
+          tester.element(find.byKey(actionBarKey)),
+          BoxConstraints(maxWidth: scenario.size.width),
+          5,
+        );
+        check((queue.height - actionBarHeight * 0.8).abs() < 0.01).isTrue();
         check(tester.takeException()).isNull();
         await clearTree(tester);
       }

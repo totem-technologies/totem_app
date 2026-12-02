@@ -924,7 +924,8 @@ class _SessionHeader extends StatelessWidget {
       SessionDisconnectedReason.keeperAbsent => 'Session will be rescheduled',
       SessionDisconnectedReason.movedToAnotherDevice =>
         'Session moved to another device',
-      SessionDisconnectedReason.temporaryDecline => 'Entrance declined',
+      SessionDisconnectedReason.temporaryDecline =>
+        'We’re sorry, the Keeper was unable to admit you to this session.',
       SessionDisconnectedReason.removed =>
         "You've been removed from this session.",
       SessionDisconnectedReason.roomEmpty ||
@@ -981,8 +982,21 @@ class _SessionSubheader extends StatefulWidget {
       ],
     );
     return switch (reason) {
-      SessionDisconnectedReason.temporaryDecline => const TextSpan(
-        text: 'The Keeper declined your entrance.',
+      SessionDisconnectedReason.temporaryDecline => TextSpan(
+        children: [
+          const TextSpan(
+            text: 'If you believe this was in error, please contact our ',
+          ),
+          TextSpan(
+            text: 'support team',
+            style: linkStyle,
+            recognizer: helpEmailRecognizer,
+          ),
+          const TextSpan(
+            text:
+                '.\nWe hope you’ll join us another time. You can sign up for an upcoming session or explore other Spaces.',
+          ),
+        ],
       ),
       SessionDisconnectedReason.keeperAbsent => const TextSpan(
         text:

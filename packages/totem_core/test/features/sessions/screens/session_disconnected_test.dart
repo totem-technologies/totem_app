@@ -664,7 +664,18 @@ void main() {
         );
 
         check(
-          find.text('The Keeper declined your entrance.').evaluate(),
+          find
+              .text(
+                'We’re sorry, the Keeper was unable to admit you to this session.',
+              )
+              .evaluate(),
+        ).isNotEmpty();
+        check(
+          find
+              .text(
+                'If you believe this was in error, please contact our support team.\nWe hope you’ll join us another time. You can sign up for an upcoming session or explore other Spaces.',
+              )
+              .evaluate(),
         ).isNotEmpty();
         check(find.text('Try again').evaluate()).isNotEmpty();
         check(seeAllSessions.evaluate()).isEmpty();

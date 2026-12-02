@@ -17,11 +17,13 @@ class SessionWaitingQueueButton extends StatelessWidget {
     super.key,
     this.label,
     this.onPressed,
+    this.compact = false,
   });
 
   final int count;
   final String? label;
   final VoidCallback? onPressed;
+  final bool compact;
 
   static double preferredWidth(BuildContext context, {required String label}) {
     final painter = TextPainter(
@@ -48,7 +50,7 @@ class SessionWaitingQueueButton extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: onPressed,
       style: SessionButtonStyle.outlined(
-        compact: false,
+        compact: compact,
         backgroundColor: AppTheme.cream,
         foregroundColor: AppTheme.slate,
         side: BorderSide(
@@ -59,8 +61,13 @@ class SessionWaitingQueueButton extends StatelessWidget {
         shape: const StadiumBorder(),
       ),
       icon: const Icon(Icons.people_outline, size: _buttonIconSize),
-      label: Text(
-        label ?? (count == 1 ? '1 person waiting' : '$count people waiting'),
+      label: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label ?? (count == 1 ? '1 person waiting' : '$count people waiting'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
     );
   }
