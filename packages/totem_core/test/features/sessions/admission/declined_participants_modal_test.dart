@@ -21,13 +21,9 @@ void main() {
     ) async {
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final guest = admissionParticipant(
-        'user-1',
-        name: 'User user-1',
-        state: 'permanently_declined',
-      );
+      final guest = admissionEntry('user-1', name: 'User user-1');
       final service = AdmissionUiService(
-        admissionSnapshot(participants: [guest]),
+        admissionSnapshot(permanentlyDeclined: [guest]),
       );
       addTearDown(service.dispose);
       final session = AdmissionUiSession(service);

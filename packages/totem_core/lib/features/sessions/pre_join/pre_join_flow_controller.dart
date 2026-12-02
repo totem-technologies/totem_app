@@ -4,16 +4,9 @@ import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' hide SessionOptions;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart'
-    show
-        AdmissionJoinState,
-        AdmissionJoinStatePermissions,
-        AdmissionJoinStateStatus,
-        ApiError,
-        ErrorCode,
-        ReadinessReason,
-        ReadinessState,
-        RoomErrorResponse;
+    show AdmissionViewState, JoinResponse;
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
@@ -34,12 +27,9 @@ part 'pre_join_flow_controller.g.dart';
 class PreJoinFlowController extends _$PreJoinFlowController {
   @override
   PreJoinFlowState build(String sessionSlug) {
-    ref.watch(joinOperationProvider(sessionSlug));
     ref.onDispose(() {
       _cancelRequested = true;
       ++_admissionAttempt;
-      _activationCancelled?.complete();
-      _activationCancelled = null;
       unawaited(() async {
         try {
           await _admissionSetup;
@@ -47,7 +37,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
           // The request handles setup errors; disposal still owns the room.
         } finally {
           try {
-            await _serverAdmission?.cancel();
+            await _cancelWaitingAdmission();
           } finally {
             await _cleanupAdmission();
           }
@@ -64,7 +54,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   Future<void>? _admissionCleanup;
   Future<PreJoinJoinOutcome>? _activeJoin;
   ServerParticipantAdmission? _sessionAdmission;
-  Completer<void>? _activationCancelled;
+
   bool _returningToPreJoin = false;
   bool _cancelRequested = false;
   int _admissionAttempt = 0;
@@ -111,30 +101,20 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       phase: PreJoinFlowPhase.joining,
       clearError: true,
       clearAdmissionStatus: true,
-      keeperAvailability: AdmissionKeeperAvailability.checking,
     );
     _cancelRequested = false;
     final attempt = ++_admissionAttempt;
     _admissionSetup = null;
-    var joinResponseReceived = false;
 
     try {
-      final operation = ref.read(joinOperationProvider(sessionSlug));
-      if (replaceExistingSession && !operation.fresh) {
-        operation.reset(fresh: true);
-      }
       final response = await ref.refresh(
         sessionTokenProvider(sessionSlug).future,
       );
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-      joinResponseReceived = true;
-      if (response.isAlreadyPresent &&
-          sessionSlug.isNotEmpty &&
-          !operation.fresh) {
+      if (response.isAlreadyPresent && !replaceExistingSession) {
         state = state.copyWith(phase: PreJoinFlowPhase.idle);
         return PreJoinJoinOutcome.confirmationRequired;
       }
-
       final readiness = await _currentJoinReadiness(attempt);
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
       if (readiness != JoinReadiness.ready) {
@@ -142,25 +122,13 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         return PreJoinJoinOutcome.microphoneNeeded;
       }
 
-      final serverState = response.admission.isPresent
-          ? response.admission.value
-          : null;
-      if (serverState == null ||
-          serverState.permissions.isUnknown ||
-          serverState.readiness.state.isUnknown ||
-          (serverState.readiness.reason.value?.isUnknown ?? false) ||
-          (serverState.status != AdmissionJoinStateStatus.pending &&
-              serverState.status != AdmissionJoinStateStatus.granting &&
-              serverState.status != AdmissionJoinStateStatus.admitted) ||
-          serverState.requestId.isEmpty ||
-          serverState.attemptId.isEmpty) {
+      final serverState = response.admission;
+      if (serverState.state.isUnknown ||
+          serverState.state == AdmissionViewState.blocked ||
+          serverState.state == AdmissionViewState.closed) {
         throw StateError('Server admission is unavailable or unsupported');
       }
-      _admissionSetup = _startServerAdmission(
-        response.token,
-        serverState,
-        attempt,
-      );
+      _admissionSetup = _startServerAdmission(response, attempt);
       await _admissionSetup;
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
       final admission = _serverAdmission;
@@ -178,36 +146,8 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       return PreJoinJoinOutcome.pending;
     } catch (caughtError, caughtStackTrace) {
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-      Object error = caughtError;
-      StackTrace stackTrace = caughtStackTrace;
-      final operation = ref.read(joinOperationProvider(sessionSlug));
-      if (!joinResponseReceived &&
-          !operation.fresh &&
-          error is ApiError &&
-          error.error is RoomErrorResponse &&
-          (error.error as RoomErrorResponse).code == ErrorCode.notJoinable &&
-          (error.error as RoomErrorResponse).detail.value ==
-              'invalid_attempt') {
-        try {
-          final snapshot = await ref
-              .read(participantAdmissionRepositoryProvider)
-              .me(sessionSlug: sessionSlug);
-          if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-          final readiness = snapshot.readiness;
-          final reason = readiness.reason.value;
-          if (readiness.state == ReadinessState.requiresNewAttempt &&
-              (reason == ReadinessReason.requestCancelled ||
-                  reason == ReadinessReason.requestExpired ||
-                  reason == ReadinessReason.requestFailed)) {
-            state = state.copyWith(phase: PreJoinFlowPhase.idle);
-            return PreJoinJoinOutcome.newAttemptConfirmationRequired;
-          }
-        } catch (refreshError, refreshStackTrace) {
-          if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-          error = refreshError;
-          stackTrace = refreshStackTrace;
-        }
-      }
+      final error = caughtError;
+      final stackTrace = caughtStackTrace;
       try {
         await _cleanupAdmission();
       } catch (cleanupError, cleanupStackTrace) {
@@ -252,36 +192,28 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   @visibleForTesting
   ServerParticipantAdmission createServerAdmission(
     Room room,
-    AdmissionJoinState initial,
+    JoinResponse initial,
   ) => ServerParticipantAdmission(
     repository: ref.read(participantAdmissionRepositoryProvider),
     sessionSlug: sessionSlug,
-    initial: initial,
     connection: LiveKitServerAdmissionConnection(room),
+    initial: initial,
     now: now,
   );
 
-  Future<void> _startServerAdmission(
-    String token,
-    AdmissionJoinState initial,
-    int attempt,
-  ) async {
+  Future<void> _startServerAdmission(JoinResponse initial, int attempt) async {
     if (!_isCurrent(attempt)) return;
+    final token = initial.token;
     final room = createAdmissionRoom();
     _admissionRoom = room;
     final admission = createServerAdmission(room, initial);
-    final pendingPhase =
-        initial.permissions == AdmissionJoinStatePermissions.waiting
-        ? PreJoinFlowPhase.pending
-        : PreJoinFlowPhase.joining;
     _serverAdmission = admission;
     _serverAdmissionSubscription = admission.changes.listen((status) {
       if (status == AdmissionStatus.pending) {
         if (_isCurrent(attempt)) {
           state = state.copyWith(
-            phase: pendingPhase,
+            phase: PreJoinFlowPhase.pending,
             admissionStatus: status,
-            keeperAvailability: admission.keeperAvailability,
           );
         }
       } else {
@@ -301,9 +233,8 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     await admission.start();
     if (_isCurrent(attempt) && admission.status == AdmissionStatus.pending) {
       state = state.copyWith(
-        phase: pendingPhase,
+        phase: PreJoinFlowPhase.pending,
         admissionStatus: AdmissionStatus.pending,
-        keeperAvailability: admission.keeperAvailability,
       );
     }
   }
@@ -331,8 +262,6 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         state = state.copyWith(
           phase: PreJoinFlowPhase.joining,
           admissionStatus: status,
-          isReturningParticipant: admission.isReturningParticipant,
-          sessionStartedAtAdmission: admission.sessionStartedAtAdmission,
         );
         await _serverAdmissionSubscription?.cancel();
         if (!_isCurrent(attempt) || !identical(_serverAdmission, admission)) {
@@ -422,6 +351,20 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     }
   }
 
+  Future<void> _cancelWaitingAdmission() async {
+    final admission = _serverAdmission;
+    if (admission?.snapshot?.state == AdmissionViewState.waiting) {
+      await admission!.cancel();
+    }
+  }
+
+  Future<void> refreshAdmission() async {
+    final admission = _serverAdmission;
+    if (state.phase == PreJoinFlowPhase.pending && admission != null) {
+      await admission.refresh();
+    }
+  }
+
   Future<void> cancelAdmission() async {
     if (state.phase == PreJoinFlowPhase.joined ||
         (state.phase == PreJoinFlowPhase.idle &&
@@ -430,16 +373,13 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       return;
     }
     _cancelRequested = true;
-    ref.read(joinOperationProvider(sessionSlug)).reset();
     final attempt = ++_admissionAttempt;
-    _activationCancelled?.complete();
-    _activationCancelled = null;
     final setup = _admissionSetup;
     try {
       await _activeJoin;
       try {
         await setup;
-        if (attempt == _admissionAttempt) await _serverAdmission?.cancel();
+        if (attempt == _admissionAttempt) await _cancelWaitingAdmission();
       } finally {
         if (attempt == _admissionAttempt) await _cleanupAdmission();
       }
@@ -553,12 +493,9 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       // Precache before transferring preview tracks so failure is retryable.
       await ref.read(sessionProvider(sessionSlug).future);
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-
-      // Permissions or the preview may have changed while waiting for the Keeper.
       final readiness = await _currentJoinReadiness(attempt);
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
       if (readiness != JoinReadiness.ready) {
-        if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
         state = state.copyWith(
           phase: PreJoinFlowPhase.idle,
           error: StateError(
@@ -605,82 +542,23 @@ class PreJoinFlowController extends _$PreJoinFlowController {
 
       joinStarted = true;
       roomTransferred = true;
-      final activationTrace = developer.TimelineTask()
-        ..start('session_admission_room_activation');
-      final SessionJoinResult result;
-      try {
-        result = await currentSession.activateConnectedRoom(
-          room: admissionRoom,
-          joinMedia: joinMedia,
-          serverAdmission: serverAdmission,
-        );
-      } finally {
-        activationTrace.finish();
-      }
+      final result = await currentSession.activateConnectedRoom(
+        room: admissionRoom,
+        joinMedia: joinMedia,
+        serverAdmission: serverAdmission,
+      );
       if (!_isCurrent(attempt)) {
         await _resetAfterFailedJoin(currentSession, attempt, serverAdmission);
         return PreJoinJoinOutcome.ignored;
       }
       if (result == SessionJoinResult.retryableFailure ||
-          (admissionRequest != null &&
-              result == SessionJoinResult.fatalFailure)) {
-        // Keep the cause so the join note can say what went wrong; a failed
-        // join otherwise leaves the user on the join card with no feedback.
+          result == SessionJoinResult.fatalFailure) {
         final failure = SessionJoinFailure(currentSession.lastJoinFailure);
-        if (admissionRequest != null) await sendFailureReceipt();
         await _resetAfterFailedJoin(currentSession, attempt, serverAdmission);
         if (_isCurrent(attempt)) state = state.copyWith(error: failure);
         return PreJoinJoinOutcome.retryableFailure;
       }
 
-      if (!identical(currentSession.runtime.serverAdmission, serverAdmission)) {
-        throw StateError('Session admission was superseded');
-      }
-      final cancelled = Completer<void>();
-      _activationCancelled = cancelled;
-      final changes = StreamIterator<AdmissionStatus>(serverAdmission.changes);
-      try {
-        while (_isCurrent(attempt)) {
-          try {
-            await Future.any<void>([
-              serverAdmission.activate(),
-              cancelled.future,
-            ]);
-            if (!_isCurrent(attempt)) break;
-            if (serverAdmission.status == AdmissionStatus.approved) break;
-            throw StateError('Admission is no longer authorized');
-          } catch (error) {
-            if (!_isCurrent(attempt)) break;
-            if (serverAdmission.status != AdmissionStatus.pending) rethrow;
-            state = state.copyWith(
-              phase: PreJoinFlowPhase.pending,
-              admissionStatus: AdmissionStatus.pending,
-              error: serverAdmission.error ?? error,
-            );
-            // Admission retries in the background; wait for reconfirmation and
-            // join its in-flight receipt rather than transferring media again.
-            while (_isCurrent(attempt)) {
-              final hasNext = await Future.any<bool>([
-                changes.moveNext(),
-                cancelled.future.then((_) => false),
-              ]);
-              if (!_isCurrent(attempt)) break;
-              if (!hasNext) throw StateError('Admission connection closed');
-              final status = changes.current;
-              if (status == AdmissionStatus.approved) break;
-              if (status != AdmissionStatus.pending) {
-                state = state.copyWith(admissionStatus: status);
-                throw StateError('Admission is no longer authorized');
-              }
-            }
-          }
-        }
-      } finally {
-        if (identical(_activationCancelled, cancelled)) {
-          _activationCancelled = null;
-        }
-        await changes.cancel();
-      }
       if (!_isCurrent(attempt)) {
         await _resetAfterFailedJoin(currentSession, attempt, serverAdmission);
         return PreJoinJoinOutcome.ignored;

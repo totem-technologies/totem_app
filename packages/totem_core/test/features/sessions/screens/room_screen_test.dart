@@ -965,6 +965,7 @@ void main() {
         screen: RoomScreen.disconnected,
         connectionState: RoomConnectionState.disconnected,
         disconnectReason: DisconnectReason.reconnectAttemptsExceeded,
+        onReturnToPreJoin: () async {},
       );
 
       check(
@@ -1002,6 +1003,7 @@ void main() {
         ),
         screen: RoomScreen.error,
         connectionState: RoomConnectionState.error,
+        onReturnToPreJoin: () async {},
         extraOverrides: [
           sessionErrorProvider.overrideWith((ref) => error),
           isOfflineProvider.overrideWith((ref) => Stream.value(false)),
@@ -1041,6 +1043,7 @@ void main() {
           screen: RoomScreen.disconnected,
           connectionState: RoomConnectionState.disconnected,
           disconnectReason: reason,
+          onReturnToPreJoin: () async {},
           extraOverrides: [
             isOfflineProvider.overrideWith((ref) => Stream.value(false)),
           ],

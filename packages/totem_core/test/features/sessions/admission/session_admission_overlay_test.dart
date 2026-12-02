@@ -17,8 +17,8 @@ void main() {
   testWidgets('scope follows server snapshots and forwards keeper commands', (
     tester,
   ) async {
-    final alice = admissionParticipant('alice', name: 'Alice');
-    final bob = admissionParticipant('bob', name: 'Bob');
+    final alice = admissionEntry('alice', name: 'Alice');
+    final bob = admissionEntry('bob', name: 'Bob');
     final service = AdmissionUiService(
       admissionSnapshot(waiting: [alice, bob]),
     );
@@ -47,9 +47,10 @@ void main() {
     check(find.text('2 waiting').evaluate()).length.equals(1);
     await scope!.onDecision(alice, true);
     await scope!.onDeclinePermanently(bob);
-    check(
-      service.decisions,
-    ).deepEquals([(alice, true, false), (bob, false, true)]);
+    check(service.decisions).deepEquals([
+      (alice, AdmissionDecisionInputDecision.approve),
+      (bob, AdmissionDecisionInputDecision.permanentlyDecline),
+    ]);
     check(await scope!.onAdmitAll()).isTrue();
     check(service.admitAllCalls).equals(1);
     service.update(admissionSnapshot(waiting: [bob]));
@@ -91,8 +92,7 @@ void main() {
     tester,
   ) async {
     final service = AdmissionUiService(admissionSnapshot())
-      ..error = 'Could not refresh admission'
-      ..hasUnresolvedCommand = true;
+      ..error = 'Could not refresh admission';
     addTearDown(service.dispose);
     await tester.pumpWidget(
       ProviderScope(
@@ -113,92 +113,6 @@ void main() {
     check(find.text('Could not refresh admission').evaluate()).length.equals(1);
     await tester.tap(find.text('Retry refresh'));
     check(service.syncCalls).equals(2);
-    await tester.tap(find.text('Retry unresolved command'));
-    await tester.pump();
-    check(service.unresolvedRetryCalls).equals(1);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets(
-    'keeper can open admission when only an unresolved command remains',
-    (tester) async {
-      final service = AdmissionUiService(admissionSnapshot())
-        ..hasUnresolvedCommand = true;
-      addTearDown(service.dispose);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            currentSessionProvider.overrideWith(
-              (ref) => AdmissionUiSession(service),
-            ),
-            isCurrentUserKeeperProvider.overrideWith((ref) => true),
-          ],
-          child: const MaterialApp(
-            home: Scaffold(
-              body: SessionAdmissionOverlay(
-                sessionSlug: 'test-session',
-                child: SessionAdmissionQueueControl(),
-              ),
-            ),
-          ),
-        ),
-      );
-      check(find.text('Admission needs attention').evaluate()).length.equals(1);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets('keeper sees admission in progress for approved attempts', (
-    tester,
-  ) async {
-    final guest = admissionParticipant('guest', status: 'approved');
-    final service = AdmissionUiService(admissionSnapshot(attempts: [guest]));
-    addTearDown(service.dispose);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          currentSessionProvider.overrideWith(
-            (ref) => AdmissionUiSession(service),
-          ),
-          isCurrentUserKeeperProvider.overrideWith((ref) => true),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(
-            body: SessionAdmissionOverlay(
-              sessionSlug: 'test-session',
-              child: SessionAdmissionQueueControl(),
-            ),
-          ),
-        ),
-      ),
-    );
-    check(find.text('Admission in progress').evaluate()).length.equals(1);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('unresolved command can be retried without a snapshot', (
-    tester,
-  ) async {
-    final service = AdmissionUiService(null)..hasUnresolvedCommand = true;
-    addTearDown(service.dispose);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          currentSessionProvider.overrideWith(
-            (ref) => AdmissionUiSession(service),
-          ),
-        ],
-        child: const MaterialApp(
-          home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
-            child: SessionAdmissionPanel(),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Retry unresolved command'));
-    await tester.pump();
-    check(service.unresolvedRetryCalls).equals(1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -242,7 +156,7 @@ void main() {
   testWidgets('panel shows server queue and forwards an admission', (
     tester,
   ) async {
-    final guest = admissionParticipant('guest', name: 'Guest');
+    final guest = admissionEntry('guest', name: 'Guest');
     final service = AdmissionUiService(admissionSnapshot(waiting: [guest]));
     addTearDown(service.dispose);
     await tester.pumpWidget(
@@ -269,7 +183,9 @@ void main() {
     check(find.text('Guest').evaluate()).length.equals(1);
     await tester.tap(find.text('Admit'));
     await tester.pump();
-    check(service.decisions).deepEquals([(guest, true, false)]);
+    check(
+      service.decisions,
+    ).deepEquals([(guest, AdmissionDecisionInputDecision.approve)]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

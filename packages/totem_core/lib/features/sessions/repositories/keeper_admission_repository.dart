@@ -9,8 +9,6 @@ part 'keeper_admission_repository.g.dart';
 KeeperAdmissionRepository keeperAdmissionRepository(Ref ref) =>
     KeeperAdmissionRepository(apiService: ref.watch(apiServiceProvider));
 
-/// Authenticated Keeper admission operations. Callers own command IDs and
-/// payloads so an uncertain outcome can be retried without changing either.
 class KeeperAdmissionRepository {
   const KeeperAdmissionRepository({required this.apiService});
 
@@ -18,7 +16,7 @@ class KeeperAdmissionRepository {
 
   Future<AdmissionSnapshot> snapshot({required String sessionSlug}) =>
       RepositoryUtils.handleApiCall<AdmissionSnapshot>(
-        apiCall: () => apiService.rooms.totemRoomsAdmissionApiGetAdmission(
+        apiCall: () => apiService.rooms.totemRoomsApiGetAdmission(
           sessionSlug: sessionSlug,
         ),
         operationName: 'get Keeper admission',
@@ -26,74 +24,54 @@ class KeeperAdmissionRepository {
         diagnostics: {'session_slug': sessionSlug},
       );
 
-  Future<AdmissionCommandResponse> approve({
+  Future<void> decide({
     required String sessionSlug,
-    required String identity,
-    required KeeperDecisionInput body,
-  }) => RepositoryUtils.handleApiCall<AdmissionCommandResponse>(
-    apiCall: () => apiService.rooms.totemRoomsAdmissionApiApprove(
+    required List<String> requestIds,
+    required AdmissionDecisionInputDecision decision,
+  }) => RepositoryUtils.handleApiCall<void>(
+    apiCall: () => apiService.rooms.totemRoomsApiDecide(
       sessionSlug: sessionSlug,
-      identity: identity,
-      body: body,
+      body: AdmissionDecisionInput(requestIds: requestIds, decision: decision),
     ),
-    operationName: 'approve admission',
+    operationName: 'decide admission',
     timeout: const Duration(seconds: 15),
     diagnostics: {'session_slug': sessionSlug},
   );
 
-  Future<AdmissionCommandResponse> decline({
+  Future<void> setApprovalRequired({
     required String sessionSlug,
-    required String identity,
-    required DeclineInput body,
-  }) => RepositoryUtils.handleApiCall<AdmissionCommandResponse>(
-    apiCall: () => apiService.rooms.totemRoomsAdmissionApiDecline(
+    required bool approvalRequired,
+  }) => RepositoryUtils.handleApiCall<void>(
+    apiCall: () => apiService.rooms.totemRoomsApiUpdateSettings(
       sessionSlug: sessionSlug,
-      identity: identity,
-      body: body,
-    ),
-    operationName: 'decline admission',
-    timeout: const Duration(seconds: 15),
-    diagnostics: {'session_slug': sessionSlug},
-  );
-
-  Future<AdmissionCommandResponse> admitAll({
-    required String sessionSlug,
-    required BatchCommandInput body,
-  }) => RepositoryUtils.handleApiCall<AdmissionCommandResponse>(
-    apiCall: () => apiService.rooms.totemRoomsAdmissionApiAdmitAll(
-      sessionSlug: sessionSlug,
-      body: body,
-    ),
-    operationName: 'admit all',
-    timeout: const Duration(seconds: 15),
-    diagnostics: {'session_slug': sessionSlug},
-  );
-
-  Future<AdmissionCommandResponse> settings({
-    required String sessionSlug,
-    required SettingsCommandInput body,
-  }) => RepositoryUtils.handleApiCall<AdmissionCommandResponse>(
-    apiCall: () => apiService.rooms.totemRoomsAdmissionApiUpdateSettings(
-      sessionSlug: sessionSlug,
-      body: body,
+      approvalRequired: approvalRequired,
     ),
     operationName: 'update admission settings',
     timeout: const Duration(seconds: 15),
     diagnostics: {'session_slug': sessionSlug},
   );
 
-  Future<AdmissionCommandResponse> allow({
+  Future<void> cancel({
     required String sessionSlug,
-    required String identity,
-    required MembershipCommandInput body,
-  }) => RepositoryUtils.handleApiCall<AdmissionCommandResponse>(
-    apiCall: () => apiService.rooms.totemRoomsAdmissionApiAllow(
+    required String requestId,
+  }) => RepositoryUtils.handleApiCall<void>(
+    apiCall: () => apiService.rooms.totemRoomsApiCancel(
       sessionSlug: sessionSlug,
-      identity: identity,
-      body: body,
+      requestId: requestId,
     ),
-    operationName: 'allow admission',
+    operationName: 'cancel admission request',
     timeout: const Duration(seconds: 15),
     diagnostics: {'session_slug': sessionSlug},
   );
+
+  Future<void> sync({required String sessionSlug, String? identity}) =>
+      RepositoryUtils.handleApiCall<void>(
+        apiCall: () => apiService.rooms.totemRoomsApiSync(
+          sessionSlug: sessionSlug,
+          identity: identity,
+        ),
+        operationName: 'sync admission',
+        timeout: const Duration(seconds: 15),
+        diagnostics: {'session_slug': sessionSlug},
+      );
 }

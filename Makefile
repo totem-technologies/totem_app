@@ -1,4 +1,4 @@
-.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-scripts lint lint-native lint-web format lint-changed test-changed generate_api_models githooks flutterfire release
+.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-scripts lint lint-native lint-web format lint-changed test-changed generate_api_models check_api_models githooks flutterfire release
 
 APP_DIR := packages/totem_app
 CORE_DIR := packages/totem_core
@@ -82,7 +82,7 @@ run-chrome: prepare-web env-dev
 
 run-web: prepare-web env-dev
 	@echo "Running app in Web Server..."
-	cd $(WEB_DIR) && $(FLUTTER) run -d web-server $(WEB_VIDEO_FLAGS) --web-port=5173 --wasm --web-hostname=0.0.0.0 --web-define=ASSET_BASE="http://localhost:5173/" --release
+	cd $(WEB_DIR) && $(FLUTTER) run -d web-server $(WEB_VIDEO_FLAGS) --web-port=5173 --web-hostname=0.0.0.0 --web-define=ASSET_BASE="http://localhost:5173/" --release
 
 # Build the web app the way it deploys: mounted at /room/, assets fetched from
 # a separate origin (here the local serve-web "CDN" on :5173). The `development`
@@ -200,8 +200,20 @@ test-changed:
 	$(DART) scripts/git_checks.dart changed
 
 generate_api_models:
-	# cd $(CORE_DIR) && curl -L https://totem.local/api/mobile/openapi.json | $(DART) run degenerate -i - -o lib/core/api --verbose --clean; $(DART) format .
-	cd $(CORE_DIR) && curl -L https://totem.org/api/mobile/openapi.json | dart run degenerate -i - -o lib/core/api --verbose --clean; dart format .
+	@set -eu; schema=$$(mktemp); trap 'rm -f "$$schema"' EXIT; \
+	  set -a; . ../totem-server/.env; set +a; \
+	  DATABASE_URL=sqlite:////tmp/totem-openapi.db ../totem-server/.venv/bin/python ../totem-server/manage.py export_openapi_schema --api totem.api.api.mobile_api > "$$schema"; \
+	  cd $(CORE_DIR); $(DART) run degenerate -i "$$schema" -o lib/core/api --verbose --clean; \
+	  $(DART) format lib/core/api
+
+check_api_models:
+	@set -eu; tmp=$$(mktemp -d $(CURDIR)/$(CORE_DIR)/.api_model_check.XXXXXX); trap 'rm -rf "$$tmp"' EXIT; \
+	  schema="$$tmp/openapi.json"; \
+	  set -a; . ../totem-server/.env; set +a; \
+	  DATABASE_URL=sqlite:////tmp/totem-openapi.db ../totem-server/.venv/bin/python ../totem-server/manage.py export_openapi_schema --api totem.api.api.mobile_api > "$$schema"; \
+	  cd $(CORE_DIR); $(DART) run degenerate -i "$$schema" -o "$$tmp/api" --verbose --clean; \
+	  $(DART) format "$$tmp/api"; \
+	  diff -ru lib/core/api "$$tmp/api"
 
 githooks:
 	@echo "Setting up git hooks..."

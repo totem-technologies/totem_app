@@ -4,97 +4,90 @@ import 'dart:math' as math;
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/admission_status.dart';
 import 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
+import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
 import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
-import 'package:uuid/uuid.dart';
 
 export 'package:totem_core/features/sessions/admission/admission_status.dart';
 export 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
 
-/// Synchronizes server admission with an externally owned signaling connection.
+/// Observes server admission for a participant using an externally owned room.
 class ServerParticipantAdmission {
   ServerParticipantAdmission({
     required this.repository,
     required this.sessionSlug,
-    required AdmissionJoinState initial,
     required this.connection,
+    required JoinResponse initial,
+    KeeperAdmissionRepository? keeperRepository,
     DateTime Function()? now,
-    String Function()? newId,
-  }) : _requestId = initial.requestId,
-       _attemptId = initial.attemptId,
-       _now = now ?? DateTime.now,
-       _newId = newId ?? const Uuid().v4;
+  }) : keeperRepository =
+           keeperRepository ??
+           KeeperAdmissionRepository(apiService: repository.apiService),
+       _snapshot = initial.admission,
+       _now = now ?? DateTime.now;
+
+  static const _maxRetryAttempts = 5;
 
   final ParticipantAdmissionRepository repository;
+  final KeeperAdmissionRepository keeperRepository;
   final String sessionSlug;
   final ServerAdmissionConnection connection;
   final DateTime Function() _now;
-  final String Function() _newId;
+
   final _changes = StreamController<AdmissionStatus>.broadcast();
-  String _requestId;
-  String _attemptId;
-  AdmissionMeSnapshot? _snapshot;
+  AdmissionView? _snapshot;
   Object? _error;
   AdmissionStatus _status = AdmissionStatus.idle;
-  AdmissionKeeperAvailability _keeper = AdmissionKeeperAvailability.checking;
   StreamSubscription<ServerAdmissionConnectionEvent>? _subscription;
   Timer? _retry;
+  Timer? _expiry;
   Future<void>? _refreshing;
-  Future<void>? _activation;
+  Future<void>? _syncing;
   Future<void>? _disposing;
-  bool _queuedConfirm = false;
-  bool _queuedRefresh = false;
   bool _started = false;
   bool _disposed = false;
-  bool _confirmed = false;
-  bool _mediaActivated = false;
-  bool _receiptSent = false;
-
-  String? _recoveryOperationId;
-  Future<JoinResponse>? _recoveryJoin;
-  String? _recoverySid;
-  bool _readinessRecoveryAttempted = false;
   bool _cancelling = false;
-  String? _confirmedSid;
+  bool _refreshQueued = false;
   int _generation = 0;
   int _failures = 0;
 
   AdmissionStatus get status => _status;
-  AdmissionKeeperAvailability get keeperAvailability => _keeper;
-  bool get isReturningParticipant => _participant?.returning ?? false;
-  bool? get sessionStartedAtAdmission =>
-      _participant == null || !_participant!.status.hasAdmissionDecision
-      ? null
-      : _participant!.sessionStarted;
-  AdmissionMeSnapshot? get snapshot => _snapshot;
+  AdmissionView? get snapshot => _snapshot;
   Object? get error => _error;
   Stream<AdmissionStatus> get changes => _changes.stream;
-  Participant? get _participant =>
-      _snapshot?.me.isPresent == true ? _snapshot!.me.value : null;
-  bool get _terminal => [
-    AdmissionStatus.denied,
-    AdmissionStatus.cancelled,
-    AdmissionStatus.expired,
-    AdmissionStatus.ended,
-    AdmissionStatus.failed,
-  ].contains(_status);
+  bool get _terminal => switch (_status) {
+    AdmissionStatus.denied ||
+    AdmissionStatus.cancelled ||
+    AdmissionStatus.expired ||
+    AdmissionStatus.ended ||
+    AdmissionStatus.failed => true,
+    _ => false,
+  };
 
   Future<void> start() async {
     _ensureAlive();
     if (_started) return;
     _started = true;
     _subscription = connection.admissionEvents.listen(_onEvent);
-    _setStatus(AdmissionStatus.pending);
-    if (connection.isConnected) await refresh(confirm: true);
+    _scheduleExpiry(_snapshot!);
+    _evaluate();
+    await refresh();
+    if (_snapshot?.state == AdmissionViewState.admitted) {
+      await _syncIfAdmitted();
+    }
   }
 
-  /// Concurrent refreshes coalesce; a confirmation requested during a fetch is
-  /// performed afterwards, because a plain snapshot cannot confirm a SID.
-  Future<void> refresh({bool confirm = false}) {
+  Future<void> refresh() {
     _ensureAlive();
     if (!_started || _terminal || _cancelling) return Future.value();
-    if (confirm) _queuedConfirm = true;
     final existing = _refreshing;
-    if (existing != null) return existing;
+    if (existing != null) {
+      _refreshQueued = true;
+      return existing.then((_) async {
+        if (!_refreshQueued || !_valid(_generation) || _cancelling) return;
+        _refreshQueued = false;
+        await refresh();
+      });
+    }
     final generation = _generation;
     final future = _refreshLoop(generation);
     _refreshing = future;
@@ -106,404 +99,223 @@ class ServerParticipantAdmission {
 
   Future<void> _refreshLoop(int generation) async {
     do {
-      final confirm =
-          (_queuedConfirm || _recoveryOperationId != null) &&
-          connection.isConnected;
-      _queuedConfirm = false;
-      _queuedRefresh = false;
-      final sid = connection.localSid;
+      _refreshQueued = false;
       try {
-        if (_recoveryOperationId != null) {
-          if (!confirm || sid != _recoverySid) return;
-          final joining = _recoveryJoin ??= repository.rejoin(
-            sessionSlug: sessionSlug,
-            operationId: _recoveryOperationId!,
-          );
-          JoinResponse joined;
-          try {
-            joined = await joining;
-          } finally {
-            if (identical(_recoveryJoin, joining)) _recoveryJoin = null;
-          }
-          if (!_valid(generation) ||
-              !connection.isConnected ||
-              sid != connection.localSid) {
-            return;
-          }
-          final admission = joined.admission.value;
-          if (admission == null ||
-              admission.requestId.isEmpty ||
-              admission.attemptId.isEmpty) {
-            throw StateError(
-              'Rejoin response is missing admission attempt IDs',
-            );
-          }
-          _requestId = admission.requestId;
-          _attemptId = admission.attemptId;
-          _recoveryOperationId = null;
-        }
-        final result = confirm
-            ? await repository.request(
-                sessionSlug: sessionSlug,
-                requestId: _requestId,
-                attemptId: _attemptId,
-                connected: true,
-              )
-            : await repository.me(sessionSlug: sessionSlug);
-        if (!_valid(generation) ||
-            (confirm &&
-                (!connection.isConnected || sid != connection.localSid))) {
-          return;
-        }
-        _accept(result);
-        if (confirm && connection.isConnected && sid == connection.localSid) {
-          _confirmed = true;
-          _confirmedSid = sid;
-        }
+        final previousState = _snapshot?.state;
+        final view = await repository.me(sessionSlug: sessionSlug);
+        if (!_valid(generation)) return;
+        _snapshot = view;
         _error = null;
-        if (result.readiness.state != ReadinessState.applyingPermissions) {
-          _failures = 0;
-        }
         _retry?.cancel();
+        _retry = null;
+        _scheduleExpiry(view);
         _evaluate();
-      } catch (e) {
-        if (!_valid(generation) ||
-            (confirm &&
-                (!connection.isConnected || sid != connection.localSid))) {
-          return;
+        if (previousState != AdmissionViewState.admitted &&
+            view.state == AdmissionViewState.admitted) {
+          unawaited(_syncIfAdmitted());
         }
-        _handleError(e, confirm: confirm);
+      } catch (error) {
+        if (!_valid(generation)) return;
+        _error = error;
+        if (_status != AdmissionStatus.approved) {
+          _setStatus(AdmissionStatus.pending);
+        }
+        _scheduleRetry();
       }
-    } while (_valid(generation) &&
-        (_queuedConfirm || _queuedRefresh) &&
-        !_terminal);
-  }
-
-  void _accept(AdmissionMeSnapshot value) {
-    final me = value.me.isPresent ? value.me.value : null;
-    if (value.sessionSlug != sessionSlug ||
-        (me != null &&
-            (me.requestId.value != _requestId ||
-                me.attemptId.value != _attemptId))) {
-      throw StateError('Admission snapshot does not match the current attempt');
-    }
-    final previous = _snapshot;
-    if (previous != null &&
-        (value.version < previous.version ||
-            (value.version == previous.version &&
-                value.observedAt.isBefore(previous.observedAt)))) {
-      return;
-    }
-    _snapshot = value;
-    _keeper = connection.isPresent(value.keeper)
-        ? AdmissionKeeperAvailability.responsive
-        : AdmissionKeeperAvailability.absent;
+    } while (_refreshQueued && _valid(generation));
   }
 
   void _evaluate() {
     if (_disposed || !_started || _terminal) return;
-    final me = _participant;
-    final readiness = _snapshot?.readiness;
-    final state = readiness?.state;
-    final reason = readiness?.reason.value;
-    if (state == ReadinessState.ended) {
-      _setStatus(AdmissionStatus.ended);
-      return;
-    }
-    if (state == ReadinessState.blocked &&
-        (reason == ReadinessReason.permanentlyDeclined ||
-            reason == ReadinessReason.requiresReapproval ||
-            (reason == ReadinessReason.notEligible && !_mediaActivated))) {
-      _setStatus(AdmissionStatus.denied);
-      return;
-    }
-    if (state == ReadinessState.requiresNewAttempt) {
-      AdmissionStatus? outcome;
-      if (reason == ReadinessReason.requestPermanentlyDeclined ||
-          reason == ReadinessReason.requestRevoked ||
-          (reason == ReadinessReason.requestDeclined && !_mediaActivated)) {
-        outcome = AdmissionStatus.denied;
-      } else if (reason == ReadinessReason.requestSuperseded ||
-          (reason == ReadinessReason.requestCancelled && !_mediaActivated)) {
-        outcome = AdmissionStatus.cancelled;
-      } else if (reason == ReadinessReason.requestExpired && !_mediaActivated) {
-        outcome = AdmissionStatus.expired;
-      } else if (reason == ReadinessReason.requestFailed ||
-          reason == ReadinessReason.invalidRequest) {
-        _error = StateError(
-          'Admission requires a new attempt: ${reason?.value}',
-        );
-        outcome = AdmissionStatus.failed;
-      }
-      if (outcome != null) {
-        _setStatus(outcome);
-        return;
-      }
-    }
-    if (_mediaActivated &&
-        (state == ReadinessState.requiresNewAttempt ||
-            state == ReadinessState.applyingPermissions) &&
-        (reason == ReadinessReason.connectionRequired ||
-            reason == ReadinessReason.connectionChanged) &&
-        connection.isConnected) {
-      if (_readinessRecoveryAttempted) {
-        _error = StateError(
-          'Admission reconnect recovery requires a new attempt',
-        );
-        _setStatus(AdmissionStatus.failed);
-      } else {
-        _readinessRecoveryAttempted = true;
-        _confirmed = false;
-        _receiptSent = false;
-        _recoverySid = connection.localSid;
-        _recoveryOperationId ??= _newId();
-        _snapshot = null;
-        _setStatus(AdmissionStatus.pending);
-        unawaited(refresh(confirm: true));
-      }
-      return;
-    }
-    final authorized =
-        me != null &&
-        (state == ReadinessState.readyToActivate ||
-            state == ReadinessState.activated) &&
-        reason == null;
-    if (authorized &&
-        _confirmed &&
-        connection.isConnected &&
-        connection.localSid == _confirmedSid &&
-        connection.hasMediaPermissions) {
-      _retry?.cancel();
-      _readinessRecoveryAttempted = false;
-      _setStatus(AdmissionStatus.approved);
-      if (_mediaActivated && !_receiptSent && _activation == null) {
-        unawaited(_activateRecovery());
-      }
-    } else {
+    final view = _snapshot;
+    if (view == null) {
       _setStatus(AdmissionStatus.pending);
-      _scheduleRetry(
-        confirm: !_confirmed || connection.localSid != _confirmedSid,
-        at: me?.nextRetryAt.isPresent == true ? me!.nextRetryAt.value : null,
-        lowFrequency: state != ReadinessState.applyingPermissions,
-      );
-    }
-  }
-
-  void _scheduleRetry({
-    required bool confirm,
-    DateTime? at,
-    bool lowFrequency = false,
-  }) {
-    if (_disposed || _terminal || _retry?.isActive == true) return;
-    final seconds = math.min(60, 2 * (1 << math.min(_failures, 5)));
-    _failures++;
-    var delay = Duration(seconds: lowFrequency ? 60 : seconds);
-    if (at != null && at.difference(_now()) > delay) {
-      delay = at.difference(_now());
-    }
-    _retry = Timer(delay, () {
-      if (!_disposed && !_terminal) unawaited(refresh(confirm: confirm));
-    });
-  }
-
-  void _handleError(Object e, {required bool confirm}) {
-    _error = e;
-    _confirmed = false;
-    final api = e is ApiError<AdmissionMeSnapshot, ErrorSchema> ? e : null;
-    final roomApi = e is ApiError<JoinResponse, RoomErrorResponse> ? e : null;
-    final roomError = roomApi?.error;
-    final code =
-        api?.error?.code ??
-        (roomError?.detail.value == null
-            ? null
-            : ErrorSchemaCode.fromJson(roomError!.detail.value!));
-    if (code == ErrorSchemaCode.ended ||
-        roomError?.code == ErrorCode.roomAlreadyEnded) {
-      _setStatus(AdmissionStatus.ended);
+      _scheduleRetry();
       return;
     }
-    // Preserve legacy attempt-status error handling; these values are not
-    // part of the generated error schema.
-    if (roomError?.code == ErrorCode.banned ||
-        code == ErrorSchemaCode.permanentlyDeclined ||
-        code == ErrorSchemaCode.fromJson('revoked') ||
-        (!_mediaActivated &&
-            (code == ErrorSchemaCode.notEligible ||
-                code == ErrorSchemaCode.fromJson('declined')))) {
-      _setStatus(AdmissionStatus.denied);
+    final state = view.state;
+    final reason = view.reason.value;
+    if (state == AdmissionViewState.closed) {
+      _setStatus(switch (reason) {
+        'cancelled' => AdmissionStatus.cancelled,
+        'ended' => AdmissionStatus.ended,
+        _ => AdmissionStatus.ended,
+      });
       return;
     }
-    if (code == ErrorSchemaCode.fromJson('superseded') ||
-        (!_mediaActivated && code == ErrorSchemaCode.fromJson('cancelled'))) {
-      _setStatus(AdmissionStatus.cancelled);
-      return;
-    }
-    if (!_mediaActivated && code == ErrorSchemaCode.fromJson('expired')) {
+    if (view.expiresAt.value case final expiresAt?
+        when !expiresAt.isAfter(_now())) {
       _setStatus(AdmissionStatus.expired);
       return;
     }
-
+    if (state == AdmissionViewState.blocked) {
+      _setStatus(switch (reason) {
+        'not_eligible' ||
+        'banned' ||
+        'permanently_declined' => AdmissionStatus.denied,
+        _ => AdmissionStatus.pending,
+      });
+      return;
+    }
+    if (state == AdmissionViewState.notWaiting) {
+      _setStatus(switch (reason) {
+        'expired' => AdmissionStatus.expired,
+        'cancelled' => AdmissionStatus.cancelled,
+        'declined' || 'revoked' => AdmissionStatus.denied,
+        _ => AdmissionStatus.pending,
+      });
+      if (!_terminal) _scheduleRetry();
+      return;
+    }
+    if (state == AdmissionViewState.waiting) {
+      _setStatus(AdmissionStatus.pending);
+      return;
+    }
+    if (state == AdmissionViewState.admitted) {
+      if (connection.isConnected && connection.hasMediaPermissions) {
+        _retry?.cancel();
+        _failures = 0;
+        _setStatus(AdmissionStatus.approved);
+        return;
+      }
+      _setStatus(AdmissionStatus.pending);
+      _scheduleRetry(sync: connection.isConnected);
+      return;
+    }
     _setStatus(AdmissionStatus.pending);
-    _retry?.cancel();
-    _scheduleRetry(
-      confirm: true,
-      at: _participant?.nextRetryAt.isPresent == true
-          ? _participant!.nextRetryAt.value
-          : null,
-    );
+    _scheduleRetry();
+  }
+
+  Future<void> _syncIfAdmitted() {
+    _ensureAlive();
+    if (!_started ||
+        _terminal ||
+        _cancelling ||
+        !connection.isConnected ||
+        _snapshot?.state != AdmissionViewState.admitted) {
+      return Future.value();
+    }
+    final existing = _syncing;
+    if (existing != null) return existing;
+    final generation = _generation;
+    final future = _syncLoop(generation);
+    _syncing = future;
+    future.whenComplete(() {
+      if (identical(_syncing, future)) _syncing = null;
+    });
+    return future;
+  }
+
+  Future<void> _syncLoop(int generation) async {
+    try {
+      await keeperRepository.sync(sessionSlug: sessionSlug);
+      if (!_valid(generation)) return;
+      _error = null;
+      await refresh();
+    } catch (error) {
+      if (!_valid(generation)) return;
+      _error = error;
+      _scheduleRetry(sync: true);
+    }
+  }
+
+  void _scheduleRetry({bool sync = false}) {
+    if (_disposed ||
+        _terminal ||
+        _failures >= _maxRetryAttempts ||
+        _retry?.isActive == true) {
+      return;
+    }
+    final seconds = math.min(60, 2 * (1 << math.min(_failures, 5)));
+    _failures++;
+    _retry = Timer(Duration(seconds: seconds), () {
+      _retry = null;
+      if (!_valid(_generation)) return;
+      if (sync) {
+        unawaited(_syncIfAdmitted());
+      } else {
+        unawaited(refresh());
+      }
+    });
+  }
+
+  void _scheduleExpiry(AdmissionView view) {
+    _expiry?.cancel();
+    final expiresAt = view.expiresAt.value;
+    if (view.state != AdmissionViewState.waiting || expiresAt == null) return;
+    final remaining = expiresAt.difference(_now());
+    if (remaining <= Duration.zero) {
+      _setStatus(AdmissionStatus.expired);
+      return;
+    }
+    _expiry = Timer(remaining, () {
+      _expiry = null;
+      final current = _snapshot;
+      if (!_disposed &&
+          !_terminal &&
+          current?.state == AdmissionViewState.waiting &&
+          current?.expiresAt.value == expiresAt &&
+          !expiresAt.isAfter(_now())) {
+        _setStatus(AdmissionStatus.expired);
+      }
+    });
   }
 
   void _onEvent(ServerAdmissionConnectionEvent event) {
     if (_disposed || _terminal || _cancelling) return;
     if (event == ServerAdmissionConnectionEvent.terminated) {
-      _generation++;
-      _confirmed = false;
-      _error = StateError('Waiting room connection was lost');
+      _error = StateError('Admission connection was lost');
       _setStatus(AdmissionStatus.failed);
       return;
     }
-    if (event == ServerAdmissionConnectionEvent.disconnected) {
-      _generation++;
-      _refreshing = null;
-      _activation = null;
-      _confirmed = false;
-      _evaluate();
-      return;
-    }
-    if (event == ServerAdmissionConnectionEvent.reconnected) {
-      _generation++;
-      _refreshing = null;
-      _activation = null;
-      _confirmed = false;
-      if (_mediaActivated &&
-          (_recoverySid ?? _confirmedSid) != null &&
-          connection.localSid != (_recoverySid ?? _confirmedSid)) {
-        _recoverySid = connection.localSid;
-        _recoveryOperationId ??= _newId();
-        _snapshot = null;
-        _receiptSent = false;
-      }
-      _evaluate();
-      unawaited(refresh(confirm: true));
-      return;
-    }
-    if (event == ServerAdmissionConnectionEvent.presenceChanged &&
-        _snapshot != null) {
-      final previous = _keeper;
-      _keeper = connection.isPresent(_snapshot!.keeper)
-          ? AdmissionKeeperAvailability.responsive
-          : AdmissionKeeperAvailability.absent;
-      if (_keeper == previous) return;
-      _changes.add(_status);
-    }
-    _evaluate();
-    if (_refreshing != null) _queuedRefresh = true;
-    unawaited(refresh());
+    unawaited(_refreshAfterEvent(event));
   }
 
-  /// Call only after the parent has successfully activated local media.
-  Future<void> activate() {
-    _ensureAlive();
-    if (_status != AdmissionStatus.approved ||
-        !connection.isConnected ||
-        !connection.hasMediaPermissions ||
-        !_confirmed ||
-        connection.localSid != _confirmedSid) {
-      throw StateError('Admission is not currently authorized');
-    }
-    _mediaActivated = true;
-    if (_receiptSent) return Future.value();
-    return _activation ??= _sendActivation();
-  }
-
-  Future<void> _sendActivation() async {
+  Future<void> _refreshAfterEvent(ServerAdmissionConnectionEvent event) async {
     final generation = _generation;
-    try {
-      final result = await repository.activated(
-        sessionSlug: sessionSlug,
-        receipt: _receipt(),
-      );
-      if (!_valid(generation)) {
-        throw StateError('Admission activation was superseded');
-      }
-      _accept(result);
-      if (result.readiness.state != ReadinessState.activated ||
-          _snapshot?.readiness.state != ReadinessState.activated) {
-        throw StateError('Activation receipt was not acknowledged');
-      }
-      _receiptSent = true;
-
-      _recoverySid = null;
-      _error = null;
-      _evaluate();
-    } catch (e) {
-      if (_valid(generation)) _handleError(e, confirm: false);
-      rethrow;
-    } finally {
-      if (generation == _generation) _activation = null;
+    await refresh();
+    if (!_valid(generation) ||
+        _error != null ||
+        _snapshot?.state != AdmissionViewState.admitted) {
+      return;
     }
-  }
-
-  Future<void> _activateRecovery() async {
-    try {
-      await activate();
-    } catch (_) {
-      /* The parent can inspect error and retry. */
+    if (event == ServerAdmissionConnectionEvent.reconnected ||
+        (event == ServerAdmissionConnectionEvent.permissionsChanged &&
+            !connection.hasMediaPermissions)) {
+      await _syncIfAdmitted();
     }
-  }
-
-  AttemptReceiptInput _receipt() {
-    final version = _participant?.attemptVersion.isPresent == true
-        ? _participant!.attemptVersion.value
-        : null;
-    if (version == null) {
-      throw StateError('No current admission attempt version');
-    }
-    return AttemptReceiptInput(
-      requestId: _requestId,
-      attemptId: _attemptId,
-      expectedVersion: version,
-    );
   }
 
   Future<void> cancel() async {
     _ensureAlive();
     if (_terminal) return;
+    final view = _snapshot;
+    if (view?.state != AdmissionViewState.waiting) {
+      throw StateError('No waiting admission request is available to cancel');
+    }
+    final requestId = view?.requestId.value;
+    if (requestId == null || requestId.isEmpty) {
+      throw StateError('No admission request ID is available to cancel');
+    }
     final generation = ++_generation;
-    _cancelling = true;
     _refreshing = null;
-    _activation = null;
+    _syncing = null;
+    _refreshQueued = false;
+    _cancelling = true;
     _retry?.cancel();
+    _expiry?.cancel();
     try {
-      if (_participant?.attemptVersion.value == null) {
-        final current = await repository.me(sessionSlug: sessionSlug);
-        if (!_valid(generation)) return;
-        _accept(current);
-      }
-      AdmissionMeSnapshot result;
-      try {
-        result = await repository.cancel(
-          sessionSlug: sessionSlug,
-          receipt: _receipt(),
-        );
-      } on ApiError<AdmissionMeSnapshot, ErrorSchema> catch (e) {
-        if (e.error?.code != ErrorSchemaCode.staleVersion ||
-            !_valid(generation)) {
-          rethrow;
-        }
-        final current = await repository.me(sessionSlug: sessionSlug);
-        if (!_valid(generation)) return;
-        _accept(current);
-        result = await repository.cancel(
-          sessionSlug: sessionSlug,
-          receipt: _receipt(),
-        );
-      }
+      await keeperRepository.cancel(
+        sessionSlug: sessionSlug,
+        requestId: requestId,
+      );
       if (!_valid(generation)) return;
-      _accept(result);
-      _evaluate();
-    } catch (e) {
-      if (_valid(generation)) _handleError(e, confirm: false);
+      _setStatus(AdmissionStatus.cancelled);
+    } catch (error) {
+      if (_valid(generation)) {
+        _error = error;
+        _scheduleRetry();
+      }
       rethrow;
     } finally {
       _cancelling = false;
@@ -515,21 +327,25 @@ class ServerParticipantAdmission {
     _status = value;
     if (_terminal) {
       _retry?.cancel();
+      _expiry?.cancel();
     }
     _changes.add(value);
   }
 
   bool _valid(int generation) =>
       !_disposed && !_terminal && generation == _generation;
+
   void _ensureAlive() {
     if (_disposed) throw StateError('Admission has been disposed');
   }
 
   Future<void> dispose() => _disposing ??= _dispose();
+
   Future<void> _dispose() async {
     _disposed = true;
     _generation++;
     _retry?.cancel();
+    _expiry?.cancel();
     await _subscription?.cancel();
     await connection.dispose();
     await _changes.close();

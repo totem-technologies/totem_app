@@ -23,10 +23,7 @@ import 'package:totem_core/features/permissions/ui/priming_sheet.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
 import 'package:totem_core/features/sessions/admission/admission_status.dart';
 import 'package:totem_core/features/sessions/admission/server_participant_admission.dart'
-    show
-        ServerAdmissionConnection,
-        ServerAdmissionConnectionEvent,
-        ServerParticipantAdmission;
+    show ServerParticipantAdmission;
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
@@ -35,7 +32,6 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
-import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
@@ -123,15 +119,10 @@ const _sessionState = SessionRoomState(
 );
 
 class _WaitingAdmissionFlowController extends PreJoinFlowController {
-  _WaitingAdmissionFlowController(this.keeperAvailability);
-
-  final AdmissionKeeperAvailability keeperAvailability;
-
   @override
-  PreJoinFlowState build(String sessionSlug) => PreJoinFlowState(
+  PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState(
     phase: PreJoinFlowPhase.pending,
     admissionStatus: AdmissionStatus.pending,
-    keeperAvailability: keeperAvailability,
   );
 }
 
@@ -175,7 +166,11 @@ class _RecordingTotemRouter extends FakeTotemRouter {
   }
 }
 
-class _NewAttemptFlowController extends PreJoinFlowController {
+class _MutableFlowController extends PreJoinFlowController {
+  _MutableFlowController({this.confirmFirst = false, this.joinError});
+
+  final bool confirmFirst;
+  final Object? joinError;
   final calls = <bool>[];
 
   @override
@@ -186,18 +181,48 @@ class _NewAttemptFlowController extends PreJoinFlowController {
     bool replaceExistingSession = false,
   }) async {
     calls.add(replaceExistingSession);
-    return replaceExistingSession
-        ? PreJoinJoinOutcome.retryableFailure
-        : PreJoinJoinOutcome.newAttemptConfirmationRequired;
+    if (confirmFirst && !replaceExistingSession) {
+      return PreJoinJoinOutcome.confirmationRequired;
+    }
+    if (joinError != null) {
+      state = state.copyWith(error: SessionJoinFailure(joinError));
+      return PreJoinJoinOutcome.retryableFailure;
+    }
+    state = state.copyWith(
+      phase: PreJoinFlowPhase.joining,
+      sessionOptions: _options,
+      admissionStatus: AdmissionStatus.pending,
+    );
+    return PreJoinJoinOutcome.pending;
+  }
+
+  void setPhase(
+    PreJoinFlowPhase phase, {
+    AdmissionStatus? admissionStatus,
+    SessionOptions? sessionOptions,
+  }) {
+    state = PreJoinFlowState(
+      phase: phase,
+      sessionOptions: sessionOptions,
+      admissionStatus: admissionStatus,
+    );
   }
 }
 
-class _MutableFlowController extends PreJoinFlowController {
+class _FailedJoinFlowController extends PreJoinFlowController {
+  _FailedJoinFlowController(this.cause);
+
+  final Object? cause;
+
   @override
   PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState();
 
-  void setPhase(PreJoinFlowPhase phase, {AdmissionStatus? admissionStatus}) {
-    state = PreJoinFlowState(phase: phase, admissionStatus: admissionStatus);
+  @override
+  Future<PreJoinJoinOutcome> requestJoin({
+    bool replaceExistingSession = false,
+  }) async {
+    state = state.copyWith(error: SessionJoinFailure(cause));
+    return PreJoinJoinOutcome.retryableFailure;
   }
 }
 
@@ -212,141 +237,9 @@ class _TerminalAdmissionFlowController extends PreJoinFlowController {
       PreJoinFlowState(admissionStatus: status, error: error);
 }
 
-final _admissionInitial = AdmissionJoinState.fromJson(const {
-  'request_id': 'request',
-  'attempt_id': 'attempt',
-  'status': 'pending',
-  'durable_state': 'none',
-  'approval_required': true,
-  'expires_at': '2099-01-01T00:00:00Z',
-  'permissions': 'admitted',
-  'permission_sync': 'applied',
-  'revision': 1,
-  'observed_at': '2026-01-01T00:00:00Z',
-  'readiness': {'state': 'waiting_for_approval'},
-});
-
-final _approvedSnapshot = AdmissionMeSnapshot.fromJson({
-  'session_slug': _slug,
-  'keeper': 'keeper',
-  'room_version': 1,
-  'room_state': _sessionState.turn.roomState.toJson(),
-  'room_status': 'active',
-  'approval_required': true,
-  'settings_revision': 1,
-  'version': 1,
-  'observed_at': '2026-01-01T00:00:00Z',
-  'admitted_count': 0,
-  'activated_count': 0,
-  'pending_count': 0,
-  'readiness': const {'state': 'ready_to_activate'},
-  'me': const {
-    'identity': 'keeper',
-    'user': {
-      'profile_avatar_type': 'boring',
-      'date_created': '2024-01-01T00:00:00Z',
-    },
-    'admission_state': 'admitted',
-    'admission_version': 1,
-    'request_id': 'request',
-    'attempt_id': 'attempt',
-    'attempt_version': 1,
-    'status': 'approved',
-    'connection_state': 'connected',
-    'eligible': true,
-    'returning': false,
-    'session_started': false,
-    'late_arrival': false,
-    'permission_status': 'applied',
-    'permission_revision': 1,
-    'applied_permission_revision': 1,
-  },
-});
-
-class _AdmissionRepository implements ParticipantAdmissionRepository {
-  int activations = 0;
-  bool approved = false;
-  @override
-  Future<AdmissionMeSnapshot> request({
-    required String sessionSlug,
-    required String requestId,
-    required String attemptId,
-    bool connected = false,
-  }) async {
-    if (approved) return _approvedSnapshot;
-    final json = _approvedSnapshot.toJson();
-    final me = Map<String, dynamic>.from(json['me'] as Map);
-    me['status'] = 'pending';
-    me['admission_state'] = 'none';
-    json['readiness'] = {'state': 'waiting_for_approval'};
-    json['me'] = me;
-    return AdmissionMeSnapshot.fromJson(json);
-  }
-
-  @override
-  Future<AdmissionMeSnapshot> me({required String sessionSlug}) async =>
-      _approvedSnapshot;
-
-  @override
-  Future<AdmissionMeSnapshot> activated({
-    required String sessionSlug,
-    required AttemptReceiptInput receipt,
-  }) async {
-    activations++;
-    final json = _approvedSnapshot.toJson();
-    json['readiness'] = {'state': 'activated'};
-    return AdmissionMeSnapshot.fromJson(json);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _AdmissionConnection implements ServerAdmissionConnection {
-  final events = StreamController<ServerAdmissionConnectionEvent>.broadcast(
-    sync: true,
-  );
-  @override
-  bool get isConnected => true;
-  @override
-  bool get hasMediaPermissions => true;
-  @override
-  String get localSid => 'sid';
-  @override
-  bool isPresent(String identity) => true;
-  @override
-  Stream<ServerAdmissionConnectionEvent> get admissionEvents => events.stream;
-  @override
-  Future<void> dispose() => events.close();
-}
-
-class _AdmissionRoom extends Fake implements Room {
-  @override
-  Future<void> disconnect() async {}
-  @override
-  Future<bool> dispose() async => true;
-}
-
-class _ServerFlow extends PreJoinFlowController {
-  final repository = _AdmissionRepository();
-  final connection = _AdmissionConnection();
-  ServerParticipantAdmission? admission;
-  Room? room;
-  @override
-  Room createAdmissionRoom() => room = _AdmissionRoom();
-  @override
-  Future<void> connectAdmissionRoom(Room room, String token) async {}
-  @override
-  ServerParticipantAdmission createServerAdmission(
-    Room room,
-    AdmissionJoinState initial,
-  ) => admission = ServerParticipantAdmission(
-    repository: repository,
-    sessionSlug: _slug,
-    initial: initial,
-    connection: connection,
-  );
-}
+const _notWaitingAdmission = AdmissionView(
+  state: AdmissionViewState.notWaiting,
+);
 
 class _RuntimeOwnership extends Mock implements SessionRuntime {
   ServerParticipantAdmission? admission;
@@ -372,40 +265,6 @@ class _SuccessfulSessionController extends SessionController {
   }) async {
     ownership.admission = serverAdmission;
     return SessionJoinResult.success;
-  }
-}
-
-class _FailingSessionController extends SessionController {
-  static Object? cause;
-
-  @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
-
-  @override
-  Object? get lastJoinFailure => cause;
-
-  @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
-      SessionJoinResult.retryableFailure;
-
-  @override
-  Future<bool> resetAfterFailedJoin() async => true;
-}
-
-class _PendingSessionController extends _SuccessfulSessionController {
-  static Completer<SessionJoinResult>? joinCompleter;
-
-  @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
-
-  @override
-  Future<SessionJoinResult> activateConnectedRoom({
-    required Room room,
-    SessionJoinMedia? joinMedia,
-    ServerParticipantAdmission? serverAdmission,
-  }) {
-    ownership.admission = serverAdmission;
-    return joinCompleter!.future;
   }
 }
 
@@ -507,13 +366,9 @@ void main() {
     bool sessionEnded = false,
     bool alreadyPresent = false,
     bool successfulJoin = false,
-    bool pendingJoin = false,
-    bool failingJoin = false,
     bool initiallyOffline = false,
     bool earlyParticipant = false,
     bool waitingForAdmission = false,
-    AdmissionKeeperAvailability keeperAvailability =
-        AdmissionKeeperAvailability.checking,
     AdmissionStatus? terminalAdmissionStatus,
     Object? terminalAdmissionError,
 
@@ -526,13 +381,6 @@ void main() {
     FakeMediaPermissionAdapter? adapter,
     PlatformInfo platform = const IosApp(),
   }) async {
-    final serverFlow = successfulJoin || pendingJoin ? _ServerFlow() : null;
-    if (serverFlow != null) {
-      addTearDown(() async {
-        await serverFlow.admission?.dispose();
-        await serverFlow.room?.dispose();
-      });
-    }
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -575,9 +423,7 @@ void main() {
               JoinResponse(
                 token: 'token',
                 isAlreadyPresent: alreadyPresent,
-                admission: serverFlow == null
-                    ? const Omittable.absent()
-                    : Omittable(_admissionInitial),
+                admission: _notWaitingAdmission,
               ),
             );
           }),
@@ -593,9 +439,9 @@ void main() {
                 ),
           ),
           if (waitingForAdmission)
-            preJoinFlowControllerProvider(_slug).overrideWith(
-              () => _WaitingAdmissionFlowController(keeperAvailability),
-            ),
+            preJoinFlowControllerProvider(
+              _slug,
+            ).overrideWith(_WaitingAdmissionFlowController.new),
           if (terminalAdmissionStatus != null)
             preJoinFlowControllerProvider(_slug).overrideWith(
               () => _TerminalAdmissionFlowController(
@@ -604,23 +450,11 @@ void main() {
               ),
             ),
           if (flowController != null)
-            preJoinFlowControllerProvider(_slug).overrideWith(flowController)
-          else if (serverFlow != null)
-            preJoinFlowControllerProvider(_slug).overrideWith(() => serverFlow),
-
+            preJoinFlowControllerProvider(_slug).overrideWith(flowController),
           if (successfulJoin)
             sessionControllerProvider(
               _options,
             ).overrideWith(_SuccessfulSessionController.new),
-          if (failingJoin)
-            sessionControllerProvider(
-              _options,
-            ).overrideWith(_FailingSessionController.new),
-          if (pendingJoin) ...[
-            sessionControllerProvider(
-              _options,
-            ).overrideWith(_PendingSessionController.new),
-          ],
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
@@ -654,11 +488,36 @@ void main() {
       null,
       "We couldn't join the session. Please try again.",
     ),
+    (
+      'a ban response',
+      const RoomErrorResponse(
+        code: ErrorCode.banned,
+        message: 'private detail',
+      ),
+      'You are not able to join this session.',
+    ),
+    (
+      'a permanent decline response',
+      const RoomErrorResponse(
+        code: ErrorCode.permanentlyDeclined,
+        message: 'private detail',
+      ),
+      'Your request to join this session was declined.',
+    ),
+    (
+      'a full waiting room response',
+      const RoomErrorResponse(
+        code: ErrorCode.waitingFull,
+        message: 'private detail',
+      ),
+      'The waiting room is currently full. Please try again later.',
+    ),
   ]) {
     testWidgets('explains a failed join caused by $label', (tester) async {
-      _FailingSessionController.cause = cause;
-      addTearDown(() => _FailingSessionController.cause = null);
-      await pumpScreen(tester, failingJoin: true);
+      await pumpScreen(
+        tester,
+        flowController: () => _FailedJoinFlowController(cause),
+      );
 
       await tester
           .widget<ActionSliderButton>(find.byType(ActionSliderButton))
@@ -676,22 +535,17 @@ void main() {
     });
   }
 
-  Future<void> approveAdmission(WidgetTester tester) async {
-    for (var i = 0; i < 3; i++) {
-      await tester.pump();
-    }
+  Future<void> completeJoin(WidgetTester tester) async {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(PreJoinScreen)),
     );
-    final flow =
-        container.read(preJoinFlowControllerProvider(_slug).notifier)
-            as _ServerFlow;
-
-    flow.repository.approved = true;
-    flow.connection.events.add(ServerAdmissionConnectionEvent.notification);
-    await tester.runAsync(() async {
-      await pumpEventQueue();
-    });
+    (container.read(preJoinFlowControllerProvider(_slug).notifier)
+            as _MutableFlowController)
+        .setPhase(
+          PreJoinFlowPhase.joined,
+          sessionOptions: _options,
+          admissionStatus: AdmissionStatus.approved,
+        );
     await tester.pump();
   }
 
@@ -718,7 +572,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _notWaitingAdmission,
+          ),
         );
       },
       getSession: () => session.future,
@@ -850,7 +708,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _notWaitingAdmission,
+          ),
         );
       },
     );
@@ -883,46 +745,31 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets(
-    'Keeper can join through server admission before the participant window',
-    (tester) async {
-      final now = DateTime(2030, 1, 1, 12);
-      var tokenRequests = 0;
-      await pumpScreen(
-        tester,
-        successfulJoin: true,
-        now: () => now,
-        getSession: () async =>
-            _event(start: now.add(const Duration(hours: 1))),
-        getSessionToken: () async {
-          tokenRequests++;
-          return JoinResponse(
-            token: 'token',
-            isAlreadyPresent: false,
-            admission: Omittable(_admissionInitial),
-          );
-        },
-      );
+  testWidgets('Keeper can join before the participant window', (tester) async {
+    final now = DateTime(2030, 1, 1, 12);
+    var tokenRequests = 0;
+    await pumpScreen(
+      tester,
+      now: () => now,
+      getSession: () async => _event(start: now.add(const Duration(hours: 1))),
+      getSessionToken: () async {
+        tokenRequests++;
+        return const JoinResponse(
+          token: 'token',
+          isAlreadyPresent: false,
+          admission: _notWaitingAdmission,
+        );
+      },
+    );
 
-      check(
-        tester
-            .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-            .enabled,
-      ).isTrue();
-      check(find.byType(SessionWaitingView).evaluate()).isEmpty();
-      check(tokenRequests).equals(0);
-      unawaited(
-        tester
-            .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-            .onActionCompleted(),
-      );
-      await approveAdmission(tester);
-
-      check(tokenRequests).equals(1);
-      check(find.byType(VideoSessionScreen).evaluate()).isNotEmpty();
-      check(find.byType(SessionWaitingView).evaluate()).isEmpty();
-    },
-  );
+    check(
+      tester
+          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .enabled,
+    ).isTrue();
+    check(find.byType(SessionWaitingView).evaluate()).isEmpty();
+    check(tokenRequests).equals(0);
+  });
 
   for (final leaveControl in <({String name, Finder Function() finder})>[
     (name: 'waiting room card', finder: () => find.text('Leave waiting room')),
@@ -976,7 +823,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _notWaitingAdmission,
+          ),
         );
       },
     );
@@ -992,57 +843,6 @@ void main() {
     check(tester.widgetList(find.text('Leave waiting room'))).length.equals(1);
     check(tester.widgetList(find.byType(ActionSliderButton))).isEmpty();
   });
-
-  const reassurance =
-      'Your Keeper will let you in when it’s time.\n'
-      'No one can see or hear you while you wait.';
-  for (final status
-      in <
-        ({
-          AdmissionKeeperAvailability availability,
-          String message,
-          bool showsTips,
-        })
-      >[
-        (
-          availability: AdmissionKeeperAvailability.checking,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.absent,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.unresponsive,
-          message:
-              "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
-          showsTips: false,
-        ),
-      ]) {
-    testWidgets(
-      'pending admission with a ${status.availability.name} Keeper '
-      '${status.showsTips ? 'reassures with grounding tips' : 'warns without tips'}',
-      (tester) async {
-        await pumpScreen(
-          tester,
-          earlyParticipant: true,
-          waitingForAdmission: true,
-          keeperAvailability: status.availability,
-        );
-
-        check(
-          find.text('You’re in the right place.').evaluate(),
-        ).length.equals(1);
-        check(find.text(status.message).evaluate()).length.equals(1);
-        check(
-          find.bySemanticsLabel(RegExp('^Tip: ')).evaluate(),
-        ).length.equals(status.showsTips ? 1 : 0);
-        check(find.text('Leave waiting room').evaluate()).length.equals(1);
-      },
-    );
-  }
 
   testWidgets(
     'keeps the preview and media controls mounted across joining states',
@@ -1253,8 +1053,8 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await pumpScreen(
         tester,
-        flowController: _MutableFlowController.new,
-        getSessionToken: () async => throw Exception('join unavailable'),
+        flowController: () =>
+            _MutableFlowController(joinError: Exception('join unavailable')),
       );
 
       check(find.byType(PreJoinView).evaluate()).isNotEmpty();
@@ -1738,50 +1538,32 @@ void main() {
     ).length.equals(1);
   });
 
-  testWidgets('successful join transitions to VideoSessionScreen', (
-    tester,
-  ) async {
-    await pumpScreen(tester, successfulJoin: true);
+  testWidgets('joining flow transitions to VideoSessionScreen', (tester) async {
+    final flow = _MutableFlowController();
+    await pumpScreen(tester, successfulJoin: true, flowController: () => flow);
 
-    unawaited(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .onActionCompleted(),
-    );
-    await approveAdmission(tester);
-    check(tester.widgetList(find.byType(VideoSessionScreen))).length.equals(1);
-  });
-
-  testWidgets('transitions while approved room activation is still pending', (
-    tester,
-  ) async {
-    _PendingSessionController.joinCompleter = Completer<SessionJoinResult>();
-    final factory = _TrackFactory();
-    await pumpScreen(tester, pendingJoin: true, trackFactory: factory);
-    check(factory.videoTracks).length.equals(1);
-
-    unawaited(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .onActionCompleted(),
-    );
-    await approveAdmission(tester);
-
-    check(tester.widgetList(find.byType(VideoSessionScreen))).length.equals(1);
-    check(find.byType(VideoTrackRenderer).evaluate()).isNotEmpty();
-    check(factory.videoTracks).length.equals(1);
-
-    _PendingSessionController.joinCompleter!.complete(
-      SessionJoinResult.success,
-    );
+    await tester
+        .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+        .onActionCompleted();
     await tester.pump();
-    check(factory.videoTracks).length.equals(1);
+    check(flow.state.phase).equals(PreJoinFlowPhase.joining);
+    check(find.byType(VideoSessionScreen).evaluate()).length.equals(1);
+
+    await completeJoin(tester);
+    check(flow.state.phase).equals(PreJoinFlowPhase.joined);
+    check(find.byType(VideoSessionScreen).evaluate()).length.equals(1);
   });
 
   testWidgets('shows replacement confirmation only after joining', (
     tester,
   ) async {
-    await pumpScreen(tester, alreadyPresent: true, successfulJoin: true);
+    final flow = _MutableFlowController(confirmFirst: true);
+    await pumpScreen(
+      tester,
+      alreadyPresent: true,
+      successfulJoin: true,
+      flowController: () => flow,
+    );
     await tester.pump(const Duration(milliseconds: 300));
 
     check(
@@ -1804,50 +1586,13 @@ void main() {
     await tester.tap(find.text('Join Here'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    await approveAdmission(tester);
+    await completeJoin(tester);
 
     check(
       tester.widgetList(find.text("You're already in this session")),
     ).length.equals(0);
     check(tester.widgetList(find.byType(VideoSessionScreen))).length.equals(1);
   });
-
-  for (final confirm in [false, true]) {
-    testWidgets(
-      'new request confirmation ${confirm ? 'confirms' : 'cancels'} without claiming another device is connected',
-      (tester) async {
-        final flow = _NewAttemptFlowController();
-        await pumpScreen(tester, flowController: () => flow);
-        await tester.pump(const Duration(milliseconds: 300));
-        unawaited(
-          tester
-              .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-              .onActionCompleted(),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        check(flow.calls).deepEquals([false]);
-        check(
-          tester.widgetList(find.text('Start a new request?')),
-        ).length.equals(1);
-        check(
-          tester.widgetList(
-            find.text(
-              'Your previous request can no longer be used. Start a new request? This may replace an existing connection to this session.',
-            ),
-          ),
-        ).length.equals(1);
-        check(
-          tester.widgetList(find.text("You're already in this session")),
-        ).length.equals(0);
-        await tester.tap(find.text(confirm ? 'Start New Request' : 'Cancel'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        check(flow.calls).deepEquals(confirm ? [false, true] : [false]);
-        check(tester.widgetList(find.byType(PreJoinScreen))).length.equals(1);
-      },
-    );
-  }
 
   testWidgets('already-present dialog returns true on confirm', (tester) async {
     late BuildContext context;

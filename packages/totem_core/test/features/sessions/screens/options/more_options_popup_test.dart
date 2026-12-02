@@ -287,13 +287,7 @@ void main() {
 
       (session.admission as AdmissionUiService).update(
         admissionSnapshot(
-          participants: [
-            admissionParticipant(
-              'user-1',
-              name: 'User user-1',
-              state: 'permanently_declined',
-            ),
-          ],
+          permanentlyDeclined: [admissionEntry('user-1', name: 'User user-1')],
         ),
       );
       await tester.pump();

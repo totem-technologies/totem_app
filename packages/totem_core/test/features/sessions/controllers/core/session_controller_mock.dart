@@ -40,6 +40,9 @@ class MockSessionController extends Mock implements SessionController {
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
 
   @override
+  Future<void> refreshAfterResume() async {}
+
+  @override
   bool shouldEnableMicrophone() => options.microphoneEnabled;
 
   @override
@@ -180,6 +183,9 @@ class FakeSessionController implements SessionController {
   SessionRoomState get admissionState => state;
 
   @override
+  Future<void> refreshAfterResume() async {}
+
+  @override
   void applyRoomState(RoomState roomState) {
     mockState = SessionRoomState(
       connection: mockState.connection,
@@ -242,13 +248,10 @@ class FakeAdmissionService extends Fake implements SessionAdmissionService {
   @override
   AdmissionSnapshot? get snapshot => null;
   @override
-  List<Participant> get requests => const [];
+  List<AdmissionEntry> get requests => const [];
   @override
-  List<Participant> get attempts => const [];
-  @override
-  List<Participant> get declined => const [];
-  @override
-  bool get hasUnresolvedCommand => false;
+  List<AdmissionEntry> get declined => const [];
+
   @override
   bool get busy => false;
 

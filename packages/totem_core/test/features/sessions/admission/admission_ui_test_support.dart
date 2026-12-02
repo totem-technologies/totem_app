@@ -10,64 +10,28 @@ class AdmissionUiSession extends Mock implements SessionController {
   final AdmissionUiService admission;
 }
 
-Participant admissionParticipant(
-  String identity, {
-  String? name,
-  String state = 'waiting',
-  String status = 'requested',
-}) => Participant(
-  identity: identity,
-  user: PublicUserSchema(
-    name: Omittable(name ?? identity),
-    profileAvatarType: ProfileAvatarTypeEnum.td,
-    dateCreated: DateTime.utc(2024),
-  ),
-  admissionState: ParticipantAdmissionState.fromJson(state),
-  admissionVersion: 1,
-  requestId: Omittable('request-$identity'),
-  attemptId: Omittable('attempt-$identity'),
-  attemptVersion: const Omittable(1),
-  status: ParticipantStatus.fromJson(status),
-  connectionState: ParticipantConnectionState.disconnected,
-  eligible: true,
-  returning: false,
-  sessionStarted: false,
-  lateArrival: false,
-  permissionStatus: ParticipantPermissionStatus.pending,
-  permissionRevision: 0,
-);
+AdmissionEntry admissionEntry(String identity, {String? name}) =>
+    AdmissionEntry(
+      user: PublicUserSchema(
+        name: Omittable(name ?? identity),
+        slug: Omittable(identity),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+        dateCreated: DateTime.utc(2024),
+      ),
+      requestId: 'request-$identity',
+    );
 
 AdmissionSnapshot admissionSnapshot({
-  List<Participant> waiting = const [],
-  List<Participant> participants = const [],
-  List<Participant> attempts = const [],
+  List<AdmissionEntry> waiting = const [],
+  List<AdmissionEntry> permanentlyDeclined = const [],
+  List<String> admitted = const [],
   bool approvalRequired = true,
 }) => AdmissionSnapshot(
-  sessionSlug: 'test-session',
-  keeper: 'keeper-1',
-  roomVersion: 1,
-  roomState: const RoomState(
-    sessionSlug: 'test-session',
-    version: 1,
-    status: RoomStatus.active,
-    turnState: TurnState.idle,
-    statusDetail: RoomStateStatusDetailActive(ActiveDetail()),
-    talkingOrder: [],
-    keeper: 'keeper-1',
-    roundNumber: 1,
-  ),
-  roomStatus: RoomStatus.active,
   approvalRequired: approvalRequired,
-  settingsRevision: 1,
-  version: 1,
-  observedAt: DateTime.utc(2026),
-  admittedCount: 0,
-  activatedCount: 0,
-  pendingCount: waiting.length,
-  participants: participants,
   waiting: waiting,
-  requests: attempts,
-  historyTruncated: false,
+  permanentlyDeclined: permanentlyDeclined,
+  admitted: admitted,
+  capacity: 12,
 );
 
 class AdmissionUiService extends ChangeNotifier
@@ -81,32 +45,19 @@ class AdmissionUiService extends ChangeNotifier
   @override
   bool busy = false;
   @override
-  bool hasUnresolvedCommand = false;
-  @override
   String? error;
-  final decisions = <(Participant, bool, bool)>[];
-  final allowed = <Participant>[];
-  final settingCommands = <bool>[];
+  final decisions = <(AdmissionEntry, AdmissionDecisionInputDecision)>[];
+  final allowed = <AdmissionEntry>[];
   int admitAllCalls = 0;
   int syncCalls = 0;
-  int unresolvedRetryCalls = 0;
-  Future<void> Function(Participant)? onAllow;
+  Future<void> Function(AdmissionEntry)? onAllow;
+  final settingCommands = <bool>[];
   Future<void> Function(bool)? onSetting;
 
   @override
-  List<Participant> get requests => snapshot?.waiting ?? [];
+  List<AdmissionEntry> get requests => snapshot?.waiting ?? [];
   @override
-  List<Participant> get attempts => snapshot?.requests ?? [];
-  @override
-  List<Participant> get declined =>
-      snapshot?.participants
-          .where(
-            (p) =>
-                p.admissionState ==
-                ParticipantAdmissionState.permanentlyDeclined,
-          )
-          .toList() ??
-      [];
+  List<AdmissionEntry> get declined => snapshot?.permanentlyDeclined ?? [];
   @override
   bool get approvalRequired => snapshot?.approvalRequired ?? true;
 
@@ -122,30 +73,23 @@ class AdmissionUiService extends ChangeNotifier
   }
 
   @override
-  Future<bool> retryUnresolved() async {
-    unresolvedRetryCalls++;
-    return true;
+  Future<void> decide(
+    AdmissionEntry entry,
+    AdmissionDecisionInputDecision decision,
+  ) async {
+    decisions.add((entry, decision));
   }
 
   @override
-  Future<void> decide(
-    Participant participant,
-    bool approve, {
-    bool permanently = false,
-  }) async {
-    decisions.add((participant, approve, permanently));
+  Future<void> allow(AdmissionEntry entry) async {
+    allowed.add(entry);
+    await onAllow?.call(entry);
   }
 
   @override
   Future<bool> admitAll() async {
     admitAllCalls++;
     return true;
-  }
-
-  @override
-  Future<void> allow(Participant participant) async {
-    allowed.add(participant);
-    await onAllow?.call(participant);
   }
 
   @override

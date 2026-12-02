@@ -65,14 +65,14 @@ class _ParticipantReorderWidgetState
     if (sessionState == null) return const SizedBox.shrink();
 
     final admitted = ref.watch(admittedSessionParticipantIdentitiesProvider);
-    final recipients = ref
-        .watch(currentSessionProvider)
-        ?.admission
-        .serverDataRecipients;
-    final visibleIdentities = {
-      ...visibleParticipants.map((participant) => participant.identity),
-      ...sessionState.talkingOrder.where(admitted.contains),
-    };
+    final session = ref.watch(currentSessionProvider);
+    final recipients = session?.admission.serverDataRecipients;
+    final visibleIdentities = _visibleIdentities(
+      visibleParticipants: visibleParticipants,
+      connectedParticipants: session?.transport?.participants ?? const [],
+      talkingOrder: sessionState.talkingOrder,
+      admitted: admitted,
+    );
     _syncOrder(
       visibleIdentities,
       sessionState.talkingOrder,
@@ -92,7 +92,7 @@ class _ParticipantReorderWidgetState
     final canSave = _rosterReady(
       recipients,
       sessionState.connected.map((participant) => participant.identity),
-      sessionState.talkingOrder,
+      sessionState.talkingOrder.where(visibleIdentities.contains),
       visibleIdentities,
       keeperSlug,
     );
@@ -319,20 +319,21 @@ class _ParticipantReorderWidgetState
                                             final admitted = ref.read(
                                               admittedSessionParticipantIdentitiesProvider,
                                             );
-                                            final latestIdentities = {
-                                              ...ref
-                                                  .read(
+                                            final latestIdentities =
+                                                _visibleIdentities(
+                                                  visibleParticipants: ref.read(
                                                     sessionParticipantsProvider,
-                                                  )
-                                                  .map(
-                                                    (participant) =>
-                                                        participant.identity,
                                                   ),
-                                              ...latestState
-                                                  .roomState
-                                                  .talkingOrder
-                                                  .where(admitted.contains),
-                                            };
+                                                  connectedParticipants:
+                                                      session
+                                                          .transport
+                                                          ?.participants ??
+                                                      const [],
+                                                  talkingOrder: latestState
+                                                      .roomState
+                                                      .talkingOrder,
+                                                  admitted: admitted,
+                                                );
                                             if (!_rosterReady(
                                               session
                                                   .admission
@@ -344,9 +345,10 @@ class _ParticipantReorderWidgetState
                                                     (participant) =>
                                                         participant.identity,
                                                   ),
-                                              latestState
-                                                  .roomState
-                                                  .talkingOrder,
+                                              latestState.roomState.talkingOrder
+                                                  .where(
+                                                    latestIdentities.contains,
+                                                  ),
                                               latestIdentities,
                                               latestState.roomState.keeper,
                                             )) {
@@ -408,6 +410,26 @@ class _ParticipantReorderWidgetState
         ),
       ),
     );
+  }
+
+  Set<String> _visibleIdentities({
+    required Iterable<ParticipantInfo> visibleParticipants,
+    required Iterable<ParticipantInfo> connectedParticipants,
+    required Iterable<String> talkingOrder,
+    required Set<String> admitted,
+  }) {
+    final connected = {
+      for (final participant in connectedParticipants)
+        participant.identity: participant,
+    };
+    return {
+      ...visibleParticipants.map((participant) => participant.identity),
+      ...talkingOrder.where((identity) {
+        if (!admitted.contains(identity)) return false;
+        final participant = connected[identity];
+        return participant == null || participant.hasSessionPermissions;
+      }),
+    };
   }
 
   bool _rosterReady(

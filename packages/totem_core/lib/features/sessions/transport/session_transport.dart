@@ -107,9 +107,14 @@ class TransportParticipantChanged extends SessionTransportEvent {
 }
 
 class TransportParticipantUpdated extends SessionTransportEvent {
-  const TransportParticipantUpdated(this.participant, {this.metadata});
+  const TransportParticipantUpdated(
+    this.participant, {
+    this.metadata,
+    this.permissionsChanged = false,
+  });
   final ParticipantInfo participant;
   final String? metadata;
+  final bool permissionsChanged;
 }
 
 class TransportPacketReceived extends SessionTransportEvent {

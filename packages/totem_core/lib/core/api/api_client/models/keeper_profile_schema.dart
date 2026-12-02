@@ -1,7 +1,6 @@
 // GENERATED CODE - DO NOT MODIFY BY HAND
 
 import 'package:degenerate_runtime/degenerate_runtime.dart';
-
 import 'public_user_schema.dart';
 
 @immutable
@@ -10,7 +9,6 @@ final class KeeperProfileSchema {
     required this.user,
     required this.circleCount,
     required this.monthJoined,
-    this.bioHtml = const Omittable.absent(),
     this.username = const Omittable.absent(),
     this.title,
     this.bio = const Omittable.absent(),
@@ -20,16 +18,11 @@ final class KeeperProfileSchema {
     this.website = const Omittable.absent(),
     this.xUsername = const Omittable.absent(),
     this.blueskyUsername = const Omittable.absent(),
+    this.bioHtml = const Omittable.absent(),
   });
 
   factory KeeperProfileSchema.fromJson(Map<String, dynamic> json) {
     return KeeperProfileSchema(
-      user: PublicUserSchema.fromJson(json['user'] as Map<String, dynamic>),
-      circleCount: (json['circle_count'] as num).toInt(),
-      monthJoined: json['month_joined'] as String,
-      bioHtml: json.containsKey('bio_html')
-          ? Omittable(json['bio_html'] as String?)
-          : const Omittable.absent(),
       username: json.containsKey('username')
           ? Omittable(json['username'] as String?)
           : const Omittable.absent(),
@@ -51,16 +44,14 @@ final class KeeperProfileSchema {
       blueskyUsername: json.containsKey('bluesky_username')
           ? Omittable(json['bluesky_username'] as String?)
           : const Omittable.absent(),
+      user: PublicUserSchema.fromJson(json['user'] as Map<String, dynamic>),
+      circleCount: (json['circle_count'] as num).toInt(),
+      monthJoined: json['month_joined'] as String,
+      bioHtml: json.containsKey('bio_html')
+          ? Omittable(json['bio_html'] as String?)
+          : const Omittable.absent(),
     );
   }
-
-  final PublicUserSchema user;
-
-  final int circleCount;
-
-  final String monthJoined;
-
-  final Omittable<String?> bioHtml;
 
   /// Your unique username.
   final Omittable<String?> username;
@@ -87,6 +78,14 @@ final class KeeperProfileSchema {
   /// Your Bluesky username, no @ symbol
   final Omittable<String?> blueskyUsername;
 
+  final PublicUserSchema user;
+
+  final int circleCount;
+
+  final String monthJoined;
+
+  final Omittable<String?> bioHtml;
+
   /// The value with the schema default applied when absent.
   String get titleOrDefault {
     return title ?? 'Keeper';
@@ -104,10 +103,6 @@ final class KeeperProfileSchema {
 
   Map<String, dynamic> toJson() {
     return {
-      'user': user.toJson(),
-      'circle_count': circleCount,
-      'month_joined': monthJoined,
-      if (bioHtml.isPresent) 'bio_html': bioHtml.value,
       if (username.isPresent) 'username': username.value,
       'title': ?title,
       if (bio.isPresent) 'bio': bio.value,
@@ -118,6 +113,10 @@ final class KeeperProfileSchema {
       if (website.isPresent) 'website': website.value,
       if (xUsername.isPresent) 'x_username': xUsername.value,
       if (blueskyUsername.isPresent) 'bluesky_username': blueskyUsername.value,
+      'user': user.toJson(),
+      'circle_count': circleCount,
+      'month_joined': monthJoined,
+      if (bioHtml.isPresent) 'bio_html': bioHtml.value,
     };
   }
 
@@ -130,10 +129,6 @@ final class KeeperProfileSchema {
   }
 
   KeeperProfileSchema copyWith({
-    PublicUserSchema? user,
-    int? circleCount,
-    String? monthJoined,
-    Omittable<String?>? bioHtml,
     Omittable<String?>? username,
     String? Function()? title,
     Omittable<String?>? bio,
@@ -143,12 +138,12 @@ final class KeeperProfileSchema {
     Omittable<String?>? website,
     Omittable<String?>? xUsername,
     Omittable<String?>? blueskyUsername,
+    PublicUserSchema? user,
+    int? circleCount,
+    String? monthJoined,
+    Omittable<String?>? bioHtml,
   }) {
     return KeeperProfileSchema(
-      user: user ?? this.user,
-      circleCount: circleCount ?? this.circleCount,
-      monthJoined: monthJoined ?? this.monthJoined,
-      bioHtml: bioHtml ?? this.bioHtml,
       username: username ?? this.username,
       title: title != null ? title() : this.title,
       bio: bio ?? this.bio,
@@ -158,6 +153,10 @@ final class KeeperProfileSchema {
       website: website ?? this.website,
       xUsername: xUsername ?? this.xUsername,
       blueskyUsername: blueskyUsername ?? this.blueskyUsername,
+      user: user ?? this.user,
+      circleCount: circleCount ?? this.circleCount,
+      monthJoined: monthJoined ?? this.monthJoined,
+      bioHtml: bioHtml ?? this.bioHtml,
     );
   }
 
@@ -165,10 +164,6 @@ final class KeeperProfileSchema {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is KeeperProfileSchema &&
-            user == other.user &&
-            circleCount == other.circleCount &&
-            monthJoined == other.monthJoined &&
-            bioHtml == other.bioHtml &&
             username == other.username &&
             title == other.title &&
             bio == other.bio &&
@@ -177,16 +172,16 @@ final class KeeperProfileSchema {
             instagramUsername == other.instagramUsername &&
             website == other.website &&
             xUsername == other.xUsername &&
-            blueskyUsername == other.blueskyUsername;
+            blueskyUsername == other.blueskyUsername &&
+            user == other.user &&
+            circleCount == other.circleCount &&
+            monthJoined == other.monthJoined &&
+            bioHtml == other.bioHtml;
   }
 
   @override
   int get hashCode {
     return Object.hash(
-      user,
-      circleCount,
-      monthJoined,
-      bioHtml,
       username,
       title,
       bio,
@@ -196,11 +191,15 @@ final class KeeperProfileSchema {
       website,
       xUsername,
       blueskyUsername,
+      user,
+      circleCount,
+      monthJoined,
+      bioHtml,
     );
   }
 
   @override
   String toString() {
-    return 'KeeperProfileSchema(user: $user, circleCount: $circleCount, monthJoined: $monthJoined, bioHtml: $bioHtml, username: $username, title: $title, bio: $bio, location: $location, languages: $languages, instagramUsername: $instagramUsername, website: $website, xUsername: $xUsername, blueskyUsername: $blueskyUsername)';
+    return 'KeeperProfileSchema(username: $username, title: $title, bio: $bio, location: $location, languages: $languages, instagramUsername: $instagramUsername, website: $website, xUsername: $xUsername, blueskyUsername: $blueskyUsername, user: $user, circleCount: $circleCount, monthJoined: $monthJoined, bioHtml: $bioHtml)';
   }
 }

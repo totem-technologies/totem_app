@@ -21,15 +21,18 @@ import 'package:totem_core/core/services/api_service.dart';
 
 import 'package:totem_core/features/sessions/admission/server_participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-
+import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
+import 'package:totem_core/features/sessions/media/participant_info.dart';
+import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
+import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
+import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../../../setup.dart';
-import '../../admission/server_participant_admission_test.dart'
-    as admission_test;
 import '../../livekit_mocks.dart';
+import '../../transport/fake_session_transport.dart';
 
 SessionDetailSchema _createSessionEvent(String eventSlug) {
   return SessionDetailSchema(
@@ -150,6 +153,7 @@ class _CountingRoom implements Room {
   _CountingRoom(
     this.participant, {
     this.prepareConnectionError,
+    this.connectError,
     this.emitConnectedOnConnect = false,
     this.disconnectGate,
     this.disconnectError,
@@ -158,10 +162,19 @@ class _CountingRoom implements Room {
     this.remoteParticipantMap = const {},
     this.metadata,
     this.disconnectAfterFirstConnectionStateRead = false,
-  });
+  }) {
+    when(() => participant.permissions).thenReturn(
+      const ParticipantPermissions(
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      ),
+    );
+  }
 
   final MockLocalParticipant participant;
   final Error? prepareConnectionError;
+  final Exception? connectError;
 
   final bool emitConnectedOnConnect;
   final Completer<void>? disconnectGate;
@@ -219,6 +232,7 @@ class _CountingRoom implements Room {
   }) async {
     connectCount++;
     lastFastConnectOptions = fastConnectOptions;
+    if (connectError case final error?) throw error;
 
     if (emitConnectedOnConnect) {
       await listener.trigger(RoomConnectedEvent(room: this, metadata: null));
@@ -254,6 +268,26 @@ class _MockServerParticipantAdmission extends Mock
 
 class _MockServerAdmissionConnection extends Mock
     implements ServerAdmissionConnection {}
+
+class _TestAdmissionConnection implements ServerAdmissionConnection {
+  final events = StreamController<ServerAdmissionConnectionEvent>.broadcast(
+    sync: true,
+  );
+  @override
+  bool isConnected = true;
+  @override
+  bool hasMediaPermissions = true;
+  @override
+  Stream<ServerAdmissionConnectionEvent> get admissionEvents => events.stream;
+  @override
+  Future<void> dispose() => events.close();
+}
+
+class _MockParticipantAdmissionRepository extends Mock
+    implements ParticipantAdmissionRepository {}
+
+class _MockKeeperAdmissionRepository extends Mock
+    implements KeeperAdmissionRepository {}
 
 ServerParticipantAdmission _approvedAdmission() {
   final admission = _MockServerParticipantAdmission();
@@ -292,34 +326,6 @@ class _RemoteParticipantWithPublications extends MockRemoteParticipant {
   }
 }
 
-class _DelayedInitializeSessionController extends SessionController {
-  final initializationStarted = Completer<void>();
-  final initializationGate = Completer<void>();
-  late Room initializedRoom;
-  int initializationCount = 0;
-  Error? initializationFailure;
-  RoomOptions? lastRoomOptions;
-
-  @override
-  Future<SessionTransport> initializeConnection({
-    required RoomOptions roomOptions,
-    required String url,
-    required String token,
-    SessionAttempt? attempt,
-  }) async {
-    initializationCount++;
-    lastRoomOptions = roomOptions;
-    if (!initializationStarted.isCompleted) {
-      initializationStarted.complete();
-    }
-    await initializationGate.future;
-    attempt?.requireCurrent();
-    if (initializationFailure case final failure?) throw failure;
-    room = initializedRoom;
-    return transport!;
-  }
-}
-
 /// A controller that connects through [factory], kept alive for the test.
 SessionController _transportController(
   SessionOptions options,
@@ -343,9 +349,9 @@ SessionController _transportController(
   addTearDown(container.dispose);
   final sub = container.listen(sessionControllerProvider(options), (_, _) {});
   addTearDown(sub.close);
-  return controller = container.read(
-    sessionControllerProvider(options).notifier,
-  );
+  controller = container.read(sessionControllerProvider(options).notifier);
+  controller.runtime.attachServerAdmission(_approvedAdmission(), (_) {});
+  return controller;
 }
 
 void main() {
@@ -497,15 +503,28 @@ void main() {
           controller = container.read(
             sessionControllerProvider(options).notifier,
           );
-          final connection = admission_test.FakeConnection()
-            ..hasMediaPermissions = true;
+          final connection = _TestAdmissionConnection();
+          final repository = _MockParticipantAdmissionRepository();
+          final keeperRepository = _MockKeeperAdmissionRepository();
+          when(
+            () => keeperRepository.sync(sessionSlug: options.sessionSlug),
+          ).thenAnswer((_) async {});
+          when(
+            () => repository.me(sessionSlug: options.sessionSlug),
+          ).thenAnswer(
+            (_) async =>
+                const AdmissionView(state: AdmissionViewState.admitted),
+          );
           final admission = ServerParticipantAdmission(
-            repository: admission_test.FakeRepository()
-              ..current = admission_test.snapshot('approved'),
+            repository: repository,
+            keeperRepository: keeperRepository,
             sessionSlug: options.sessionSlug,
-            initial: admission_test.initial(),
+            initial: const JoinResponse(
+              token: 'unused',
+              isAlreadyPresent: true,
+              admission: AdmissionView(state: AdmissionViewState.admitted),
+            ),
             connection: connection,
-            now: () => admission_test.time,
           );
           addTearDown(admission.dispose);
           await admission.start();
@@ -533,7 +552,7 @@ void main() {
           check(room.disconnectCount).equals(1);
           check(room.disposeCount).equals(1);
           check(controller.runtime.serverAdmission).isNull();
-          check(connection.events.isClosed).isTrue();
+          check(connection.events.isClosed).equals(true);
         },
       );
 
@@ -1079,6 +1098,33 @@ void main() {
           return (controller, factory.created.single);
         }
 
+        test(
+          'retries existing media when local subscription permission is granted',
+          () async {
+            final (controller, transport) = await connectedSession();
+            await transport.subscribeToExistingMedia();
+            check(transport.subscribeCalls).equals(1);
+
+            transport.emit(
+              const TransportParticipantUpdated(
+                ParticipantInfo(
+                  sid: 'local-sid',
+                  identity: 'local',
+                  name: 'Local',
+                  isLocal: true,
+                  canPublish: true,
+                  canSubscribe: true,
+                  canPublishData: true,
+                ),
+                permissionsChanged: true,
+              ),
+            );
+            await pumpEventQueue();
+
+            check(transport.subscribeCalls).equals(2);
+          },
+        );
+
         test('tracks a reconnect until the transport recovers', () async {
           final (controller, transport) = await connectedSession();
 
@@ -1162,9 +1208,14 @@ void main() {
             controller.state.connectionState,
           ).equals(RoomConnectionState.error);
 
-          await controller.rejoin();
+          check(await controller.resetAfterFailedJoin()).isTrue();
+          controller.runtime.attachServerAdmission(
+            _approvedAdmission(),
+            (_) {},
+          );
+          check(await controller.join()).equals(SessionJoinResult.success);
 
-          check(factory.created).length.equals(2);
+          check(factory.created.length).equals(2);
           check(factory.created.last.connectCalls).equals(1);
           check(
             controller.state.connectionState,
@@ -1335,16 +1386,14 @@ void main() {
           );
 
           check(
-            await controller.activateConnectedRoom(room: room),
+            await _activate(controller, room: room),
           ).equals(SessionJoinResult.retryableFailure);
           check(controller.lastJoinFailure).isA<StateError>();
 
           // The next attempt doesn't inherit the old cause.
           check(await controller.resetAfterFailedJoin()).isTrue();
           check(
-            await controller.activateConnectedRoom(
-              room: _CountingRoom(localParticipant),
-            ),
+            await _activate(controller, room: _CountingRoom(localParticipant)),
           ).equals(SessionJoinResult.success);
           check(controller.lastJoinFailure).isNull();
           await controller.leave();
@@ -1937,7 +1986,7 @@ void main() {
         when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
         final room = _CountingRoom(localParticipant);
         check(
-          await controller.activateConnectedRoom(room: room),
+          await _activate(controller, room: room),
         ).equals(SessionJoinResult.success);
         await room.listener.trigger(const RoomReconnectingEvent());
         check(
@@ -1945,7 +1994,7 @@ void main() {
         ).equals(SessionRuntimePhase.reconnecting);
 
         check(
-          await controller.activateConnectedRoom(room: room),
+          await _activate(controller, room: room),
         ).equals(SessionJoinResult.success);
 
         check(room.disconnectCount).equals(0);
@@ -2380,7 +2429,6 @@ void main() {
           roundNumber: 0,
         );
         var serverRoom = roomState;
-        var admittedRecipients = ['keeper'];
         var admissionRequests = 0;
         final client = RecordingClient(
           onRequest: (request) {
@@ -2391,23 +2439,11 @@ void main() {
                 request.path.endsWith('/state')
                     ? serverRoom.toJson()
                     : {
-                        'session_slug': eventSlug,
-                        'keeper': 'keeper',
-                        'room_version': serverRoom.version,
-                        'room_state': serverRoom.toJson(),
-                        'room_status': 'waiting_room',
                         'approval_required': true,
-                        'settings_revision': 1,
-                        'version': 1,
-                        'observed_at': '2026-01-01T00:00:00Z',
-                        'admitted_recipients': admittedRecipients,
-                        'admitted_count': 0,
-                        'activated_count': 0,
-                        'pending_count': 0,
-                        'participants': <Object>[],
                         'waiting': <Object>[],
-                        'requests': <Object>[],
-                        'history_truncated': false,
+                        'permanently_declined': <Object>[],
+                        'admitted': ['keeper'],
+                        'capacity': 0,
                       },
               ),
             );
@@ -2461,7 +2497,20 @@ void main() {
           'Admitted',
           const [],
         );
+        when(() => admittedParticipant.permissions).thenReturn(
+          const ParticipantPermissions(
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
+          ),
+        );
         when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
+        when(
+          () => localParticipant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) async => null);
         final room = _CountingRoom(
           localParticipant,
           remoteParticipantMap: {'admitted': admittedParticipant},
@@ -2484,37 +2533,43 @@ void main() {
         await pumpEventQueue();
         await controller.admission.synchronized;
         check(admissionRequests).equals(initialRequests);
-        check(controller.admission.serverDataRecipients).isNotNull();
 
-        admittedRecipients = ['keeper', 'admitted'];
         serverRoom = serverRoom.copyWith(
           version: 3,
           talkingOrder: ['admitted'],
         );
         controller.applyRoomState(serverRoom);
-        await controller.admission.synchronized;
-        check(admissionRequests).equals(initialRequests + 1);
-        check(controller.admission.error).isNull();
-        check(controller.admission.admittedIdentities).contains('admitted');
         await pumpEventQueue();
-        check(reconcilePolls).equals(1);
+        await controller.admission.synchronized;
+        check(admissionRequests).equals(initialRequests);
 
         controller.updateAdmittedMediaRecipients({'keeper', 'admitted'});
         await pumpEventQueue();
         check(reconcilePolls).equals(1);
 
+        final pendingParticipant = MockRemoteParticipant('pending', 'Pending');
+        when(
+          () => pendingParticipant.permissions,
+        ).thenReturn(const ParticipantPermissions());
         await room.listener.trigger(
-          ParticipantConnectedEvent(
-            participant: MockRemoteParticipant('pending', 'Pending'),
-          ),
+          ParticipantConnectedEvent(participant: pendingParticipant),
         );
         await pumpEventQueue();
         check(reconcilePolls).equals(1);
 
-        await room.listener.trigger(
-          ParticipantConnectedEvent(
-            participant: MockRemoteParticipant('admitted', 'Admitted'),
+        final connectedParticipant = MockRemoteParticipant(
+          'admitted',
+          'Admitted',
+        );
+        when(() => connectedParticipant.permissions).thenReturn(
+          const ParticipantPermissions(
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
           ),
+        );
+        await room.listener.trigger(
+          ParticipantConnectedEvent(participant: connectedParticipant),
         );
         await pumpEventQueue();
         check(reconcilePolls).equals(2);

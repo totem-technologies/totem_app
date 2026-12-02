@@ -73,16 +73,26 @@ Future<bool> _showJoinConfirmationDialog(
 
 /// The note under the join card after a join attempt failed with [error].
 String _joinFailureNote(Object? error) {
+  final cause = error is SessionJoinFailure ? error.cause : error;
+  final response = cause is ApiError ? cause.error : cause;
+  final admissionCode = response is RoomErrorResponse ? response.code : null;
   final kind = error is SessionJoinFailure ? error.kind : null;
-  return switch (kind) {
-    SessionErrorCategory.mediaDevice =>
-      "We couldn't start your camera or microphone. Check that Totem "
-          'can use them and no other app has them open, then try again.',
-    SessionErrorCategory.offline ||
-    SessionErrorCategory.serverUnreachable ||
-    SessionErrorCategory.connectionLost =>
-      "We couldn't join the session. Check your connection and try again.",
-    _ => "We couldn't join the session. Please try again.",
+  return switch (admissionCode) {
+    ErrorCode.banned => 'You are not able to join this session.',
+    ErrorCode.permanentlyDeclined =>
+      'Your request to join this session was declined.',
+    ErrorCode.waitingFull =>
+      'The waiting room is currently full. Please try again later.',
+    _ => switch (kind) {
+      SessionErrorCategory.mediaDevice =>
+        "We couldn't start your camera or microphone. Check that Totem "
+            'can use them and no other app has them open, then try again.',
+      SessionErrorCategory.offline ||
+      SessionErrorCategory.serverUnreachable ||
+      SessionErrorCategory.connectionLost =>
+        "We couldn't join the session. Check your connection and try again.",
+      _ => "We couldn't join the session. Please try again.",
+    },
   };
 }
 
@@ -147,6 +157,11 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_setWakeLock(enabled: true));
+      unawaited(
+        ref
+            .read(preJoinFlowControllerProvider(widget.sessionSlug).notifier)
+            .refreshAdmission(),
+      );
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
@@ -215,8 +230,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     if (!mounted) return false;
     if (outcome == PreJoinJoinOutcome.confirmationRequired) {
       await _promptJoinConfirmation(newAttempt: false);
-    } else if (outcome == PreJoinJoinOutcome.newAttemptConfirmationRequired) {
-      await _promptJoinConfirmation(newAttempt: true);
     }
     return ref.read(preJoinFlowControllerProvider(widget.sessionSlug)).phase ==
         PreJoinFlowPhase.joined;
@@ -475,11 +488,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
           ? 'Waiting room connection was lost. Check your connection and try again.'
           : _joinFailureNote(flow.error);
     }
-    final waitingMessage = switch (flow.keeperAvailability) {
-      AdmissionKeeperAvailability.unresponsive =>
-        "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
-      _ => null,
-    };
+
     void leaveWaiting() {
       if (_leavingWaiting) return;
       _leavingWaiting = true;
@@ -514,13 +523,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       notice: readiness == JoinReadiness.microphoneNeeded
           ? MediaRecoveryBanner(control: _control(MediaKind.microphone))
           : null,
-      // The unresponsive-Keeper warning stands alone, without tips.
-      tips:
-          pending &&
-              flow.keeperAvailability !=
-                  AdmissionKeeperAvailability.unresponsive
-          ? const GroundingMarquee()
-          : null,
+      tips: pending ? const GroundingMarquee() : null,
       joinCard: JoinTransitionCard(
         margin: const EdgeInsetsDirectional.symmetric(horizontal: 10),
         keepActionLoadingOnSuccess: true,
@@ -530,7 +533,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         note: joinNote,
         welcomeName: participantName,
         waiting: pending,
-        waitingMessage: waitingMessage,
+
         onLeaveWaiting: leaveWaiting,
       ),
     );
@@ -601,11 +604,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         onReturnToPreJoin: ref
             .read(preJoinFlowControllerProvider(widget.sessionSlug).notifier)
             .returnToPreJoin,
-        showAdmissionOrientation:
-            flow.admissionStatus == AdmissionStatus.approved,
+        showAdmissionOrientation: false,
         admissionReady: flow.phase == PreJoinFlowPhase.joined,
-        isReturningParticipant: flow.isReturningParticipant,
-        sessionStartedAtAdmission: flow.sessionStartedAtAdmission,
       ),
     );
   }

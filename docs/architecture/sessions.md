@@ -11,13 +11,14 @@ hidden client enforcement toggle, fallback to cooperative admission, or second
 client-owned admission implementation. A missing admission response, disabled
 endpoint, stale state or unavailable server must not silently admit a user.
 
-Keep Django's `SERVER_ENFORCED_ADMISSION` **off** until compatible participant and Keeper
-clients, an effective upgrade gate and the server are deployed and validated
-together. The flag defaults off; admission endpoints return `404
-feature_disabled` while it is off. The flag is a backend deployment control,
-not a client setting or a reason to fail open. Follow the server's
-`totem/rooms/ADMISSION_ROLLOUT.md` for cutover and rollback, including draining
-old rooms and accounting for previously issued tokens.
+The server rollout checklist is **NOT READY**. The current Django implementation
+still defaults `SERVER_ENFORCED_ADMISSION` off, and admission endpoints return
+`404 feature_disabled` while it is off. Removing that gate and verifying mandatory
+server enforcement are cutover prerequisites; the flag is not a client setting,
+a fail-open fallback, or a documented toggle rollback. Compatible participant and
+Keeper clients, an effective upgrade gate and the other blockers must be addressed
+before cutover. Follow `totem/rooms/ADMISSION_ROLLOUT.md` for deployment and
+rollback, including draining old rooms and accounting for previously issued tokens.
 
 ## Ownership
 
@@ -38,23 +39,23 @@ scope and screen lifetime alone do not prove a LiveKit resource has been release
 
 ## Admission flow and recovery
 
-The client creates request and attempt IDs, requests admission and obtains a
-`/join` token using those IDs, then connects once. It confirms the connected
-attempt with Django. Waiting permissions restrict media publication and
-subscription, data sends and attribute updates; presence is not approval.
-After a server decision and effective LiveKit permissions, the same room and
-preview tracks are handed off. After local activation succeeds, the client sends
-an activation receipt. Neither a token nor waiting presence records successful
-activation or makes a user eligible for turns.
+The existing room join API establishes the connection and returns the initial
+admission view. The observer starts from that view and refreshes the participant's
+server snapshot as needed, including after connection, permission, or notification
+events. A participant is approved only when the server view is admitted, the room
+connection is connected, and local media permissions are present; an admitted
+snapshot without those local conditions remains pending. Admission observes the
+room and tracks but does not own them or reconnect on its own. A waiting
+participant can cancel the current request. Refresh and synchronization failures
+are surfaced and retried with bounded backoff; waiting requests can expire based
+on server-provided expiry. Server snapshots, not presence or notifications, are
+authoritative, and the client does not run a permanent short-interval polling loop.
 
-On reconnection, refresh authenticated server state and confirm a pending or
-granting attempt again. If the SID changes after activation, create fresh
-request and attempt IDs and confirm the returning attempt against the existing
-reconnected room; do not reconnect solely for admission. Events, including
-`totem.admission.v2` notifications and permission changes, are refresh hints,
-not decisions. Fetch snapshots on attachment, reconnect, relevant events and
-after commands; use bounded retries on transient failures. Do not infer approval
-from presence or an event, or run a permanent short-interval polling loop.
+On reconnection or permission changes, refresh the server view and synchronize
+admitted state with the server. Notifications, including `totem.admission.v2`,
+and permission changes are refresh hints, not decisions. Fetch updated snapshots
+after relevant events and commands, and do not infer approval from presence or an
+event.
 
 The Keeper's **Require approval to join** setting is Django's per-Session
 `approval_required` policy, changed through the settings API by the current
@@ -81,7 +82,12 @@ LiveKit outages, token replay and identity-addressed permission races also limit
 revocation. Verify behavior on the deployed LiveKit configuration rather than
 assuming immediate invalidation or confidentiality.
 
-Before enabling enforcement, validate the full Keeper and participant workflows,
+Admission snapshots are server-owned state; LiveKit presence and local media
+permissions are observed separately. Recipient projections, where available, are
+advisory and fail closed when presence is unavailable, not confidentiality
+controls.
+
+Before cutover, validate the full Keeper and participant workflows,
 reconnection and replacement SIDs, partial failures, outage recovery, capacity,
 security controls and rollback using real LiveKit users, including Safari. The
 server rollout checklist requires at least four users; mocked transport tests do

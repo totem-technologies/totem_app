@@ -1,7 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
-import 'package:livekit_client/src/proto/livekit_models.pbenum.dart' as proto;
+
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
 import 'package:totem_core/features/sessions/media/livekit_server_admission_connection.dart';
@@ -49,7 +49,7 @@ void main() {
     await room.events.dispose();
   });
 
-  test('initial permissions require media grants and restricted identity', () {
+  test('media access requires publish, subscribe, and data permissions', () {
     when(
       () => local.permissions,
     ).thenReturn(const sdk.ParticipantPermissions());
@@ -69,62 +69,12 @@ void main() {
       ),
       const sdk.ParticipantPermissions(canPublish: true, canPublishData: true),
       const sdk.ParticipantPermissions(canPublish: true, canSubscribe: true),
-      const sdk.ParticipantPermissions(
-        canPublish: true,
-        canSubscribe: true,
-        canPublishData: true,
-        hidden: true,
-      ),
-      const sdk.ParticipantPermissions(
-        canPublish: true,
-        canSubscribe: true,
-        canPublishData: true,
-        canUpdateMetadata: true,
-      ),
     ]) {
       when(() => local.permissions).thenReturn(permissions);
       check(connection.hasMediaPermissions).isFalse();
     }
     room.localParticipant = null;
     check(connection.hasMediaPermissions).isFalse();
-  });
-
-  test('publish source allowlist must include camera and microphone', () {
-    for (final sources in [
-      <proto.TrackSource>[],
-      [proto.TrackSource.CAMERA, proto.TrackSource.MICROPHONE],
-      [
-        proto.TrackSource.SCREEN_SHARE,
-        proto.TrackSource.MICROPHONE,
-        proto.TrackSource.CAMERA,
-      ],
-    ]) {
-      when(() => local.permissions).thenReturn(
-        sdk.ParticipantPermissions(
-          canPublish: true,
-          canSubscribe: true,
-          canPublishData: true,
-          canPublishSources: sources,
-        ),
-      );
-      check(connection.hasMediaPermissions).isTrue();
-    }
-    for (final sources in [
-      [proto.TrackSource.CAMERA],
-      [proto.TrackSource.MICROPHONE],
-      [proto.TrackSource.SCREEN_SHARE, proto.TrackSource.SCREEN_SHARE_AUDIO],
-      [proto.TrackSource.UNKNOWN],
-    ]) {
-      when(() => local.permissions).thenReturn(
-        sdk.ParticipantPermissions(
-          canPublish: true,
-          canSubscribe: true,
-          canPublishData: true,
-          canPublishSources: sources,
-        ),
-      );
-      check(connection.hasMediaPermissions).isFalse();
-    }
   });
 
   test(
@@ -156,52 +106,44 @@ void main() {
     },
   );
 
-  test(
-    'maps admission notifications, presence, reconnect and terminal events',
-    () async {
-      final events = <ServerAdmissionConnectionEvent>[];
-      final subscription = connection.admissionEvents.listen(events.add);
-      addTearDown(subscription.cancel);
-      final remote = MockRemoteParticipant('remote', 'Remote');
-      room.events.emit(
-        const sdk.DataReceivedEvent(
-          participant: null,
-          data: [],
-          topic: 'totem.admission.v1',
-        ),
-      );
-      room.events.emit(
-        const sdk.DataReceivedEvent(participant: null, data: [], topic: null),
-      );
-      room.events.emit(
-        const sdk.DataReceivedEvent(
-          participant: null,
-          data: [],
-          topic: 'totem.admission.v2',
-        ),
-      );
-      room.events.emit(const sdk.RoomMetadataChangedEvent(metadata: 'state'));
-      room.events.emit(sdk.ParticipantConnectedEvent(participant: remote));
-      room.events.emit(sdk.ParticipantDisconnectedEvent(participant: remote));
-      room.events.emit(const sdk.RoomReconnectingEvent());
-      room.events.emit(const sdk.RoomResumingEvent());
-      room.events.emit(const sdk.RoomReconnectedEvent());
-      room.events.emit(
-        sdk.RoomDisconnectedEvent(reason: sdk.DisconnectReason.clientInitiated),
-      );
-      await Future<void>.delayed(Duration.zero);
-      check(events).deepEquals([
-        ServerAdmissionConnectionEvent.notification,
-        ServerAdmissionConnectionEvent.notification,
-        ServerAdmissionConnectionEvent.presenceChanged,
-        ServerAdmissionConnectionEvent.presenceChanged,
-        ServerAdmissionConnectionEvent.disconnected,
-        ServerAdmissionConnectionEvent.disconnected,
-        ServerAdmissionConnectionEvent.reconnected,
-        ServerAdmissionConnectionEvent.terminated,
-      ]);
-    },
-  );
+  test('maps admission notifications, reconnect and terminal events', () async {
+    final events = <ServerAdmissionConnectionEvent>[];
+    final subscription = connection.admissionEvents.listen(events.add);
+    addTearDown(subscription.cancel);
+    room.events.emit(
+      const sdk.DataReceivedEvent(
+        participant: null,
+        data: [],
+        topic: 'totem.admission.v1',
+      ),
+    );
+    room.events.emit(
+      const sdk.DataReceivedEvent(participant: null, data: [], topic: null),
+    );
+    room.events.emit(
+      const sdk.DataReceivedEvent(
+        participant: null,
+        data: [],
+        topic: 'totem.admission.v2',
+      ),
+    );
+    room.events.emit(const sdk.RoomMetadataChangedEvent(metadata: 'state'));
+    room.events.emit(const sdk.RoomReconnectingEvent());
+    room.events.emit(const sdk.RoomResumingEvent());
+    room.events.emit(const sdk.RoomReconnectedEvent());
+    room.events.emit(
+      sdk.RoomDisconnectedEvent(reason: sdk.DisconnectReason.clientInitiated),
+    );
+    await Future<void>.delayed(Duration.zero);
+    check(events).deepEquals([
+      ServerAdmissionConnectionEvent.notification,
+      ServerAdmissionConnectionEvent.notification,
+      ServerAdmissionConnectionEvent.disconnected,
+      ServerAdmissionConnectionEvent.disconnected,
+      ServerAdmissionConnectionEvent.reconnected,
+      ServerAdmissionConnectionEvent.terminated,
+    ]);
+  });
 
   test('dispose stops notifications without owning the room', () async {
     final events = <ServerAdmissionConnectionEvent>[];

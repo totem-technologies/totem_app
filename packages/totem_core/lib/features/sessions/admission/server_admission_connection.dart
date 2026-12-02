@@ -2,8 +2,7 @@
 abstract class ServerAdmissionConnection {
   bool get isConnected;
   bool get hasMediaPermissions;
-  String get localSid;
-  bool isPresent(String identity);
+
   Stream<ServerAdmissionConnectionEvent> get admissionEvents;
   Future<void> dispose();
 }
@@ -14,5 +13,4 @@ enum ServerAdmissionConnectionEvent {
   disconnected,
   terminated,
   notification,
-  presenceChanged,
 }

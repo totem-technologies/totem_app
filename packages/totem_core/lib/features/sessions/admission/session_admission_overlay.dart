@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart'
-    show Participant, ParticipantStatus;
+    show AdmissionDecisionInputDecision, AdmissionEntry;
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_panel.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_scope.dart';
@@ -84,25 +84,29 @@ class _SessionAdmissionOverlayState
       service?.addListener(_changed);
     }
     return SessionAdmissionScope(
-      requests: service?.requests ?? const <Participant>[],
-      attempts: service?.attempts ?? const <Participant>[],
+      requests: service?.requests ?? const <AdmissionEntry>[],
       enabled: service?.approvalRequired ?? false,
       busy: service?.busy ?? false,
       onRetry: service?.snapshot == null && service != null
           ? service.sync
           : null,
       onRefresh: service?.error != null ? service?.sync : null,
-      onRetryUnresolved: service?.hasUnresolvedCommand == true
-          ? () async {
-              await service!.retryUnresolved();
-            }
-          : null,
+
       error: service?.error,
-      onDecision: (request, approve) async {
-        await service?.decide(request, approve);
-      },
+      onDecision: (request, approve) =>
+          service?.decide(
+            request,
+            approve
+                ? AdmissionDecisionInputDecision.approve
+                : AdmissionDecisionInputDecision.decline,
+          ) ??
+          Future.value(),
       onDeclinePermanently: (request) =>
-          service?.decide(request, false, permanently: true) ?? Future.value(),
+          service?.decide(
+            request,
+            AdmissionDecisionInputDecision.permanentlyDecline,
+          ) ??
+          Future.value(),
       onAdmitAll: () async => await service?.admitAll() ?? false,
       child: widget.child,
     );
@@ -125,20 +129,13 @@ class SessionAdmissionQueueControl extends ConsumerWidget {
       return child ?? const SizedBox.shrink();
     }
     final retry = admission.onRetry;
-    final joining = admission.attempts.any(
-      (attempt) => attempt.status == ParticipantStatus.approved,
-    );
+
     if (retry == null &&
         admission.onRefresh == null &&
-        admission.onRetryUnresolved == null &&
-        admission.requests.isEmpty &&
-        !joining) {
+        admission.requests.isEmpty) {
       return child ?? const SizedBox.shrink();
     }
-    final label =
-        retry != null ||
-            admission.onRefresh != null ||
-            admission.onRetryUnresolved != null
+    final label = retry != null || admission.onRefresh != null
         ? 'Admission needs attention'
         : admission.requests.isEmpty
         ? 'Admission in progress'
@@ -242,13 +239,7 @@ class _SessionAdmissionPanelState extends ConsumerState<SessionAdmissionPanel> {
                       'Could not load admission data. Please retry.',
                 ),
                 OutlinedButton(onPressed: retry, child: const Text('Retry')),
-                if (admission.onRetryUnresolved case final retryCommand?)
-                  OutlinedButton(
-                    onPressed: admission.busy
-                        ? null
-                        : () => unawaited(retryCommand()),
-                    child: const Text('Retry unresolved command'),
-                  ),
+
                 OutlinedButton(onPressed: close, child: const Text('Close')),
               ],
             ),
@@ -263,13 +254,13 @@ class _SessionAdmissionPanelState extends ConsumerState<SessionAdmissionPanel> {
       child: SafeArea(
         child: KeeperAdmissionPanel(
           requests: admission.requests,
-          attempts: admission.attempts,
+
           busy: admission.busy,
           embedded: true,
           desktop: widget.docked,
           error: admission.error,
           onRefresh: admission.onRefresh,
-          onRetryUnresolved: admission.onRetryUnresolved,
+
           onDecision: admission.onDecision,
           onDeclinePermanently: admission.onDeclinePermanently,
           onAdmitAll: () => unawaited(admission.onAdmitAll()),

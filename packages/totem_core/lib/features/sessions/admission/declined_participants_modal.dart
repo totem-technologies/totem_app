@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart'
-    show Participant;
+    show AdmissionEntry;
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
@@ -53,7 +53,7 @@ class DeclinedParticipants extends ConsumerStatefulWidget {
 }
 
 class _DeclinedParticipantsState extends ConsumerState<DeclinedParticipants> {
-  Future<void> _allow(Participant participant) async {
+  Future<void> _allow(AdmissionEntry participant) async {
     final service = ref.read(currentSessionProvider)?.admission;
     if (service?.mounted != true || service!.busy) return;
     try {
@@ -69,7 +69,7 @@ class _DeclinedParticipantsState extends ConsumerState<DeclinedParticipants> {
           sessionNavigatorContext(context),
           useRootNavigator: false,
           message:
-              'Failed to allow ${participant.user.name.value ?? participant.identity}',
+              'Failed to allow ${participant.user.name.value ?? participant.requestId}',
         );
       }
     }
@@ -180,7 +180,7 @@ class _DeclinedParticipantsState extends ConsumerState<DeclinedParticipants> {
                                   itemBuilder: (context, index) =>
                                       _DeclinedParticipantItem(
                                         key: ValueKey(
-                                          participants[index].identity,
+                                          participants[index].requestId,
                                         ),
                                         participant: participants[index],
                                         disabled: service.busy,
@@ -213,14 +213,14 @@ class _DeclinedParticipantItem extends StatelessWidget {
     super.key,
   });
 
-  final Participant participant;
+  final AdmissionEntry participant;
   final bool disabled;
-  final Future<void> Function(Participant) onAllow;
+  final Future<void> Function(AdmissionEntry) onAllow;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final identity = participant.identity;
+    final identity = participant.user.slug.value ?? participant.requestId;
     final name = participant.user.name.value;
 
     return Container(

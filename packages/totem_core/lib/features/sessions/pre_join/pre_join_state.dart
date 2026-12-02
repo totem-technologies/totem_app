@@ -24,7 +24,7 @@ enum PreJoinFlowPhase { idle, joining, pending, joined }
 
 enum PreJoinJoinOutcome {
   confirmationRequired,
-  newAttemptConfirmationRequired,
+
   pending,
   joined,
   retryableFailure,
@@ -126,9 +126,7 @@ class PreJoinFlowState {
     this.sessionOptions,
 
     this.admissionStatus,
-    this.isReturningParticipant = false,
-    this.sessionStartedAtAdmission,
-    this.keeperAvailability = AdmissionKeeperAvailability.checking,
+
     this.error,
   });
 
@@ -136,9 +134,7 @@ class PreJoinFlowState {
   final SessionOptions? sessionOptions;
 
   final AdmissionStatus? admissionStatus;
-  final bool isReturningParticipant;
-  final bool? sessionStartedAtAdmission;
-  final AdmissionKeeperAvailability keeperAvailability;
+
   final Object? error;
 
   PreJoinFlowState copyWith({
@@ -148,9 +144,7 @@ class PreJoinFlowState {
 
     AdmissionStatus? admissionStatus,
     bool clearAdmissionStatus = false,
-    bool? isReturningParticipant,
-    bool? sessionStartedAtAdmission,
-    AdmissionKeeperAvailability? keeperAvailability,
+
     Object? error,
     bool clearError = false,
   }) {
@@ -163,13 +157,6 @@ class PreJoinFlowState {
       admissionStatus: clearAdmissionStatus
           ? null
           : admissionStatus ?? this.admissionStatus,
-      isReturningParticipant:
-          !clearAdmissionStatus &&
-          (isReturningParticipant ?? this.isReturningParticipant),
-      sessionStartedAtAdmission: clearAdmissionStatus
-          ? null
-          : sessionStartedAtAdmission ?? this.sessionStartedAtAdmission,
-      keeperAvailability: keeperAvailability ?? this.keeperAvailability,
 
       error: clearError ? null : error ?? this.error,
     );

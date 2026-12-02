@@ -1,10 +1,7 @@
 import 'dart:async';
 
 import 'package:livekit_client/livekit_client.dart';
-// The pinned SDK exposes canPublishSources using this protobuf enum but does
-// not export it from its public library.
-// ignore: implementation_imports
-import 'package:livekit_client/src/proto/livekit_models.pbenum.dart' as proto;
+
 import 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 
@@ -28,12 +25,6 @@ class LiveKitServerAdmissionConnection implements ServerAdmissionConnection {
       )
       ..on<RoomDisconnectedEvent>(
         (_) => _emit(ServerAdmissionConnectionEvent.terminated),
-      )
-      ..on<ParticipantConnectedEvent>(
-        (_) => _emit(ServerAdmissionConnectionEvent.presenceChanged),
-      )
-      ..on<ParticipantDisconnectedEvent>(
-        (_) => _emit(ServerAdmissionConnectionEvent.presenceChanged),
       )
       ..on<RoomMetadataChangedEvent>(
         (_) => _emit(ServerAdmissionConnectionEvent.notification),
@@ -66,25 +57,8 @@ class LiveKitServerAdmissionConnection implements ServerAdmissionConnection {
     return permission != null &&
         permission.canPublish &&
         permission.canSubscribe &&
-        permission.canPublishData &&
-        (permission.canPublishSources.isEmpty ||
-            (permission.canPublishSources.contains(proto.TrackSource.CAMERA) &&
-                permission.canPublishSources.contains(
-                  proto.TrackSource.MICROPHONE,
-                ))) &&
-        !permission.canUpdateMetadata &&
-        !permission.hidden;
+        permission.canPublishData;
   }
-
-  @override
-  String get localSid => room.localParticipant?.sid ?? '';
-
-  @override
-  bool isPresent(String identity) =>
-      room.localParticipant?.identity == identity ||
-      room.remoteParticipants.values.any(
-        (participant) => participant.identity == identity,
-      );
 
   @override
   Stream<ServerAdmissionConnectionEvent> get admissionEvents => _events.stream;

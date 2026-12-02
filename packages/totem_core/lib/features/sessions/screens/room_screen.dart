@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -48,7 +49,8 @@ class VideoSessionScreen extends ConsumerStatefulWidget {
 
 // Use shared helper to determine transient join disconnect reasons.
 
-class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
+class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen>
+    with WidgetsBindingObserver {
   static var _didWarmEmojiGlyphs = false;
 
   bool _admissionOrientationDismissed = false;
@@ -57,6 +59,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _warmEmojiGlyphs();
     ref
@@ -78,6 +81,20 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
       )
       ..listenManual(roomStatusProvider, (_, _) => _syncAdmissionOrientation());
     _syncAdmissionOrientation(rebuild: false);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final session = ref.read(currentSessionProvider);
+    if (session == null) return;
+    unawaited(session.refreshAfterResume());
   }
 
   @override
@@ -310,6 +327,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
         waitingForAdmission ? RoomScreen.loading : currentRoomScreen,
         currentSessionEvent,
         disconnectReason,
+        connectionState: connectionState,
         sessionError: sessionError,
         isOffline: isOffline,
         wasRemoved: wasRemoved,
@@ -322,6 +340,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     RoomScreen screen,
     SessionDetailSchema sessionEvent,
     DisconnectReason? disconnectReason, {
+    required RoomConnectionState connectionState,
     required RoomError? sessionError,
     required bool isOffline,
     required bool wasRemoved,
@@ -341,7 +360,9 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     switch (screen) {
       case RoomScreen.error:
         return SessionErrorScreen(
-          onRetry: widget.onReturnToPreJoin,
+          onRetry: connectionState == RoomConnectionState.disconnected
+              ? widget.onReturnToPreJoin
+              : session.rejoin,
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:

@@ -210,13 +210,13 @@ final listSubscribedSpacesProvider = ListSubscribedSpacesProvider._();
 final class ListSubscribedSpacesProvider
     extends
         $FunctionalProvider<
-          AsyncValue<List<SpaceSchema>>,
-          List<SpaceSchema>,
-          FutureOr<List<SpaceSchema>>
+          AsyncValue<List<SpaceSchema2>>,
+          List<SpaceSchema2>,
+          FutureOr<List<SpaceSchema2>>
         >
     with
-        $FutureModifier<List<SpaceSchema>>,
-        $FutureProvider<List<SpaceSchema>> {
+        $FutureModifier<List<SpaceSchema2>>,
+        $FutureProvider<List<SpaceSchema2>> {
   ListSubscribedSpacesProvider._()
     : super(
         from: null,
@@ -233,18 +233,18 @@ final class ListSubscribedSpacesProvider
 
   @$internal
   @override
-  $FutureProviderElement<List<SpaceSchema>> $createElement(
+  $FutureProviderElement<List<SpaceSchema2>> $createElement(
     $ProviderPointer pointer,
   ) => $FutureProviderElement(pointer);
 
   @override
-  FutureOr<List<SpaceSchema>> create(Ref ref) {
+  FutureOr<List<SpaceSchema2>> create(Ref ref) {
     return listSubscribedSpaces(ref);
   }
 }
 
 String _$listSubscribedSpacesHash() =>
-    r'fb3688c7eb419bc4142ed03b31fb4cc0e4f74fba';
+    r'7291d62ac56275d19416fecc290b49421d6c8af1';
 
 @ProviderFor(subscribeToSpace)
 final subscribeToSpaceProvider = SubscribeToSpaceFamily._();

@@ -92,6 +92,14 @@ class LiveKitSessionTransport implements SessionTransport {
           ),
         ),
       )
+      ..on<sdk.ParticipantPermissionsUpdatedEvent>(
+        (event) => _emit(
+          TransportParticipantUpdated(
+            event.participant.toInfo(),
+            permissionsChanged: true,
+          ),
+        ),
+      )
       ..on<sdk.DataReceivedEvent>((event) {
         if (_disposed) return;
         final packet = SessionTransportPacket(
@@ -157,7 +165,9 @@ class LiveKitSessionTransport implements SessionTransport {
   @override
   List<ParticipantInfo> get participants => List.unmodifiable([
     if (_room.localParticipant case final local?) local.toInfo(),
-    ..._room.remoteParticipants.values.map((p) => p.toInfo()),
+    ..._room.remoteParticipants.values.map(
+      (participant) => participant.toInfo(),
+    ),
   ]);
   void _emit(SessionTransportEvent event) {
     if (!_disposed) _events.add(event);

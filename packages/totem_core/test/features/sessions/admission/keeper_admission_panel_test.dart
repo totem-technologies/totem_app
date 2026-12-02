@@ -22,14 +22,14 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final requests = List.generate(
         count,
-        (index) => admissionParticipant('guest-$index', name: 'Guest $index'),
+        (index) => admissionEntry('guest-$index', name: 'Guest $index'),
       );
       String? admitted;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             for (final request in requests)
-              userProfileProvider(request.identity).overrideWith(
+              userProfileProvider(request.user.slug.value!).overrideWith(
                 (ref) => PublicUserSchema(
                   profileAvatarType: ProfileAvatarTypeEnum.td,
                   dateCreated: DateTime.utc(2024),
@@ -43,7 +43,7 @@ void main() {
                 child: KeeperAdmissionPanel(
                   requests: requests,
                   onDecision: (request, approve) async {
-                    if (approve) admitted = request.identity;
+                    if (approve) admitted = request.user.slug.value!;
                   },
                   onAdmitAll: () {},
                   onClose: () {},
@@ -60,7 +60,7 @@ void main() {
       ).isLessThan(640 * 0.36);
       await tester.ensureVisible(find.text('Admit').last);
       await tester.tap(find.text('Admit').last);
-      check(admitted).equals(requests.last.identity);
+      check(admitted).equals(requests.last.user.slug.value);
       check(tester.takeException()).isNull();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -70,11 +70,11 @@ void main() {
   testWidgets(
     'embedded panel fills its rail with readable text in active Session',
     (tester) async {
-      final request = admissionParticipant('guest', name: 'Guest');
+      final request = admissionEntry('guest', name: 'Guest');
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            userProfileProvider(request.identity).overrideWith(
+            userProfileProvider(request.user.slug.value!).overrideWith(
               (ref) => PublicUserSchema(
                 profileAvatarType: ProfileAvatarTypeEnum.td,
                 dateCreated: DateTime.utc(2024),
@@ -125,8 +125,8 @@ void main() {
   testWidgets('ignores actions for a request removed before the tap', (
     tester,
   ) async {
-    final request = admissionParticipant('guest', name: 'Guest');
-    final requests = ValueNotifier<List<Participant>>([request]);
+    final request = admissionEntry('guest', name: 'Guest');
+    final requests = ValueNotifier<List<AdmissionEntry>>([request]);
     addTearDown(requests.dispose);
     var decisions = 0;
     await tester.pumpWidget(
@@ -141,7 +141,7 @@ void main() {
         ],
         child: MaterialApp(
           home: Scaffold(
-            body: ValueListenableBuilder<List<Participant>>(
+            body: ValueListenableBuilder<List<AdmissionEntry>>(
               valueListenable: requests,
               builder: (context, current, child) => KeeperAdmissionPanel(
                 requests: current,
@@ -161,8 +161,8 @@ void main() {
     );
     requests.value = [];
     await tester.pump();
-    staleActions.onAdmit!('guest');
-    staleActions.onDecline!('guest');
+    staleActions.onAdmit!('request-guest');
+    staleActions.onDecline!('request-guest');
     await tester.pump();
     check(decisions).equals(0);
     check(tester.takeException()).isNull();
@@ -174,8 +174,8 @@ void main() {
     tester,
   ) async {
     final requests = [
-      admissionParticipant('alice', name: 'Alice'),
-      admissionParticipant('bob', name: 'Bob'),
+      admissionEntry('alice', name: 'Alice'),
+      admissionEntry('bob', name: 'Bob'),
     ];
     final decisions = <String>[];
     var admittedAll = false;
@@ -184,7 +184,7 @@ void main() {
       ProviderScope(
         overrides: [
           for (final request in requests)
-            userProfileProvider(request.identity).overrideWith(
+            userProfileProvider(request.user.slug.value!).overrideWith(
               (ref) => PublicUserSchema(
                 profileAvatarType: ProfileAvatarTypeEnum.td,
                 dateCreated: DateTime.utc(2024),
@@ -196,7 +196,7 @@ void main() {
             body: KeeperAdmissionPanel(
               requests: requests,
               onDecision: (request, approve) async {
-                decisions.add('${request.identity}:$approve');
+                decisions.add('${request.user.slug.value!}:$approve');
               },
               onAdmitAll: () => admittedAll = true,
               onClose: () => dismissed = true,
@@ -227,11 +227,9 @@ void main() {
   testWidgets('does not decline a replacement request after confirmation', (
     tester,
   ) async {
-    final original = admissionParticipant('alice', name: 'Alice');
-    final replacement = original.copyWith(
-      attemptId: const Omittable('new-attempt'),
-    );
-    final requests = ValueNotifier<List<Participant>>([original]);
+    final original = admissionEntry('alice', name: 'Alice');
+    final replacement = original.copyWith(requestId: 'request-alice-new');
+    final requests = ValueNotifier<List<AdmissionEntry>>([original]);
     addTearDown(requests.dispose);
     var decisions = 0;
     await tester.pumpWidget(
@@ -246,7 +244,7 @@ void main() {
         ],
         child: MaterialApp(
           home: Scaffold(
-            body: ValueListenableBuilder<List<Participant>>(
+            body: ValueListenableBuilder<List<AdmissionEntry>>(
               valueListenable: requests,
               builder: (context, current, _) => KeeperAdmissionPanel(
                 requests: current,
@@ -273,11 +271,11 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('permanent decline forwards the selected participant', (
+  testWidgets('permanent decline forwards the selected admission entry', (
     tester,
   ) async {
-    final request = admissionParticipant('alice', name: 'Alice');
-    Participant? declined;
+    final request = admissionEntry('alice', name: 'Alice');
+    AdmissionEntry? declined;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [

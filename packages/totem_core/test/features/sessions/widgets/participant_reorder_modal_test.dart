@@ -10,6 +10,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
+import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
@@ -17,6 +18,7 @@ import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../media/test_participants.dart';
 import '../session_test_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
 class _TestAdmission extends FakeAdmissionService {
   Set<String>? recipients;
@@ -30,9 +32,13 @@ class _TestAdmission extends FakeAdmissionService {
 
 class _TestSession extends MockSessionController {
   final _TestAdmission _admission = _TestAdmission();
+  FakeSessionTransport? connectedTransport;
 
   @override
   _TestAdmission get admission => _admission;
+
+  @override
+  FakeSessionTransport? get transport => connectedTransport;
 }
 
 class _ReorderTestHarness {
@@ -120,6 +126,79 @@ void main() {
     registerFallbackValue(TrackSource.camera);
     registerFallbackValue(<String>[]);
   });
+
+  testWidgets(
+    'keeps admitted offline order entries but hides waiting and restricted connected entries',
+    (tester) async {
+      const roomState = RoomState(
+        sessionSlug: 'test-session',
+        version: 1,
+        status: RoomStatus.waitingRoom,
+        turnState: TurnState.idle,
+        statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
+        talkingOrder: [
+          'keeper-1',
+          'user-1',
+          'offline-admitted',
+          'restricted-connected',
+          'waiting-connected',
+        ],
+        keeper: 'keeper-1',
+        roundNumber: 1,
+      );
+      final harness = _createHarness(
+        participantIds: ['keeper-1', 'user-1'],
+        roomState: roomState,
+        speakingNow: 'keeper-1',
+      );
+      final transport = FakeSessionTransport()
+        ..participants = [
+          for (final identity in [
+            'keeper-1',
+            'user-1',
+            'restricted-connected',
+            'waiting-connected',
+          ])
+            ParticipantInfo(
+              sid: identity,
+              identity: identity,
+              name: identity,
+              canPublish:
+                  identity != 'restricted-connected' &&
+                  identity != 'waiting-connected',
+              canSubscribe:
+                  identity != 'restricted-connected' &&
+                  identity != 'waiting-connected',
+              canPublishData:
+                  identity != 'restricted-connected' &&
+                  identity != 'waiting-connected',
+            ),
+        ];
+
+      harness.session.connectedTransport = transport;
+      addTearDown(transport.dispose);
+      await _pumpReorderWidget(
+        tester,
+        harness,
+        admittedIdentities: {
+          'keeper-1',
+          'user-1',
+          'offline-admitted',
+          'restricted-connected',
+        },
+        child: const MaterialApp(
+          home: Scaffold(body: ParticipantReorderWidget()),
+        ),
+      );
+
+      check(
+        find.byType(ReorderableDragStartListener).evaluate().length,
+      ).equals(2);
+      check(find.text('offline-admitted').evaluate()).isNotEmpty();
+      check(find.text('restricted-connected').evaluate()).isEmpty();
+      check(find.text('waiting-connected').evaluate()).isEmpty();
+    },
+  );
 
   testWidgets('save sends reordered identities with keeper first', (
     tester,

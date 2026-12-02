@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
-import 'package:flutter/foundation.dart' show AsyncCallback;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart'
-    show Participant, ParticipantStatus;
-import 'package:totem_core/core/config/theme.dart';
+    show AdmissionEntry;
+
 import 'package:totem_core/features/sessions/admission/session_admission_list.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
@@ -22,24 +22,23 @@ class KeeperAdmissionPanel extends StatefulWidget {
     required this.onClose,
     required this.busy,
     required this.desktop,
-    this.attempts = const [],
+
     this.onDeclinePermanently,
     this.error,
     this.onRefresh,
-    this.onRetryUnresolved,
+
     this.embedded = false,
     super.key,
   });
 
-  final List<Participant> requests;
-  final List<Participant> attempts;
-  final Future<void> Function(Participant request, bool approve) onDecision;
-  final Future<void> Function(Participant request)? onDeclinePermanently;
+  final List<AdmissionEntry> requests;
+  final Future<void> Function(AdmissionEntry request, bool approve) onDecision;
+  final Future<void> Function(AdmissionEntry request)? onDeclinePermanently;
   final VoidCallback onAdmitAll;
   final VoidCallback onClose;
   final String? error;
   final VoidCallback? onRefresh;
-  final AsyncCallback? onRetryUnresolved;
+
   final bool busy;
   final bool desktop;
 
@@ -51,33 +50,14 @@ class KeeperAdmissionPanel extends StatefulWidget {
 }
 
 class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
-  String _status(ParticipantStatus status) => switch (status) {
-    ParticipantStatus.pending => 'Waiting for a decision',
-    ParticipantStatus.approved => 'Approval sent · joining',
-    ParticipantStatus.activated => 'Joined the Session',
-    ParticipantStatus.declined => 'Declined',
-    ParticipantStatus.cancelled => 'Canceled',
-    ParticipantStatus.expired => 'Request expired',
-    ParticipantStatus.failed => 'Could not join · may request again',
-    _ => status.value,
-  };
-
-  bool _isCurrent(Participant request) => widget.requests.any(
-    (current) =>
-        current.identity == request.identity &&
-        current.requestId.value == request.requestId.value &&
-        current.attemptId.value == request.attemptId.value,
-  );
+  bool _isCurrent(AdmissionEntry request) =>
+      widget.requests.any((current) => current.requestId == request.requestId);
 
   @override
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
     final theme = Theme.of(context);
-    final statuses = widget.attempts.where(
-      (attempt) => !widget.requests.any(
-        (request) => request.identity == attempt.identity,
-      ),
-    );
+
     final content = SizedBox(
       width: widget.desktop ? 380 : double.infinity,
       child: SingleChildScrollView(
@@ -99,19 +79,15 @@ class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
                 onPressed: refresh,
                 child: const Text('Retry refresh'),
               ),
-            if (widget.onRetryUnresolved case final retry?)
-              OutlinedButton(
-                onPressed: widget.busy ? null : () => unawaited(retry()),
-                child: const Text('Retry unresolved command'),
-              ),
+
             SessionAdmissionList(
               guests: [
                 for (final request in widget.requests)
                   SessionAdmissionGuest(
-                    id: request.identity,
-                    name: request.user.name.value ?? request.identity,
+                    id: request.requestId,
+                    name: request.user.name.value ?? request.requestId,
                     avatar: UserAvatar.slug(
-                      request.identity,
+                      request.user.slug.value ?? request.requestId,
                       radius: 18,
                       borderWidth: 0,
                     ),
@@ -121,14 +97,14 @@ class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
               onClose: widget.onClose,
               onAdmit: (id) {
                 final request = widget.requests.firstWhereOrNull(
-                  (request) => request.identity == id,
+                  (request) => request.requestId == id,
                 );
                 if (request == null) return;
                 unawaited(widget.onDecision(request, true));
               },
               onDecline: (id) async {
                 final request = widget.requests.firstWhereOrNull(
-                  (request) => request.identity == id,
+                  (request) => request.requestId == id,
                 );
                 if (request == null) return;
                 final action = await showDialog<_DeclineAction>(
@@ -136,7 +112,7 @@ class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
                   useRootNavigator: false,
                   builder: (dialogContext) => ConfirmationDialog(
                     content:
-                        'Are you sure you want to decline ${request.user.name.value ?? request.identity}?'
+                        'Are you sure you want to decline ${request.user.name.value ?? request.requestId}?'
                         '${widget.onDeclinePermanently == null ? '' : "\n\nDecline Permanently also declines future requests for this Session. You can undo this in Declined Participants."}',
                     scrollable: true,
                     confirmButtonText: 'Decline',
@@ -163,17 +139,6 @@ class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
               },
               onAdmitAll: widget.onAdmitAll,
             ),
-            for (final attempt in statuses)
-              Semantics(
-                label:
-                    '${attempt.user.name.value ?? attempt.identity}: ${_status(attempt.status)}',
-                child: Text(
-                  '${attempt.user.name.value ?? attempt.identity} · ${_status(attempt.status)}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppTheme.slate,
-                  ),
-                ),
-              ),
           ],
         ),
       ),

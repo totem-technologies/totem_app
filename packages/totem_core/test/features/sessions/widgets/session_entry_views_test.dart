@@ -80,7 +80,7 @@ void main() {
   testWidgets('Keeper declines only after confirming the request', (
     tester,
   ) async {
-    final request = admissionParticipant('guest-7', name: 'Sara');
+    final request = admissionEntry('guest-7', name: 'Sara');
     var declines = 0;
     await tester.pumpWidget(
       ProviderScope(

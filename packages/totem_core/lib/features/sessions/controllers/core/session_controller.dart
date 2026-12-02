@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
@@ -192,6 +193,16 @@ class SessionController extends _$SessionController {
     return ref.read(sessionKeeperControllerProvider(this).notifier);
   }
 
+  Future<void> refreshAfterResume() async {
+    if (state.connectionState != RoomConnectionState.connected ||
+        !ref.mounted) {
+      return;
+    }
+    admission.sync();
+    await runtime.serverAdmission?.refresh();
+    await _scheduleServerStatePoll();
+  }
+
   bool isCurrentUserKeeper() {
     final currentUserSlug = ref.read(
       authControllerProvider.select((auth) => auth.user?.slug.value),
@@ -208,6 +219,18 @@ class SessionController extends _$SessionController {
   SessionReactionBuffer? get reactionBuffer => _reactionBuffer;
   late SessionPacketRouter _packets;
   void addSessionChatMessage(SessionChatMessage message) => chat.add(message);
+
+  Set<String>? _sessionDataRecipients() {
+    final transport = _transport;
+    if (transport == null) return null;
+    return transport.participants
+        .where(
+          (participant) =>
+              !participant.isLocal && participant.hasSessionPermissions,
+        )
+        .map((participant) => participant.identity)
+        .toSet();
+  }
 
   void markParticipantRemoved(RemoveReason reason) {
     _dispatch(ParticipantRemoved(reason));
@@ -226,7 +249,7 @@ class SessionController extends _$SessionController {
     _admittedMediaRecipients = Set.unmodifiable(identities);
 
     final remoteParticipants = _transport?.participants
-        .where((p) => !p.isLocal)
+        .where((p) => !p.isLocal && p.hasSessionPermissions)
         .map((p) => p.identity)
         .toSet();
     if (remoteParticipants != null &&
@@ -248,7 +271,7 @@ class SessionController extends _$SessionController {
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
-      broadcastRecipients: () => admission.serverDataRecipients,
+      broadcastRecipients: _sessionDataRecipients,
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),
@@ -256,7 +279,7 @@ class SessionController extends _$SessionController {
     _reactions = SessionReactionsService(
       transport: () => transport,
       hasKeeper: () => state.hasKeeper,
-      broadcastRecipients: () => admission.serverDataRecipients,
+      broadcastRecipients: _sessionDataRecipients,
       emit: ownedReactionBuffer.emitIncomingReaction,
       onError: (error, stack) => ErrorHandler.logError(
         error,
@@ -335,7 +358,6 @@ class SessionController extends _$SessionController {
     SessionTransport? observedAdmissionTransport;
     (RoomConnectionState, RoomStatus, String, bool?, String?, bool)?
     admissionInputs;
-    Set<String>? observedAdmissionParticipants;
     listenSelf((_, next) {
       devices.syncWithSession();
       final connection = transport;
@@ -347,15 +369,12 @@ class SessionController extends _$SessionController {
         connection?.localIdentity,
         runtime.acceptsEvents,
       );
-      final participants = next.roomState.talkingOrder.toSet();
       if (inputs == admissionInputs &&
-          identical(connection, observedAdmissionTransport) &&
-          setEquals(participants, observedAdmissionParticipants)) {
+          identical(connection, observedAdmissionTransport)) {
         return;
       }
       admissionInputs = inputs;
       observedAdmissionTransport = connection;
-      observedAdmissionParticipants = participants;
       if (runtime.acceptsEvents) {
         admission.sync();
       } else {
@@ -613,7 +632,13 @@ class SessionController extends _$SessionController {
 
   bool _isMediaRecipientOrKeeper(String identity) =>
       _admittedMediaRecipients?.contains(identity) == true ||
-      identity == state.roomState.keeper;
+      identity == state.roomState.keeper ||
+      _transport?.participants.any(
+            (participant) =>
+                participant.identity == identity &&
+                participant.hasSessionPermissions,
+          ) ==
+          true;
 
   Future<void> _onSessionEnd() async {
     logger.d('Session has ended. Cleaning up and disconnecting.');
@@ -1176,8 +1201,23 @@ class SessionController extends _$SessionController {
         } else {
           _onParticipantDisconnected(participant);
         }
-      case TransportParticipantUpdated():
-        _updateParticipantsList();
+      case TransportParticipantUpdated(
+        :final participant,
+        :final permissionsChanged,
+      ):
+        if (permissionsChanged) admission.sync();
+        if (!participant.isLocal) {
+          if (participant.hasSessionPermissions) {
+            _onParticipantConnected(participant);
+          } else {
+            _updateParticipantsList();
+          }
+        } else {
+          _updateParticipantsList();
+          if (permissionsChanged && participant.hasSessionPermissions) {
+            unawaited(_subscribeRemoteMedia());
+          }
+        }
       case TransportMediaChanged():
         _applyMediaSubscriptionPermissions(force: true);
     }
@@ -1268,7 +1308,12 @@ class SessionController extends _$SessionController {
 
   @visibleForTesting
   List<ParticipantInfo> sortedParticipants() {
-    final participants = _transport?.participants ?? const <ParticipantInfo>[];
+    final participants = (_transport?.participants ?? const <ParticipantInfo>[])
+        .where(
+          (participant) =>
+              participant.isLocal || participant.hasSessionPermissions,
+        )
+        .toList();
 
     return participantsSorting(
       originalParticipants: participants,

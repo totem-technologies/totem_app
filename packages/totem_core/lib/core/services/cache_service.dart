@@ -110,18 +110,18 @@ class CacheService {
 
   // Subscribed Spaces
 
-  Future<void> saveSubscribedSpaces(List<SpaceSchema> spaces) {
+  Future<void> saveSubscribedSpaces(List<SpaceSchema2> spaces) {
     return write(
       key: AppConsts.storageSubscribedSpacesKey,
       value: {'spaces': spaces.map((e) => e.toJson()).toList()},
     );
   }
 
-  Future<List<SpaceSchema>?> getSubscribedSpaces() async {
+  Future<List<SpaceSchema2>?> getSubscribedSpaces() async {
     final data = await read(AppConsts.storageSubscribedSpacesKey);
     return (data?['spaces'] as List?)
-        ?.map<SpaceSchema>(
-          (json) => SpaceSchema.fromJson(json as Map<String, dynamic>),
+        ?.map<SpaceSchema2>(
+          (json) => SpaceSchema2.fromJson(json as Map<String, dynamic>),
         )
         .toList();
   }
