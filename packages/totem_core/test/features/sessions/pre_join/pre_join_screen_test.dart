@@ -14,14 +14,16 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/ui/priming_sheet.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
-import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
+import 'package:totem_core/features/sessions/admission/participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart';
@@ -32,6 +34,7 @@ import 'package:totem_core/features/sessions/repositories/session_repository.dar
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
+import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
@@ -45,8 +48,10 @@ import '../../../mocks/flutter_foreground_task_mock.dart';
 import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../livekit_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
 const _slug = 'pre-join-screen-test';
+const _admitted = AdmissionView(state: AdmissionViewState.admitted);
 
 class _TrackFactory extends PreJoinPreviewTrackFactory {
   final videoTracks = <MockLocalVideoTrack>[];
@@ -115,15 +120,10 @@ const _sessionState = SessionRoomState(
 );
 
 class _WaitingAdmissionFlowController extends PreJoinFlowController {
-  _WaitingAdmissionFlowController(this.keeperAvailability);
-
-  final AdmissionKeeperAvailability keeperAvailability;
-
   @override
-  PreJoinFlowState build(String sessionSlug) => PreJoinFlowState(
+  PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState(
     phase: PreJoinFlowPhase.pending,
     admissionStatus: AdmissionStatus.pending,
-    keeperAvailability: keeperAvailability,
   );
 }
 
@@ -187,16 +187,46 @@ class _TerminalAdmissionFlowController extends PreJoinFlowController {
       PreJoinFlowState(admissionStatus: status, error: error);
 }
 
-class _SuccessfulSessionController extends SessionController {
+class _AttendanceApi implements ApiClient {
+  @override
+  Uri get baseUrl => Uri.parse('https://example.test');
+  @override
+  Future<ApiResponse> send(ApiRequest request) async =>
+      ApiResponse(statusCode: 204, body: '');
+  @override
+  Future<StreamedApiResponse> sendStreaming(ApiRequest request) =>
+      throw UnsupportedError('Not streaming');
+  @override
+  Future<void> close() async {}
+}
+
+mixin _Adoption on SessionController {
+  Future<SessionJoinResult> adoptResult();
+
+  @override
+  Future<SessionJoinResult> adoptConnectedSession(
+    ConnectedSessionLease lease, {
+    SessionJoinMedia? joinMedia,
+    ParticipantAdmission? participantAdmission,
+  }) {
+    final connection = lease.claim();
+    ref.onDispose(() {
+      participantAdmission?.dispose();
+      unawaited(connection.dispose());
+    });
+    return adoptResult();
+  }
+}
+
+class _SuccessfulSessionController extends SessionController with _Adoption {
   @override
   SessionRoomState build(SessionOptions options) => _sessionState;
 
   @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
-      SessionJoinResult.success;
+  Future<SessionJoinResult> adoptResult() async => SessionJoinResult.success;
 }
 
-class _FailingSessionController extends SessionController {
+class _FailingSessionController extends SessionController with _Adoption {
   static Object? cause;
 
   @override
@@ -206,22 +236,21 @@ class _FailingSessionController extends SessionController {
   Object? get lastJoinFailure => cause;
 
   @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
+  Future<SessionJoinResult> adoptResult() async =>
       SessionJoinResult.retryableFailure;
 
   @override
   Future<bool> resetAfterFailedJoin() async => true;
 }
 
-class _PendingSessionController extends SessionController {
+class _PendingSessionController extends SessionController with _Adoption {
   static Completer<SessionJoinResult>? joinCompleter;
 
   @override
   SessionRoomState build(SessionOptions options) => _sessionState;
 
   @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) =>
-      joinCompleter!.future;
+  Future<SessionJoinResult> adoptResult() => joinCompleter!.future;
 }
 
 SessionDetailSchema _event({
@@ -317,8 +346,6 @@ void main() {
     bool initiallyOffline = false,
     bool earlyParticipant = false,
     bool waitingForAdmission = false,
-    AdmissionKeeperAvailability keeperAvailability =
-        AdmissionKeeperAvailability.checking,
     AdmissionStatus? terminalAdmissionStatus,
     Object? terminalAdmissionError,
 
@@ -335,6 +362,12 @@ void main() {
       ProviderScope(
         overrides: [
           platformInfoProvider.overrideWithValue(platform),
+          apiServiceProvider.overrideWithValue(
+            ClientApi(ApiConfig(client: _AttendanceApi())),
+          ),
+          sessionTransportFactoryProvider.overrideWith(
+            (_, _) => FakeSessionTransportFactory(),
+          ),
           mediaPermissionAdapterProvider.overrideWithValue(
             adapter ?? FakeMediaPermissionAdapter(),
           ),
@@ -370,7 +403,11 @@ void main() {
             // ignore: only_throw_errors
             if (tokenError != null) throw tokenError;
             return Future.value(
-              JoinResponse(token: 'token', isAlreadyPresent: alreadyPresent),
+              JoinResponse(
+                token: 'token',
+                isAlreadyPresent: alreadyPresent,
+                admission: _admitted,
+              ),
             );
           }),
           sessionProvider(_slug).overrideWith(
@@ -385,9 +422,9 @@ void main() {
                 ),
           ),
           if (waitingForAdmission)
-            preJoinFlowControllerProvider(_slug).overrideWith(
-              () => _WaitingAdmissionFlowController(keeperAvailability),
-            ),
+            preJoinFlowControllerProvider(
+              _slug,
+            ).overrideWith(_WaitingAdmissionFlowController.new),
           if (terminalAdmissionStatus != null)
             preJoinFlowControllerProvider(_slug).overrideWith(
               () => _TerminalAdmissionFlowController(
@@ -489,7 +526,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _admitted,
+          ),
         );
       },
       getSession: () => session.future,
@@ -621,7 +662,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _admitted,
+          ),
         );
       },
     );
@@ -666,7 +711,11 @@ void main() {
       getSession: () async => _event(start: now.add(const Duration(hours: 1))),
       getSessionToken: () async {
         tokenRequests++;
-        return const JoinResponse(token: 'token', isAlreadyPresent: false);
+        return const JoinResponse(
+          token: 'token',
+          isAlreadyPresent: false,
+          admission: _admitted,
+        );
       },
     );
 
@@ -742,7 +791,11 @@ void main() {
       getSessionToken: () {
         tokenRequests++;
         return Future.value(
-          const JoinResponse(token: 'token', isAlreadyPresent: false),
+          const JoinResponse(
+            token: 'token',
+            isAlreadyPresent: false,
+            admission: _admitted,
+          ),
         );
       },
     );
@@ -758,57 +811,6 @@ void main() {
     check(tester.widgetList(find.text('Leave waiting room'))).length.equals(1);
     check(tester.widgetList(find.byType(ActionSliderButton))).isEmpty();
   });
-
-  const reassurance =
-      'Your Keeper will let you in when it’s time.\n'
-      'No one can see or hear you while you wait.';
-  for (final status
-      in <
-        ({
-          AdmissionKeeperAvailability availability,
-          String message,
-          bool showsTips,
-        })
-      >[
-        (
-          availability: AdmissionKeeperAvailability.checking,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.absent,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.unresponsive,
-          message:
-              "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
-          showsTips: false,
-        ),
-      ]) {
-    testWidgets(
-      'pending admission with a ${status.availability.name} Keeper '
-      '${status.showsTips ? 'reassures with grounding tips' : 'warns without tips'}',
-      (tester) async {
-        await pumpScreen(
-          tester,
-          earlyParticipant: true,
-          waitingForAdmission: true,
-          keeperAvailability: status.availability,
-        );
-
-        check(
-          find.text('You’re in the right place.').evaluate(),
-        ).length.equals(1);
-        check(find.text(status.message).evaluate()).length.equals(1);
-        check(
-          find.bySemanticsLabel(RegExp('^Tip: ')).evaluate(),
-        ).length.equals(status.showsTips ? 1 : 0);
-        check(find.text('Leave waiting room').evaluate()).length.equals(1);
-      },
-    );
-  }
 
   testWidgets(
     'keeps the preview and media controls mounted across joining states',

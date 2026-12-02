@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
@@ -15,16 +14,28 @@ const _keeper = ParticipantInfo(
   sid: 'keeper-sid',
   identity: 'keeper',
   name: 'Keeper',
+  canPublish: true,
+  canSubscribe: true,
 );
 const _participant = ParticipantInfo(
   sid: 'participant-sid',
   identity: 'participant',
   name: 'Participant',
+  canPublish: true,
+  canSubscribe: true,
 );
 const _other = ParticipantInfo(
   sid: 'other-sid',
   identity: 'other',
   name: 'Other',
+  canPublish: true,
+  canSubscribe: true,
+);
+const _ineligible = ParticipantInfo(
+  sid: 'ineligible-sid',
+  identity: 'ineligible',
+  name: 'Ineligible',
+  canPublish: true,
 );
 
 SessionTransportPacket _packet({
@@ -64,7 +75,7 @@ class _Harness {
     connection!
       ..localIdentity = keeper ? 'keeper' : 'participant'
       ..connectionState = SessionTransportConnectionState.connected
-      ..participants = [_keeper, _participant, _other];
+      ..participants = [_keeper, _participant, _other, _ineligible];
     service = SessionChatService(
       transport: () => connection,
       keeperIdentity: () => 'keeper',
@@ -108,7 +119,7 @@ void main() {
           (packet) => packet.topic == SessionCommunicationTopics.chat.topic,
         ),
       ).isTrue();
-      check(publications.first.recipients).isEmpty();
+      check(publications.first.recipients).deepEquals(['participant', 'other']);
       check(publications.last.recipients).deepEquals(['participant']);
       final payload =
           jsonDecode(utf8.decode(publications.last.bytes))
@@ -119,6 +130,30 @@ void main() {
       check(
         h.service.messages.map((message) => message.message),
       ).deepEquals(['For everyone', 'For one person']);
+    },
+  );
+
+  test(
+    'chat does not publish when no remote participant can exchange data',
+    () async {
+      final h = _Harness(keeper: true);
+      addTearDown(h.dispose);
+      h.connection!.participants = [
+        _keeper,
+        const ParticipantInfo(
+          sid: 'cannot-send',
+          identity: 'cannot-send',
+          name: 'Cannot send',
+          canPublish: true,
+          canSubscribe: false,
+        ),
+      ];
+
+      check(
+        await h.service.send('No destination'),
+      ).equals(ChatSendOutcome.noRecipients);
+      check(h.connection!.publications).isEmpty();
+      check(h.service.messages).isEmpty();
     },
   );
 
@@ -308,7 +343,7 @@ void main() {
       final h = _Harness();
       addTearDown(h.dispose);
 
-      h.service.receive(_packet(topic: AdmissionProtocol.topic));
+      h.service.receive(_packet(topic: 'totem.admission.v2'));
       check(h.service.messages).isEmpty();
       check(h.service.lastError).isNull();
       h.service.receive(

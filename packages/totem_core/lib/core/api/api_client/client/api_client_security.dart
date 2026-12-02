@@ -19,12 +19,12 @@ final class ClientSecurity {
     ),
   };
 
-  static final totemApiMobileApiRegisterFcmFidRequirements =
+  static final totemApiMobileApiRegisterFcmTokenRequirements =
       <ApiSecurityRequirement>[
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),
       ];
-  static final totemApiMobileApiUnregisterFcmFidRequirements =
+  static final totemApiMobileApiUnregisterFcmTokenRequirements =
       <ApiSecurityRequirement>[
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),

@@ -3,22 +3,22 @@
 import 'package:degenerate_runtime/degenerate_runtime.dart';
 
 @immutable
-final class FcmfidResponseSchema {
-  const FcmfidResponseSchema({
-    required this.fid,
+final class FcmTokenResponseSchema {
+  const FcmTokenResponseSchema({
+    required this.token,
     required this.active,
     required this.createdAt,
   });
 
-  factory FcmfidResponseSchema.fromJson(Map<String, dynamic> json) {
-    return FcmfidResponseSchema(
-      fid: json['fid'] as String,
+  factory FcmTokenResponseSchema.fromJson(Map<String, dynamic> json) {
+    return FcmTokenResponseSchema(
+      token: json['token'] as String,
       active: json['active'] as bool,
       createdAt: DateTime.parse(json['created_at'] as String),
     );
   }
 
-  final String fid;
+  final String token;
 
   final bool active;
 
@@ -26,28 +26,28 @@ final class FcmfidResponseSchema {
 
   Map<String, dynamic> toJson() {
     return {
-      'fid': fid,
+      'token': token,
       'active': active,
       'created_at': createdAt.toIso8601String(),
     };
   }
 
   static bool canParse(Map<String, dynamic> json) {
-    return json.containsKey('fid') &&
-        json['fid'] is String &&
+    return json.containsKey('token') &&
+        json['token'] is String &&
         json.containsKey('active') &&
         json['active'] is bool &&
         json.containsKey('created_at') &&
         json['created_at'] is String;
   }
 
-  FcmfidResponseSchema copyWith({
-    String? fid,
+  FcmTokenResponseSchema copyWith({
+    String? token,
     bool? active,
     DateTime? createdAt,
   }) {
-    return FcmfidResponseSchema(
-      fid: fid ?? this.fid,
+    return FcmTokenResponseSchema(
+      token: token ?? this.token,
       active: active ?? this.active,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -56,19 +56,19 @@ final class FcmfidResponseSchema {
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
-        other is FcmfidResponseSchema &&
-            fid == other.fid &&
+        other is FcmTokenResponseSchema &&
+            token == other.token &&
             active == other.active &&
             createdAt == other.createdAt;
   }
 
   @override
   int get hashCode {
-    return Object.hash(fid, active, createdAt);
+    return Object.hash(token, active, createdAt);
   }
 
   @override
   String toString() {
-    return 'FcmfidResponseSchema(fid: $fid, active: $active, createdAt: $createdAt)';
+    return 'FcmTokenResponseSchema(token: $token, active: $active, createdAt: $createdAt)';
   }
 }

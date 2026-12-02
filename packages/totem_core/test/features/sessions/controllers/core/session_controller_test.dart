@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
+import 'package:degenerate_runtime/testing.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show ClientException;
@@ -16,7 +17,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
+import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
@@ -29,24 +30,18 @@ import '../../../../setup.dart';
 import '../../livekit_mocks.dart';
 import '../../transport/fake_session_transport.dart';
 
-class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-
-  @override
-  String? getString(String key) => values[key];
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    values.remove(key);
-    return true;
-  }
-}
+ClientApi _attendanceApi() => ClientApi(
+  ApiConfig(
+    client: RecordingClient(
+      onRequest: (request) => ApiResponse(
+        statusCode: 200,
+        body: request.path.endsWith('/admission/me')
+            ? '{"state":"admitted"}'
+            : '',
+      ),
+    ),
+  ),
+);
 
 SessionDetailSchema _createSessionEvent(String eventSlug) {
   return SessionDetailSchema(
@@ -88,10 +83,13 @@ SessionDetailSchema _createSessionEvent(String eventSlug) {
   );
 }
 
-ProviderContainer _createContainerWithEventOverride(
-  String eventSlug, {
-  Future<SessionAdmissionPreferences>? admissionPreferences,
-}) {
+const _joinResponse = JoinResponse(
+  token: 'test-token',
+  isAlreadyPresent: false,
+  admission: AdmissionView(state: AdmissionViewState.admitted),
+);
+
+ProviderContainer _createContainerWithEventOverride(String eventSlug) {
   final waitingRoom = RoomState(
     keeper: '',
     nextSpeaker: const Omittable(''),
@@ -106,10 +104,8 @@ ProviderContainer _createContainerWithEventOverride(
   );
   return ProviderContainer(
     overrides: [
-      if (admissionPreferences != null)
-        sessionAdmissionPreferencesProvider.overrideWith(
-          (_) => admissionPreferences,
-        ),
+      apiServiceProvider.overrideWithValue(_attendanceApi()),
+      sessionTokenProvider(eventSlug).overrideWith((_) async => _joinResponse),
       sessionProvider(
         eventSlug,
       ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -180,7 +176,6 @@ class _CountingRoom implements Room {
     this.disconnectError,
     this.emitDisconnectedOnDisconnect = false,
     this.disconnectedReason,
-    this.remoteParticipantMap = const {},
     this.metadata,
     this.disconnectAfterFirstConnectionStateRead = false,
   });
@@ -193,7 +188,6 @@ class _CountingRoom implements Room {
   final Exception? disconnectError;
   final bool emitDisconnectedOnDisconnect;
   final DisconnectReason? disconnectedReason;
-  final Map<String, RemoteParticipant> remoteParticipantMap;
   final bool disconnectAfterFirstConnectionStateRead;
   final _CountingRoomEventsListener listener = _CountingRoomEventsListener();
 
@@ -220,7 +214,7 @@ class _CountingRoom implements Room {
 
   @override
   UnmodifiableMapView<String, RemoteParticipant> get remoteParticipants =>
-      UnmodifiableMapView(remoteParticipantMap);
+      UnmodifiableMapView(const {});
 
   @override
   final String? metadata;
@@ -274,17 +268,6 @@ class _CountingRoom implements Room {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _RemoteParticipantWithPublications extends MockRemoteParticipant {
-  _RemoteParticipantWithPublications(super.id, super.name, this.publications);
-
-  final List<RemoteTrackPublication<RemoteTrack>> publications;
-
-  @override
-  List<RemoteTrackPublication<RemoteTrack>> getTrackPublications() {
-    return publications;
-  }
-}
-
 class _DelayedInitializeSessionController extends SessionController {
   final initializationStarted = Completer<void>();
   final initializationGate = Completer<void>();
@@ -321,6 +304,10 @@ SessionController _transportController(
   late SessionController controller;
   final container = ProviderContainer(
     overrides: [
+      apiServiceProvider.overrideWithValue(_attendanceApi()),
+      sessionTokenProvider(
+        options.sessionSlug,
+      ).overrideWith((_) async => _joinResponse),
       sessionProvider(
         options.sessionSlug,
       ).overrideWithValue(AsyncData(_createSessionEvent(options.sessionSlug))),
@@ -342,6 +329,7 @@ SessionController _transportController(
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     setupAppConfig(
       liveKitUrl: 'wss://example.livekit.cloud',
@@ -363,9 +351,15 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
           );
           final factory = FakeSessionTransportFactory();
+          var tokenRequests = 0;
           late SessionController controller;
           final container = ProviderContainer(
             overrides: [
+              apiServiceProvider.overrideWithValue(_attendanceApi()),
+              sessionTokenProvider(options.sessionSlug).overrideWith((_) async {
+                tokenRequests++;
+                return _joinResponse.copyWith(token: 'fresh-token');
+              }),
               sessionProvider(options.sessionSlug).overrideWithValue(
                 AsyncData(_createSessionEvent(options.sessionSlug)),
               ),
@@ -398,32 +392,41 @@ void main() {
             check(identical(controller.transport, transport)).isTrue();
             check(controller.room).isNull(); // No separate SDK room exists.
             check(transport.connectCalls).equals(1);
+            check(transport.lastConnectedToken).equals('fresh-token');
+            check(tokenRequests).equals(1);
             check(
               controller.state.connectionState,
             ).equals(RoomConnectionState.connected);
             check(await controller.join()).equals(SessionJoinResult.success);
             check(factory.created).length.equals(1);
             check(transport.connectCalls).equals(1);
+            check(tokenRequests).equals(1);
+            const denied = ParticipantInfo(
+              sid: 'denied-sid',
+              identity: 'denied',
+              name: 'Denied participant',
+              canPublish: true,
+              canSubscribe: false,
+            );
             const remote = ParticipantInfo(
               sid: 'remote-sid',
               identity: 'remote',
               name: 'Participant',
+              canPublish: true,
+              canSubscribe: true,
             );
-            final admissionSync = controller.admission.synchronized;
-            transport.emit(
-              const TransportParticipantChanged(remote, present: true),
-            );
-            check(controller.state.participantsList).deepEquals([remote]);
+            transport
+              ..emit(const TransportParticipantChanged(denied, present: true))
+              ..emit(const TransportParticipantChanged(remote, present: true));
             check(
-              identical(controller.admission.synchronized, admissionSync),
-            ).isTrue();
+              controller.state.participantsList.where((p) => !p.isLocal),
+            ).deepEquals([remote]);
             final metadata = {
               ...controller.state.roomState.toJson(),
               'version': 23,
             };
             transport.emit(TransportMetadataChanged(jsonEncode(metadata)));
             check(controller.state.roomState.version).equals(23);
-            final permissionUpdates = transport.permissionUpdates;
             const <SessionTransportEvent>[
               TransportConnectionChanged(
                 SessionTransportConnectionState.reconnecting,
@@ -433,12 +436,13 @@ void main() {
                 reconnected: true,
               ),
             ].forEach(transport.emit);
-            check(transport.permissionUpdates > permissionUpdates).isTrue();
             check(transport.connectCalls).equals(1);
             transport.emit(
               const TransportParticipantChanged(remote, present: false),
             );
-            check(controller.state.participantsList).isEmpty();
+            check(
+              controller.state.participantsList.where((p) => !p.isLocal),
+            ).isEmpty();
             await controller.leave();
             await controller.disposeConnection();
             check(transport.disconnectCalls).equals(1);
@@ -478,6 +482,10 @@ void main() {
           late SessionController controller;
           final container = ProviderContainer(
             overrides: [
+              apiServiceProvider.overrideWithValue(_attendanceApi()),
+              sessionTokenProvider(
+                options.sessionSlug,
+              ).overrideWith((_) async => _joinResponse),
               sessionProvider(options.sessionSlug).overrideWithValue(
                 AsyncData(_createSessionEvent(options.sessionSlug)),
               ),
@@ -553,9 +561,13 @@ void main() {
             );
             final container = ProviderContainer(
               overrides: [
+                apiServiceProvider.overrideWithValue(_attendanceApi()),
                 authControllerProvider.overrideWith(
                   () => FakeAuthController(AuthState.unauthenticated()),
                 ),
+                sessionTokenProvider(
+                  options.sessionSlug,
+                ).overrideWith((_) async => _joinResponse),
                 sessionProvider(options.sessionSlug).overrideWithValue(
                   AsyncData(_createSessionEvent(options.sessionSlug)),
                 ),
@@ -628,6 +640,10 @@ void main() {
         );
         final container = ProviderContainer(
           overrides: [
+            apiServiceProvider.overrideWithValue(_attendanceApi()),
+            sessionTokenProvider(
+              options.sessionSlug,
+            ).overrideWith((_) async => _joinResponse),
             sessionProvider(options.sessionSlug).overrideWithValue(
               AsyncData(_createSessionEvent(options.sessionSlug)),
             ),
@@ -942,6 +958,10 @@ void main() {
           );
           final container = ProviderContainer(
             overrides: [
+              apiServiceProvider.overrideWithValue(_attendanceApi()),
+              sessionTokenProvider(
+                eventSlug,
+              ).overrideWith((_) async => _joinResponse),
               sessionProvider(
                 eventSlug,
               ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -1013,9 +1033,13 @@ void main() {
           const eventSlug = 'test-session';
           final container = ProviderContainer(
             overrides: [
+              apiServiceProvider.overrideWithValue(_attendanceApi()),
               authControllerProvider.overrideWith(
                 () => FakeAuthController(AuthState.unauthenticated()),
               ),
+              sessionTokenProvider(
+                eventSlug,
+              ).overrideWith((_) async => _joinResponse),
               sessionProvider(
                 eventSlug,
               ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -1563,15 +1587,7 @@ void main() {
         final localParticipant = MockLocalParticipant('me', 'Before');
         final room = _CountingRoom(localParticipant);
         controller.room = room;
-        await controller.initializeConnection(
-          roomOptions: const RoomOptions(),
-          url: 'wss://example.livekit.cloud',
-          token: options.token,
-        );
-
-        await room.listener.trigger(
-          RoomConnectedEvent(room: room, metadata: null),
-        );
+        check(await controller.join()).equals(SessionJoinResult.success);
         check(
           controller.state.participantsList.map((p) => p.name),
         ).deepEquals(['Before']);
@@ -1855,6 +1871,10 @@ void main() {
           var pollStarted = false;
           final container = ProviderContainer(
             overrides: [
+              apiServiceProvider.overrideWithValue(_attendanceApi()),
+              sessionTokenProvider(
+                eventSlug,
+              ).overrideWith((_) async => _joinResponse),
               sessionProvider(
                 eventSlug,
               ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -2032,21 +2052,11 @@ void main() {
         final previousLeave = controller.leave();
         await pumpEventQueue();
 
-        final publication = MockRemoteTrackPublication<RemoteTrack>();
-        when(publication.subscribe).thenAnswer((_) async {});
-        final offeredParticipant = _RemoteParticipantWithPublications(
-          'remote',
-          'Remote',
-          [publication],
-        );
         final offeredLocalParticipant = MockLocalParticipant();
         when(
           offeredLocalParticipant.unpublishAllTracks,
         ).thenAnswer((_) async {});
-        final offeredRoom = _CountingRoom(
-          offeredLocalParticipant,
-          remoteParticipantMap: {'remote': offeredParticipant},
-        );
+        final offeredRoom = _CountingRoom(offeredLocalParticipant);
         final activation = controller.activateConnectedRoom(room: offeredRoom);
         await pumpEventQueue();
 
@@ -2054,14 +2064,12 @@ void main() {
         check(
           await controller.activateConnectedRoom(room: rejectedRoom),
         ).equals(SessionJoinResult.retryableFailure);
-        verifyNever(publication.subscribe);
         check(rejectedRoom.disposeCount).equals(1);
 
         disconnectGate.complete();
         await previousLeave;
         check(await activation).equals(SessionJoinResult.success);
-        await pumpEventQueue();
-        verify(publication.subscribe).called(1);
+        check(identical(controller.room, offeredRoom)).isTrue();
       });
 
       test(
@@ -2153,514 +2161,6 @@ void main() {
         await controller.resetAfterFailedJoin();
         check(room.disposeCount).equals(1);
         check(controller.room).isNull();
-      });
-
-      test('subscribes once per publication until it is unpublished', () async {
-        const eventSlug = 'test-session';
-        const options = SessionOptions(
-          sessionSlug: eventSlug,
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-        final existingPublication = MockRemoteTrackPublication<RemoteTrack>();
-        final publishedPublication = MockRemoteTrackPublication<RemoteTrack>();
-        when(existingPublication.subscribe).thenAnswer((_) async {});
-        when(publishedPublication.subscribe).thenAnswer((_) async {});
-        final participant = _RemoteParticipantWithPublications(
-          'remote',
-          'Remote',
-          [existingPublication],
-        );
-        final localParticipant = MockLocalParticipant();
-        when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-        final room = _CountingRoom(
-          localParticipant,
-          remoteParticipantMap: {'remote': participant},
-        );
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final subscription = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(subscription.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-
-        check(
-          await controller.activateConnectedRoom(room: room),
-        ).equals(SessionJoinResult.success);
-        await pumpEventQueue();
-        await room.listener.trigger(
-          TrackPublishedEvent(
-            participant: participant,
-            publication: publishedPublication,
-          ),
-        );
-        await room.listener.trigger(
-          TrackPublishedEvent(
-            participant: participant,
-            publication: publishedPublication,
-          ),
-        );
-        await pumpEventQueue();
-
-        verify(existingPublication.subscribe).called(1);
-        verify(publishedPublication.subscribe).called(1);
-
-        await room.listener.trigger(
-          TrackUnpublishedEvent(
-            participant: participant,
-            publication: publishedPublication,
-          ),
-        );
-        await room.listener.trigger(
-          TrackPublishedEvent(
-            participant: participant,
-            publication: publishedPublication,
-          ),
-        );
-        await pumpEventQueue();
-        verify(publishedPublication.subscribe).called(1);
-      });
-
-      test(
-        'retries failed remote subscriptions without clearing a newer attempt',
-        () async {
-          const eventSlug = 'test-session';
-          const options = SessionOptions(
-            sessionSlug: eventSlug,
-            token: 'test-token',
-            cameraEnabled: false,
-            microphoneEnabled: false,
-            cameraOptions: SessionController.defaultCameraCaptureOptions,
-            speakerEnabled: true,
-          );
-          final firstAttempt = Completer<void>();
-          final secondAttempt = Completer<void>();
-          var subscribeAttempts = 0;
-          final publication = MockRemoteTrackPublication<RemoteTrack>();
-          when(publication.subscribe).thenAnswer((_) {
-            subscribeAttempts++;
-            return switch (subscribeAttempts) {
-              1 => firstAttempt.future,
-              2 => secondAttempt.future,
-              _ => Future.value(),
-            };
-          });
-          final participant = _RemoteParticipantWithPublications(
-            'remote',
-            'Remote',
-            [publication],
-          );
-          final localParticipant = MockLocalParticipant();
-          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-          final room = _CountingRoom(
-            localParticipant,
-            remoteParticipantMap: {'remote': participant},
-          );
-          final container = _createContainerWithEventOverride(eventSlug);
-          addTearDown(container.dispose);
-          final subscription = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(subscription.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-
-          check(
-            await controller.activateConnectedRoom(room: room),
-          ).equals(SessionJoinResult.success);
-          await pumpEventQueue();
-          check(subscribeAttempts).equals(1);
-
-          await room.listener.trigger(
-            TrackUnpublishedEvent(
-              participant: participant,
-              publication: publication,
-            ),
-          );
-          await room.listener.trigger(
-            TrackPublishedEvent(
-              participant: participant,
-              publication: publication,
-            ),
-          );
-          await pumpEventQueue();
-          check(subscribeAttempts).equals(2);
-
-          firstAttempt.completeError(StateError('first subscription failed'));
-          await pumpEventQueue();
-          await room.listener.trigger(
-            TrackPublishedEvent(
-              participant: participant,
-              publication: publication,
-            ),
-          );
-          await pumpEventQueue();
-          check(subscribeAttempts).equals(2);
-
-          secondAttempt.completeError(StateError('second subscription failed'));
-          await pumpEventQueue();
-          await room.listener.trigger(
-            TrackPublishedEvent(
-              participant: participant,
-              publication: publication,
-            ),
-          );
-          await pumpEventQueue();
-          check(subscribeAttempts).equals(3);
-        },
-      );
-
-      test(
-        'limits participant media to the keeper and admitted roster',
-        () async {
-          const eventSlug = 'test-session';
-          const options = SessionOptions(
-            sessionSlug: eventSlug,
-            token: 'test-token',
-            cameraEnabled: false,
-            microphoneEnabled: false,
-            cameraOptions: SessionController.defaultCameraCaptureOptions,
-            speakerEnabled: true,
-          );
-          final container = _createContainerWithEventOverride(
-            eventSlug,
-            admissionPreferences: Future.value(_MemoryAdmissionPreferences()),
-          );
-          addTearDown(container.dispose);
-          final subscription = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(subscription.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-          final localParticipant = MockLocalParticipant('participant');
-          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-          final room = _CountingRoom(localParticipant);
-          controller.applyRoomState(
-            const RoomState(
-              keeper: 'keeper',
-              nextSpeaker: Omittable(''),
-              currentSpeaker: Omittable(''),
-              status: RoomStatus.waitingRoom,
-              turnState: TurnState.idle,
-              sessionSlug: eventSlug,
-              statusDetail: RoomStateStatusDetailWaitingRoom(
-                WaitingRoomDetail(),
-              ),
-              talkingOrder: [],
-              version: 1,
-              roundNumber: 0,
-            ),
-          );
-
-          check(
-            await controller.activateConnectedRoom(room: room),
-          ).equals(SessionJoinResult.success);
-          final initialPermissions =
-              verify(
-                    () => localParticipant.setTrackSubscriptionPermissions(
-                      allParticipantsAllowed: false,
-                      trackPermissions: captureAny(named: 'trackPermissions'),
-                    ),
-                  ).captured.single
-                  as List<ParticipantTrackPermission>;
-          check(
-            initialPermissions.map(
-              (permission) => permission.participantIdentity,
-            ),
-          ).unorderedEquals(['keeper']);
-          // This tests the media permission projection independently of the
-          // admission protocol, which otherwise updates recipients on reconnect.
-          await controller.admission.close();
-          clearInteractions(localParticipant);
-
-          controller
-            ..updateAdmittedMediaRecipients({'admitted', 'participant'})
-            ..updateAdmittedMediaRecipients({'admitted', 'participant'});
-          final captured =
-              verify(
-                    () => localParticipant.setTrackSubscriptionPermissions(
-                      allParticipantsAllowed: false,
-                      trackPermissions: captureAny(named: 'trackPermissions'),
-                    ),
-                  ).captured.single
-                  as List<ParticipantTrackPermission>;
-          check(
-            captured.map((permission) => permission.participantIdentity),
-          ).unorderedEquals(['admitted', 'keeper']);
-
-          await room.listener.trigger(
-            LocalTrackPublishedEvent(
-              participant: localParticipant,
-              publication: MockLocalTrackPublication(),
-            ),
-          );
-          await room.listener.trigger(const RoomReconnectedEvent());
-
-          verify(
-            () => localParticipant.setTrackSubscriptionPermissions(
-              allParticipantsAllowed: false,
-              trackPermissions: any(named: 'trackPermissions'),
-            ),
-          ).called(2);
-        },
-      );
-
-      test(
-        'allows keeper media until authority loads, then restricts it',
-        () async {
-          const eventSlug = 'test-session';
-          const options = SessionOptions(
-            sessionSlug: eventSlug,
-            token: 'test-token',
-            cameraEnabled: false,
-            microphoneEnabled: false,
-            cameraOptions: SessionController.defaultCameraCaptureOptions,
-            speakerEnabled: true,
-          );
-          final preferencesReady = Completer<SessionAdmissionPreferences>();
-          final container = ProviderContainer(
-            overrides: [
-              sessionAdmissionPreferencesProvider.overrideWith(
-                (_) => preferencesReady.future,
-              ),
-              authControllerProvider.overrideWith(
-                () => FakeAuthController(AuthState.unauthenticated()),
-              ),
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-            ],
-          );
-          addTearDown(container.dispose);
-          addTearDown(() {
-            if (!preferencesReady.isCompleted) {
-              preferencesReady.complete(_MemoryAdmissionPreferences());
-            }
-          });
-          final subscription = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(subscription.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-          final localParticipant = MockLocalParticipant('keeper');
-          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-          final room = _CountingRoom(localParticipant);
-          controller.applyRoomState(
-            const RoomState(
-              keeper: 'keeper',
-              nextSpeaker: Omittable(''),
-              currentSpeaker: Omittable(''),
-              status: RoomStatus.waitingRoom,
-              turnState: TurnState.idle,
-              sessionSlug: eventSlug,
-              statusDetail: RoomStateStatusDetailWaitingRoom(
-                WaitingRoomDetail(),
-              ),
-              talkingOrder: [],
-              version: 1,
-              roundNumber: 0,
-            ),
-          );
-
-          check(
-            await controller.activateConnectedRoom(room: room),
-          ).equals(SessionJoinResult.success);
-          final initialPermissions =
-              verify(
-                    () => localParticipant.setTrackSubscriptionPermissions(
-                      allParticipantsAllowed: true,
-                      trackPermissions: captureAny(named: 'trackPermissions'),
-                    ),
-                  ).captured.single
-                  as List<ParticipantTrackPermission>;
-          check(initialPermissions).isEmpty();
-          clearInteractions(localParticipant);
-
-          await room.listener.trigger(
-            LocalTrackPublishedEvent(
-              participant: localParticipant,
-              publication: MockLocalTrackPublication(),
-            ),
-          );
-          await room.listener.trigger(const RoomReconnectedEvent());
-          final fallbackPermissions = verify(
-            () => localParticipant.setTrackSubscriptionPermissions(
-              allParticipantsAllowed: true,
-              trackPermissions: captureAny(named: 'trackPermissions'),
-            ),
-          ).captured.cast<List<ParticipantTrackPermission>>();
-          check(fallbackPermissions.length).equals(2);
-          for (final permissions in fallbackPermissions) {
-            check(permissions).isEmpty();
-          }
-          clearInteractions(localParticipant);
-
-          final authorityReady = Completer<void>();
-          void observeAuthority() {
-            if (controller.admission.keeperController != null &&
-                !authorityReady.isCompleted) {
-              authorityReady.complete();
-            }
-          }
-
-          controller.admission.addListener(observeAuthority);
-          try {
-            preferencesReady.complete(_MemoryAdmissionPreferences());
-            observeAuthority();
-            await authorityReady.future;
-          } finally {
-            controller.admission.removeListener(observeAuthority);
-          }
-          final emptyRosterPermissions =
-              verify(
-                    () => localParticipant.setTrackSubscriptionPermissions(
-                      allParticipantsAllowed: false,
-                      trackPermissions: captureAny(named: 'trackPermissions'),
-                    ),
-                  ).captured.single
-                  as List<ParticipantTrackPermission>;
-          check(emptyRosterPermissions).isEmpty();
-          await controller.admission.close();
-          clearInteractions(localParticipant);
-
-          controller.updateAdmittedMediaRecipients({'keeper', 'admitted'});
-          final admittedPermissions =
-              verify(
-                    () => localParticipant.setTrackSubscriptionPermissions(
-                      allParticipantsAllowed: false,
-                      trackPermissions: captureAny(named: 'trackPermissions'),
-                    ),
-                  ).captured.single
-                  as List<ParticipantTrackPermission>;
-          check(
-            admittedPermissions.map(
-              (permission) => permission.participantIdentity,
-            ),
-          ).unorderedEquals(['admitted']);
-        },
-      );
-
-      test('keeper reconciles admitted participant connections only', () async {
-        const eventSlug = 'test-session';
-        const options = SessionOptions(
-          sessionSlug: eventSlug,
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-        const roomState = RoomState(
-          keeper: 'keeper',
-          nextSpeaker: Omittable(''),
-          currentSpeaker: Omittable(''),
-          status: RoomStatus.waitingRoom,
-          turnState: TurnState.idle,
-          sessionSlug: eventSlug,
-          statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-          talkingOrder: [],
-          version: 1,
-          roundNumber: 0,
-        );
-        var reconcilePolls = 0;
-        final container = ProviderContainer(
-          overrides: [
-            authControllerProvider.overrideWith(
-              () => FakeAuthController(
-                AuthState.authenticated(
-                  user: UserSchema(
-                    email: 'keeper@example.com',
-                    slug: const Omittable('keeper'),
-                    name: const Omittable('Keeper'),
-                    profileAvatarType: ProfileAvatarTypeEnum.td,
-                    circleCount: 0,
-                    dateCreated: DateTime(2024),
-                  ),
-                ),
-              ),
-            ),
-            sessionProvider(
-              eventSlug,
-            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-            roomStateProvider(eventSlug).overrideWith((_) async => roomState),
-            roomStateProvider(eventSlug, attemptReconcile: true).overrideWith((
-              _,
-            ) async {
-              reconcilePolls++;
-              return roomState;
-            }),
-          ],
-        );
-        addTearDown(container.dispose);
-        final subscription = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(subscription.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final localParticipant = MockLocalParticipant('keeper');
-        final admittedParticipant = _RemoteParticipantWithPublications(
-          'admitted',
-          'Admitted',
-          const [],
-        );
-        when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-        final room = _CountingRoom(
-          localParticipant,
-          remoteParticipantMap: {'admitted': admittedParticipant},
-        );
-        controller.applyRoomState(roomState);
-
-        check(
-          await controller.activateConnectedRoom(room: room),
-        ).equals(SessionJoinResult.success);
-        await pumpEventQueue();
-        reconcilePolls = 0;
-        controller.updateAdmittedMediaRecipients({'admitted'});
-        await pumpEventQueue();
-        check(reconcilePolls).equals(1);
-
-        controller.updateAdmittedMediaRecipients({'admitted'});
-        await pumpEventQueue();
-        check(reconcilePolls).equals(1);
-
-        await room.listener.trigger(
-          ParticipantConnectedEvent(
-            participant: MockRemoteParticipant('pending', 'Pending'),
-          ),
-        );
-        await pumpEventQueue();
-        check(reconcilePolls).equals(1);
-
-        await room.listener.trigger(
-          ParticipantConnectedEvent(
-            participant: MockRemoteParticipant('admitted', 'Admitted'),
-          ),
-        );
-        await pumpEventQueue();
-        check(reconcilePolls).equals(2);
       });
 
       test('join only calls room.connect once while connecting', () async {
@@ -2765,6 +2265,10 @@ void main() {
         );
         final container = ProviderContainer(
           overrides: [
+            apiServiceProvider.overrideWithValue(_attendanceApi()),
+            sessionTokenProvider(
+              eventSlug,
+            ).overrideWith((_) async => _joinResponse),
             sessionProvider(
               eventSlug,
             ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -2812,6 +2316,10 @@ void main() {
             );
             final container = ProviderContainer(
               overrides: [
+                apiServiceProvider.overrideWithValue(_attendanceApi()),
+                sessionTokenProvider(
+                  eventSlug,
+                ).overrideWith((_) async => _joinResponse),
                 sessionProvider(
                   eventSlug,
                 ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
@@ -3058,9 +2566,13 @@ void main() {
             );
             final container = ProviderContainer(
               overrides: [
+                apiServiceProvider.overrideWithValue(_attendanceApi()),
                 authControllerProvider.overrideWith(
                   () => FakeAuthController(AuthState.unauthenticated()),
                 ),
+                sessionTokenProvider(
+                  options.sessionSlug,
+                ).overrideWith((_) async => _joinResponse),
                 sessionProvider(options.sessionSlug).overrideWithValue(
                   AsyncData(_createSessionEvent(options.sessionSlug)),
                 ),

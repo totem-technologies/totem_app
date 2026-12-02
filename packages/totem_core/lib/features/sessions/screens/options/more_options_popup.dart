@@ -9,8 +9,8 @@ import 'package:totem_core/core/api/api_client/api_client.dart'
     show RoomStatus, SessionDetailSchema, TurnState;
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
-import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
-import 'package:totem_core/features/sessions/admission/session_admission_settings.dart';
+import 'package:totem_core/features/sessions/admission/session_admission_scope.dart';
+
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
@@ -95,20 +95,9 @@ class MoreOptions extends ConsumerWidget {
     final isSelfViewEnabled = ref.watch(
       selfViewSettingsProvider.select((s) => s.enabled),
     );
-    final isAdmissionEnabled = ref.watch(sessionAdmissionSettingsProvider);
 
     final isKeeper = currentSession.isCurrentUserKeeper();
-    final declinedParticipants = isKeeper
-        ? ref.watch(
-            declinedSessionParticipantsProvider(
-              session.slug,
-              state.roomState.keeper,
-            ),
-          )
-        : null;
-    final declinedParticipantsCount = declinedParticipants?.hasValue == true
-        ? declinedParticipants!.value!.length
-        : 0;
+    final admission = SessionAdmissionScope.maybeOf(context);
 
     Widget buildContent([ScrollController? scrollController]) {
       final cameraTile = MoreOptionsTile.camera(deviceState.cameraFacing, () {
@@ -206,19 +195,27 @@ class MoreOptions extends ConsumerWidget {
                   showParticipantReorderModals(context);
                 },
               ),
-              MoreOptionsTile<void>(
-                title: 'Require approval to join',
-                icon: TotemIcons.community,
-                trailing: IgnorePointer(
-                  child: Switch.adaptive(
-                    value: isAdmissionEnabled,
-                    onChanged: (value) {},
-                  ),
-                ),
-                onTap: () {
-                  ref
-                      .read(sessionAdmissionSettingsProvider.notifier)
-                      .setEnabled(!isAdmissionEnabled);
+              ListenableBuilder(
+                listenable: currentSession.admission,
+                builder: (context, _) {
+                  final admission = currentSession.admission;
+                  return MoreOptionsTile<void>(
+                    title: 'Require approval to join',
+                    icon: TotemIcons.community,
+                    trailing: IgnorePointer(
+                      child: Switch.adaptive(
+                        value: admission.approvalRequired,
+                        onChanged: (value) {},
+                      ),
+                    ),
+                    onTap: admission.busy || admission.loading
+                        ? null
+                        : () => unawaited(
+                            admission.updateSettings(
+                              !admission.approvalRequired,
+                            ),
+                          ),
+                  );
                 },
               ),
               MoreOptionsTile<void>(
@@ -234,17 +231,19 @@ class MoreOptions extends ConsumerWidget {
                   unawaited(_onMuteEveryone(currentSession, feedback));
                 },
               ),
+
               MoreOptionsTile<void>(
                 title:
                     'Declined Participants'
-                    '${declinedParticipantsCount > 0 ? ' ($declinedParticipantsCount)' : ''}',
+                    '${admission?.permanentlyDeclined.isNotEmpty == true ? ' (${admission!.permanentlyDeclined.length})' : ''}',
                 icon: TotemIcons.removePerson,
                 onTap: () {
-                  final navigator = Navigator.of(context)..pop();
-                  showDeclinedParticipantsModal(
-                    navigator.context,
-                    sessionSlug: session.slug,
-                    keeperIdentity: state.roomState.keeper,
+                  Navigator.of(context).pop();
+                  unawaited(
+                    showDeclinedParticipantsModal(
+                      context,
+                      service: currentSession.admission,
+                    ),
                   );
                 },
               ),

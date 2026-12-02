@@ -4,8 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:degenerate_runtime/degenerate_runtime.dart';
 import '../models/error_response.dart';
-import '../models/fcmfid_register_schema.dart';
-import '../models/fcmfid_response_schema.dart';
+import '../models/fcm_token_register_schema.dart';
+import '../models/fcm_token_response_schema.dart';
 import '../models/message_response.dart';
 import '../models/onboard_schema.dart';
 import '../models/pin_request_schema.dart';
@@ -23,14 +23,14 @@ final class DefaultApi with ApiExecutor {
   @override
   final ApiConfig apiConfig;
 
-  /// Register Fcm Fid
+  /// Register Fcm Token
   ///
-  /// Register or update a Firebase Installation ID for the current user.
+  /// Register or update an FCM token for the current user
   ///
   /// `POST /api/mobile/protected/fcm/register`
-  Future<ApiResult<FcmfidResponseSchema, Never>>
-  totemApiMobileApiRegisterFcmFid({
-    required FcmfidRegisterSchema body,
+  Future<ApiResult<FcmTokenResponseSchema, Never>>
+  totemApiMobileApiRegisterFcmToken({
+    required FcmTokenRegisterSchema body,
     RequestOptions? options,
   }) async {
     final headers = <String, String>{...apiConfig.defaultHeaders};
@@ -48,25 +48,26 @@ final class DefaultApi with ApiExecutor {
       request,
       onSuccess: (response) {
         final json = jsonDecode(response.body);
-        return FcmfidResponseSchema.fromJson(json as Map<String, dynamic>);
+        return FcmTokenResponseSchema.fromJson(json as Map<String, dynamic>);
       },
     );
   }
 
-  /// Unregister Fcm Fid
+  /// Unregister Fcm Token
   ///
-  /// Delete an installation registered to the current user.
+  /// Delete an FCM token for the current user
   ///
-  /// `DELETE /api/mobile/protected/fcm/unregister/{fid}`
-  Future<ApiResult<void, Never>> totemApiMobileApiUnregisterFcmFid({
-    required String fid,
+  /// `DELETE /api/mobile/protected/fcm/unregister/{token}`
+  Future<ApiResult<void, Never>> totemApiMobileApiUnregisterFcmToken({
+    required String token,
     RequestOptions? options,
   }) async {
     final headers = <String, String>{...apiConfig.defaultHeaders};
 
     final request = ApiRequest(
       method: 'DELETE',
-      path: '/api/mobile/protected/fcm/unregister/${Uri.encodeComponent(fid)}',
+      path:
+          '/api/mobile/protected/fcm/unregister/${Uri.encodeComponent(token)}',
       headers: headers,
       options: options,
     );

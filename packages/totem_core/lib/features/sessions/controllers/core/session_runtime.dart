@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:totem_core/features/sessions/admission/participant_admission.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_poll_scheduler.dart';
@@ -71,6 +72,7 @@ class SessionRuntime {
   final media = JoinMediaOwner();
   final polling = SessionPollScheduler();
   SessionAdmissionService? admission;
+  ParticipantAdmission? participantAdmission;
   SessionTransport? _transport;
   SessionTransport? get transport => _transport;
   // Cancelled and cleared by _cleanup before the transport is disposed.
@@ -112,6 +114,8 @@ class SessionRuntime {
     _generation++;
     _attempt = null;
     polling.stop();
+    participantAdmission?.dispose();
+    participantAdmission = null;
     _deviceSetup?.cancel();
     _deviceSetup = null;
     try {

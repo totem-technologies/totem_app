@@ -18,7 +18,7 @@ import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/policy.dart';
 import 'package:totem_core/features/permissions/ui/priming_sheet.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
-import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
+import 'package:totem_core/features/sessions/admission/participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
@@ -459,13 +459,10 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     } else if (flow.error != null) {
       joinNote = flow.admissionStatus == AdmissionStatus.failed
           ? 'Waiting room connection was lost. Check your connection and try again.'
+          : flow.admissionStatus == AdmissionStatus.declined
+          ? 'The Keeper declined your request. You can request to join again.'
           : _joinFailureNote(flow.error);
     }
-    final waitingMessage = switch (flow.keeperAvailability) {
-      AdmissionKeeperAvailability.unresponsive =>
-        "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
-      _ => null,
-    };
     void leaveWaiting() {
       if (_leavingWaiting) return;
       _leavingWaiting = true;
@@ -500,13 +497,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       notice: readiness == JoinReadiness.microphoneNeeded
           ? MediaRecoveryBanner(control: _control(MediaKind.microphone))
           : null,
-      // The unresponsive-Keeper warning stands alone, without tips.
-      tips:
-          pending &&
-              flow.keeperAvailability !=
-                  AdmissionKeeperAvailability.unresponsive
-          ? const GroundingMarquee()
-          : null,
+      tips: pending ? const GroundingMarquee() : null,
       joinCard: JoinTransitionCard(
         margin: const EdgeInsetsDirectional.symmetric(horizontal: 10),
         keepActionLoadingOnSuccess: true,
@@ -516,7 +507,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         note: joinNote,
         welcomeName: participantName,
         waiting: pending,
-        waitingMessage: waitingMessage,
         onLeaveWaiting: leaveWaiting,
       ),
     );
@@ -588,7 +578,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
             flow.admissionStatus == AdmissionStatus.approved,
         admissionReady: flow.phase == PreJoinFlowPhase.joined,
         isReturningParticipant: flow.isReturningParticipant,
-        sessionStartedAtAdmission: flow.sessionStartedAtAdmission,
       ),
     );
   }

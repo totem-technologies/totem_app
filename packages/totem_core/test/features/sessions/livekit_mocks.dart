@@ -74,6 +74,10 @@ class MockLocalParticipant extends Mock implements LocalParticipant {
   String get sid => id;
 
   @override
+  ParticipantPermissions get permissions =>
+      const ParticipantPermissions(canPublish: true, canSubscribe: true);
+
+  @override
   List<LocalTrackPublication<LocalAudioTrack>> get audioTrackPublications => [];
 
   @override
@@ -162,6 +166,10 @@ class MockRemoteParticipant extends Mock implements RemoteParticipant {
 
   @override
   String get sid => id;
+
+  @override
+  ParticipantPermissions get permissions =>
+      const ParticipantPermissions(canPublish: true, canSubscribe: true);
 
   @override
   bool get hasAudio => true;

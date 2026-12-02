@@ -1,21 +1,14 @@
 // ignore_for_file: cascade_invocations
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:livekit_client/livekit_client.dart'
-    as livekit
-    show ConnectionState;
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
-import 'package:mocktail/mocktail.dart';
+
 import 'package:riverpod/riverpod.dart';
-import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
-import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
-import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
+import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 import '../../livekit_mocks.dart';
@@ -23,6 +16,28 @@ import '../../media/test_participants.dart';
 import '../../media/test_room_transport.dart';
 import '../../transport/fake_session_transport.dart';
 import '../core/session_controller_mock.dart';
+
+FakeSessionTransport _connectedTransport({
+  required String localIdentity,
+  required List<ParticipantInfo> remotes,
+}) {
+  final transport = FakeSessionTransport()
+    ..localIdentity = localIdentity
+    ..connectionState = SessionTransportConnectionState.connected
+    ..participants = [
+      ParticipantInfo(
+        sid: localIdentity,
+        identity: localIdentity,
+        name: 'Local participant',
+        isLocal: true,
+        canPublish: true,
+        canSubscribe: true,
+      ),
+      ...remotes,
+    ];
+  addTearDown(transport.dispose);
+  return transport;
+}
 
 void main() {
   group('SessionMessagingController', () {
@@ -175,7 +190,16 @@ void main() {
           );
 
           mockSession.mockTransport = FakeSessionTransport()
-            ..connectionState = SessionTransportConnectionState.connected;
+            ..connectionState = SessionTransportConnectionState.connected
+            ..participants = [
+              const ParticipantInfo(
+                sid: 'remote',
+                identity: 'remote',
+                name: 'Remote',
+                canPublish: true,
+                canSubscribe: true,
+              ),
+            ];
           final before = mockSession.receivedReactions.toList();
           check(before).isEmpty();
 
@@ -188,239 +212,23 @@ void main() {
       );
     });
 
-    group('Admission receipt', () {
-      AdmissionRequest request({String sender = 'user-1'}) => AdmissionRequest(
-        id: 'attempt-1',
-        senderIdentity: sender,
-        recipientIdentity: 'keeper-1',
-        expiresAt: DateTime.now().add(const Duration(minutes: 1)),
-        displayName: 'Guest',
-      );
-
-      test(
-        'publishes to the keeper and retries on hello until teardown',
-        () async {
-          final participant = MockLocalParticipant('user-1');
-          final published = <List<int>>[];
-          when(
-            () => participant.publishData(
-              any(),
-              reliable: true,
-              destinationIdentities: ['keeper-1'],
-              topic: AdmissionProtocol.topic,
-            ),
-          ).thenAnswer((invocation) async {
-            published.add(invocation.positionalArguments.single as List<int>);
-          });
-          final room = _ReceiptRoom(participant);
-          final session = FakeSessionController()..mockRoom = room;
-          final container = ProviderContainer();
-          addTearDown(container.dispose);
-          final subscription = container.listen(
-            sessionMessagingControllerProvider(session),
-            (_, _) {},
-          );
-          addTearDown(subscription.close);
-          final controller = container.read(
-            sessionMessagingControllerProvider(session).notifier,
-          );
-          _attachAdmission(container, session);
-          final attempt = request();
-
-          await controller.sendAdmissionJoined(attempt);
-
-          check(room.listenerCount).equals(1);
-          check(published).length.equals(1);
-          final receipt = AdmissionProtocol.decode(
-            published.single,
-            senderIdentity: 'user-1',
-            now: DateTime.now(),
-          );
-          check(receipt).isA<AdmissionJoined>();
-          check(receipt?.id).equals(attempt.id);
-          check(receipt?.recipientIdentity).equals('keeper-1');
-          controller.handleDataReceived(
-            packetFromSdk(
-              DataReceivedEvent(
-                data: published.single,
-                participant: MockRemoteParticipant('user-1', 'Guest'),
-                topic: AdmissionProtocol.topic,
-              ),
-            ),
-          );
-          check(session.addedChatMessages).isEmpty();
-          check(container.read(emojiReactionsProvider)).isEmpty();
-
-          await room.listener.trigger(
-            DataReceivedEvent(
-              data: AdmissionProtocol.encode(
-                AdmissionHello(
-                  id: 'hello',
-                  senderIdentity: 'keeper-1',
-                  recipientIdentity: 'user-1',
-                  expiresAt: attempt.expiresAt,
-                ),
-              ),
-              participant: MockRemoteParticipant('keeper-1', 'Keeper'),
-              topic: AdmissionProtocol.topic,
-            ),
-          );
-          await Future<void>.value();
-          check(published).length.equals(2);
-          await room.listener.trigger(const RoomReconnectedEvent());
-          await Future<void>.value();
-          check(published).length.equals(3);
-          await check(
-            controller.sendAdmissionJoined(attempt),
-          ).throws<StateError>();
-          check(room.listenerCount).equals(1);
-
-          await session.admission.disconnect();
-          await session.admission.disconnect();
-          check(
-            room.listener.disposeCount,
-          ).equals(0); // Runtime still owns its listener.
-          await room.listener.trigger(const RoomReconnectedEvent());
-          check(published).length.equals(3);
-        },
-      );
-
-      test('rejects an unjoined room or a different local identity', () async {
-        final room = _ReceiptRoom(MockLocalParticipant('user-1'));
-        final session = FakeSessionController()..mockRoom = room;
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(session).notifier,
-        );
-        _attachAdmission(container, session);
-        session.mockState = SessionRoomState(
-          connection: session.state.connection.copyWith(
-            state: RoomConnectionState.disconnected,
-          ),
-          participants: session.state.participants,
-
-          turn: session.state.turn,
-        );
-
-        await check(
-          controller.sendAdmissionJoined(request()),
-        ).throws<StateError>();
-        check(
-          room.listenerCount,
-        ).equals(1); // The fixture transport, not admission, owns the listener.
-        session.mockState = SessionRoomState(
-          connection: session.state.connection.copyWith(
-            state: RoomConnectionState.connected,
-          ),
-          participants: session.state.participants,
-
-          turn: session.state.turn,
-        );
-        await check(
-          controller.sendAdmissionJoined(request(sender: 'other')),
-        ).throws<StateError>();
-        check(
-          room.listenerCount,
-        ).equals(1); // The fixture transport, not admission, owns the listener.
-      });
-
-      test(
-        'sends failure from a connected adopted room before session state connects, and skips a disconnected room',
-        () async {
-          final participant = MockLocalParticipant('user-1');
-          final published = <List<int>>[];
-          when(
-            () => participant.publishData(
-              any(),
-              reliable: true,
-              destinationIdentities: ['keeper-1'],
-              topic: AdmissionProtocol.topic,
-            ),
-          ).thenAnswer((invocation) async {
-            published.add(invocation.positionalArguments.single as List<int>);
-          });
-          final room = _ReceiptRoom(participant);
-          final session = FakeSessionController()..mockRoom = room;
-          session.mockState = SessionRoomState(
-            connection: session.state.connection.copyWith(
-              state: RoomConnectionState.connecting,
-            ),
-            participants: session.state.participants,
-
-            turn: session.state.turn,
-          );
-          final container = ProviderContainer();
-          addTearDown(container.dispose);
-          final controller = container.read(
-            sessionMessagingControllerProvider(session).notifier,
-          );
-          _attachAdmission(container, session);
-          final attempt = request();
-          await controller.sendAdmissionJoinFailed(attempt);
-          final receipt = AdmissionProtocol.decode(
-            published.single,
-            senderIdentity: 'user-1',
-            now: DateTime.now(),
-          );
-          check(receipt).isA<AdmissionJoinFailed>();
-          check(receipt?.id).equals(attempt.id);
-          check(receipt?.recipientIdentity).equals('keeper-1');
-          await session.admission.disconnect();
-          room.connected = false;
-          await check(
-            controller.sendAdmissionJoinFailed(attempt),
-          ).throws<StateError>();
-          check(published).length.equals(1);
-        },
-      );
-
-      test('releases the retained listener on provider disposal', () async {
-        final participant = MockLocalParticipant('user-1');
-        when(
-          () => participant.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: ['keeper-1'],
-            topic: AdmissionProtocol.topic,
-          ),
-        ).thenAnswer((_) async {});
-        final room = _ReceiptRoom(participant);
-        final session = FakeSessionController()..mockRoom = room;
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(session).notifier,
-        );
-
-        _attachAdmission(container, session);
-        await controller.sendAdmissionJoined(request());
-        container.dispose();
-        await session.admission.close();
-        check(
-          room.listener.disposeCount,
-        ).equals(0); // Only the admission channel was closed.
-        await check(
-          controller.sendAdmissionJoined(request()),
-        ).throws<StateError>();
-        check(room.listenerCount).equals(1);
-      });
-    });
-
     group('Send Message', () {
       test('adds a message after reliable publication succeeds', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: null,
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
+        final transport = _connectedTransport(
+          localIdentity: 'keeper-1',
+          remotes: [
+            const ParticipantInfo(
+              sid: 'guest-1',
+              identity: 'guest-1',
+              name: 'Guest',
+              canPublish: true,
+              canSubscribe: true,
+            ),
+          ],
+        );
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
+          ..mockTransport = transport;
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -436,6 +244,7 @@ void main() {
           mockSession.addedChatMessages.first.message,
         ).equals('Hello everyone!');
         check(mockSession.addedChatMessages.first.recipientIdentity).isNull();
+        check(transport.publications.single.recipients).deepEquals(['guest-1']);
       });
 
       test('does not add a message when the room is unavailable', () async {
@@ -454,18 +263,21 @@ void main() {
       });
 
       test('does not add a message when publication fails', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: null,
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenThrow(StateError('publication failed'));
+        final transport = _connectedTransport(
+          localIdentity: 'keeper-1',
+          remotes: [
+            const ParticipantInfo(
+              sid: 'guest-1',
+              identity: 'guest-1',
+              name: 'Guest',
+              canPublish: true,
+              canSubscribe: true,
+            ),
+          ],
+        )..publishFailure = Exception('publication failed');
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
+          ..mockTransport = transport;
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -497,26 +309,21 @@ void main() {
       );
 
       test('keeper can send a private message', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: const ['lucas'],
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
+        final transport = _connectedTransport(
+          localIdentity: 'keeper-1',
+          remotes: [
+            const ParticipantInfo(
+              sid: 'lucas',
+              identity: 'lucas',
+              name: 'Lucas',
+              canPublish: true,
+              canSubscribe: true,
+            ),
+          ],
+        );
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
-
-        mockSession.mockTransport = FakeSessionTransport()
-          ..localIdentity = 'keeper-1'
-          ..connectionState = SessionTransportConnectionState.connected
-          ..participants = [
-            testParticipant('keeper-1', isLocal: true),
-            testParticipant('lucas'),
-          ];
+          ..mockTransport = transport;
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -532,21 +339,25 @@ void main() {
         check(
           mockSession.addedChatMessages.first.toMap()['recipientIdentity'],
         ).equals('lucas');
+        check(transport.publications.single.recipients).deepEquals(['lucas']);
       });
 
       test('participant can send a private message to the keeper', () async {
-        final participant = MockLocalParticipant('user-1');
-        when(
-          () => participant.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: const ['keeper-1'],
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
+        final transport = _connectedTransport(
+          localIdentity: 'user-1',
+          remotes: [
+            const ParticipantInfo(
+              sid: 'keeper-1',
+              identity: 'keeper-1',
+              name: 'Keeper',
+              canPublish: true,
+              canSubscribe: true,
+            ),
+          ],
+        );
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = false
-          ..mockRoom = FakeRoom(participant);
+          ..mockTransport = transport;
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -563,6 +374,9 @@ void main() {
         check(
           mockSession.addedChatMessages.first.recipientIdentity,
         ).equals('keeper-1');
+        check(
+          transport.publications.single.recipients,
+        ).deepEquals(['keeper-1']);
       });
 
       test('participant cannot DM another participant', () async {
@@ -847,79 +661,4 @@ void main() {
       });
     });
   });
-}
-
-class _ReceiptRoom extends FakeRoom {
-  _ReceiptRoom(super.participant);
-
-  final listener = _ReceiptEvents();
-  int listenerCount = 0;
-  bool connected = true;
-
-  @override
-  livekit.ConnectionState get connectionState => connected
-      ? livekit.ConnectionState.connected
-      : livekit.ConnectionState.disconnected;
-
-  @override
-  String? get metadata => null;
-
-  @override
-  EventsListener<RoomEvent> createListener({bool synchronized = true}) {
-    listenerCount++;
-    return listener;
-  }
-}
-
-class _ReceiptEvents implements EventsListener<RoomEvent> {
-  final handlers = <Type, List<FutureOr<void> Function(Object?)>>{};
-  final disposed = Completer<void>();
-  int disposeCount = 0;
-
-  @override
-  CancelListenFunc on<E>(
-    FutureOr<void> Function(E event) handler, {
-    bool Function(E)? filter,
-  }) {
-    handlers.putIfAbsent(E, () => []).add((event) {
-      final typed = event as E;
-      if (filter == null || filter(typed)) return handler(typed);
-    });
-    return () async {};
-  }
-
-  Future<void> trigger<E>(E event) async {
-    if (disposeCount > 0) return;
-    for (final handler in handlers[E] ?? <FutureOr<void> Function(Object?)>[]) {
-      await handler(event);
-    }
-  }
-
-  @override
-  Future<bool> dispose() async {
-    disposeCount++;
-    disposed.complete();
-    return true;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-void _attachAdmission(
-  ProviderContainer container,
-  FakeSessionController session,
-) {
-  final provider = Provider<SessionAdmissionService>((ref) {
-    final service = SessionAdmissionService(ref, session);
-    final subscription = session.transport!.events.listen(
-      service.handleTransportEvent,
-    );
-    ref.onDispose(() {
-      unawaited(subscription.cancel());
-      unawaited(service.close());
-    });
-    return service;
-  });
-  session.admission = container.read(provider);
 }

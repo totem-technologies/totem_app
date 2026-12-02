@@ -117,13 +117,6 @@ class TestRoomTransport implements SessionTransport {
   }
 
   @override
-  void setSubscriptionPermissions({
-    required bool allowEveryone,
-    required Set<String> recipients,
-  }) {}
-  @override
-  Future<void> subscribeToExistingMedia() async {}
-  @override
   Future<void> dispose() => _disposing ??= _dispose();
   Future<void> _dispose() async {
     await _listener.dispose();
@@ -146,6 +139,8 @@ ParticipantInfo _participant(
     identity: participant.identity,
     name: name,
     isLocal: local,
+    canPublish: participant.permissions.canPublish,
+    canSubscribe: participant.permissions.canSubscribe,
   );
 }
 

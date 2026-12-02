@@ -106,19 +106,7 @@ class _Harness {
         applied.add(next);
         room = next;
       },
-      prepareRemoval: (identity) async {
-        events.add('prepare');
-        final revoke = await prepare?.call() ?? _revoke;
-        return PreparedAdmissionRemoval(
-          commit: () => revoke(identity),
-          reject: () async {
-            events.add('rejected');
-          },
-          unknown: () async {
-            events.add('unknown');
-          },
-        );
-      },
+
       markRemoved: removed.add,
       leave: () async {
         leaves++;
@@ -144,14 +132,11 @@ class _Harness {
   final removed = <RemoveReason>[];
   final applied = <RoomState>[];
   final errors = <Object>[];
-  Future<AdmissionRevocation> Function()? prepare;
+
   Future<void> Function(String)? remove;
   Future<RoomState> Function(int, String)? ban;
   Future<void> Function()? leaving;
   Completer<void>? failureReported;
-  Future<void> _revoke(String identity) async {
-    events.add('revoke:$identity');
-  }
 
   Future<void> dispose() async {
     service.dispose();
@@ -179,7 +164,6 @@ void main() {
       check(h.events).contains('camera:other');
       finish.complete();
       await removal;
-      check(h.events).contains('revoke:participant');
     },
   );
   for (final serverOriginated in [false, true]) {
@@ -254,47 +238,7 @@ void main() {
   );
 
   test(
-    'prepared recovery is acquired before the backend can remove a participant',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      final preparing = Completer<void>();
-      final prepared = Completer<AdmissionRevocation>();
-      h.prepare = () {
-        preparing.complete();
-        return prepared.future;
-      };
-      final removing = h.service.removeParticipant('participant');
-      await preparing.future;
-      check(h.events).deepEquals(['prepare']);
-      prepared.complete((String identity) async {
-        h.events.add('revoke:$identity');
-      });
-      await removing;
-
-      check(
-        h.events,
-      ).deepEquals(['prepare', 'backend:participant', 'revoke:participant']);
-    },
-  );
-
-  test(
-    'unavailable admission recovery refuses removal before the backend mutation',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      h.prepare = () async => throw StateError('recovery unavailable');
-
-      await check(
-        h.service.removeParticipant('participant'),
-      ).throws<StateError>();
-
-      check(h.events).deepEquals(['prepare']);
-    },
-  );
-
-  test(
-    'backend removal failure leaves admission permissions unchanged',
+    'backend removal failure preserves unknown outcome without retrying',
     () async {
       final h = _Harness();
       addTearDown(h.dispose);
@@ -305,35 +249,13 @@ void main() {
         h.service.removeParticipant('participant'),
       ).throws<SessionCommandException>();
 
-      check(h.events).deepEquals(['prepare', 'backend:participant', 'unknown']);
+      check(h.events).deepEquals(['backend:participant']);
       check(
         h.service.lastFailure?.kind,
       ).equals(SessionCommandFailureKind.unknownOutcome);
       check(
         (h.service.lastFailure!.error as SessionCommandException).cause,
       ).identicalTo(failure);
-    },
-  );
-
-  test(
-    'definitive backend rejection clears the prepared intent without revoking',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      const failure = ApiError<RoomState, RoomErrorResponse>(
-        statusCode: 403,
-        error: RoomErrorResponse(
-          code: ErrorCode.notKeeper,
-          message: 'Rejected',
-        ),
-      );
-      h.remove = (_) async => throw failure;
-      await check(
-        h.service.removeParticipant('participant'),
-      ).throws<ApiError<RoomState, RoomErrorResponse>>();
-      check(
-        h.events,
-      ).deepEquals(['prepare', 'backend:participant', 'rejected']);
     },
   );
 
@@ -373,66 +295,11 @@ void main() {
         check(
           (failure! as SessionCommandException).kind,
         ).equals(SessionCommandFailureKind.unknownOutcome);
-        check(
-          h.events,
-        ).deepEquals(['prepare', 'backend:participant', 'unknown']);
+        check(h.events).deepEquals(['backend:participant']);
         backend.complete();
         clock.flushMicrotasks();
-        check(
-          h.events,
-        ).deepEquals(['prepare', 'backend:participant', 'unknown']);
+        check(h.events).deepEquals(['backend:participant']);
       });
-    },
-  );
-
-  test(
-    'backend success still finishes its captured revocation journal after service disposal',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      final backendStarted = Completer<void>();
-      final backend = Completer<void>();
-      h.remove = (_) {
-        backendStarted.complete();
-        return backend.future;
-      };
-      final removing = h.service.removeParticipant('participant');
-      await backendStarted.future;
-      h.service.dispose();
-      backend.complete();
-      await removing;
-
-      check(
-        h.events,
-      ).deepEquals(['prepare', 'backend:participant', 'revoke:participant']);
-      h.service.receive(_removal());
-      check(h.removed).isEmpty();
-      check(h.leaves).equals(0);
-    },
-  );
-
-  test(
-    'persistence failure after backend success remains an explicit partial success',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      final failure = Exception('roster persistence failed');
-      h.prepare = () async => (String identity) async {
-        h.events.add('revoke:$identity');
-        throw failure;
-      };
-
-      await check(
-        h.service.removeParticipant('participant'),
-      ).throws<Exception>();
-
-      check(
-        h.events,
-      ).deepEquals(['prepare', 'backend:participant', 'revoke:participant']);
-      check(
-        h.service.lastFailure?.kind,
-      ).equals(SessionCommandFailureKind.partialSuccess);
-      check(h.service.lastFailure?.error).identicalTo(failure);
     },
   );
 

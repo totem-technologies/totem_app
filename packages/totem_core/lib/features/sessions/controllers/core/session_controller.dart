@@ -5,11 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart' hide listEquals;
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/sessions/admission/participant_admission.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
@@ -124,12 +125,10 @@ class SessionController extends _$SessionController {
   }
 
   late SessionTransportFactory _transportFactory;
-  LocalMedia get localMedia => _transportFactory.localMedia;
-  RoomMedia get roomMedia => _transportFactory.roomMedia;
-  Set<String>? _admittedMediaRecipients;
-  Set<String>? _appliedMediaRecipients;
-  bool? _appliedAllParticipantsAllowed;
-
+  LocalMedia get localMedia =>
+      _transport?.localMedia ?? _transportFactory.localMedia;
+  RoomMedia get roomMedia =>
+      _transport?.roomMedia ?? _transportFactory.roomMedia;
   JoinMediaOwner get _joinMediaOwner => runtime.media;
 
   /// What made the latest join or activation fail, if it failed with an
@@ -218,26 +217,6 @@ class SessionController extends _$SessionController {
     _updateRoomState(roomState);
   }
 
-  /// Limits local media subscriptions to the keeper and admitted recipients.
-  ///
-  /// Until this method receives a roster, Keeper media remains available to
-  /// avoid a local recovery failure silencing the Session. Other publishers
-  /// fail closed while retaining access for the Keeper when known.
-  void updateAdmittedMediaRecipients(Set<String> identities) {
-    final newlyAdmitted = identities.difference(_admittedMediaRecipients ?? {});
-    _admittedMediaRecipients = Set.unmodifiable(identities);
-    _applyMediaSubscriptionPermissions();
-
-    final remoteParticipants = _transport?.participants
-        .where((p) => !p.isLocal)
-        .map((p) => p.identity)
-        .toSet();
-    if (remoteParticipants != null &&
-        newlyAdmitted.any(remoteParticipants.contains)) {
-      _attemptReconcile();
-    }
-  }
-
   Future<void> disconnectFromRoom() => leave();
 
   void _dispatch(SessionEvent event) {
@@ -276,7 +255,7 @@ class SessionController extends _$SessionController {
       chat: chat.receive,
       reaction: reactions.receive,
       removal: (packet) => keeper.moderation.receive(packet),
-      admission: (event) => admission.handleTransportEvent(event),
+      admission: (event) => runtime.admission?.handleTransportEvent(event),
     );
     final infrastructure = ref.read(sessionInfraControllerProvider.notifier);
     // A provider rebuild must release the old media facades before reusing them.
@@ -353,7 +332,9 @@ class SessionController extends _$SessionController {
       }
       admissionInputs = inputs;
       observedAdmissionTransport = connection;
-      if (runtime.acceptsEvents) {
+      if (runtime.acceptsEvents &&
+          inputs.$5 == next.roomState.keeper &&
+          next.roomState.keeper.isNotEmpty) {
         admission.sync();
       } else {
         runtime.admission?.sync();
@@ -410,6 +391,7 @@ class SessionController extends _$SessionController {
       );
 
       final participantsSorted = sortedParticipants();
+      if (listEquals(previousParticipants, participantsSorted)) return;
       final hasKeeper = participantsSorted.any(
         (p) => state.isKeeper(p.identity),
       );
@@ -425,6 +407,16 @@ class SessionController extends _$SessionController {
       }
 
       _dispatch(ParticipantsChanged(participantsSorted));
+      final previousIdentities = previousParticipants
+          .map((p) => p.identity)
+          .toSet();
+      final currentIdentities = participantsSorted
+          .map((p) => p.identity)
+          .toSet();
+      if (!setEquals(previousIdentities, currentIdentities) &&
+          state.connectionState == RoomConnectionState.connected) {
+        _attemptReconcile();
+      }
     } catch (error, stackTrace) {
       ErrorHandler.logError(
         error,
@@ -446,7 +438,6 @@ class SessionController extends _$SessionController {
     );
 
     _updateRoomState();
-    _applyMediaSubscriptionPermissions();
 
     final speakerPref = options.speakerEnabled;
     devices.resetSpeakerRoutingDefaults(speakerPref);
@@ -495,7 +486,6 @@ class SessionController extends _$SessionController {
       final previous = state;
       _dispatch(RoomStateChanged(nextState, observedAt: DateTime.now()));
       if (identical(state, previous)) return false;
-      _applyMediaSubscriptionPermissions();
       return isEnding;
     }
 
@@ -597,21 +587,6 @@ class SessionController extends _$SessionController {
     if (state.roomState.status == RoomStatus.ended) return;
     unawaited(_scheduleServerStatePoll(attemptReconcile: true));
   }
-
-  void _onParticipantDisconnected(ParticipantInfo participant) {
-    _attemptReconcile();
-    _updateParticipantsList();
-  }
-
-  void _onParticipantConnected(ParticipantInfo participant) {
-    final identity = participant.identity;
-    if (_isMediaRecipientOrKeeper(identity)) _attemptReconcile();
-    _updateParticipantsList();
-  }
-
-  bool _isMediaRecipientOrKeeper(String identity) =>
-      _admittedMediaRecipients?.contains(identity) == true ||
-      identity == state.roomState.keeper;
 
   Future<void> _onSessionEnd() async {
     logger.d('Session has ended. Cleaning up and disconnecting.');
@@ -749,6 +724,11 @@ class SessionController extends _$SessionController {
     );
 
     try {
+      final repository = SessionRepository(ref);
+      final response = await ref.refresh(
+        sessionTokenProvider(options.sessionSlug).future,
+      );
+      attempt.requireCurrent();
       await initializeConnection(
         attempt: attempt,
         roomOptions: sessionRoomOptions(
@@ -756,7 +736,7 @@ class SessionController extends _$SessionController {
           speakerEnabled: options.speakerEnabled,
         ),
         url: AppConfig.instance.liveKitUrl,
-        token: options.token,
+        token: response.token,
       );
       if (!ref.mounted ||
           !attempt.isCurrent ||
@@ -765,16 +745,25 @@ class SessionController extends _$SessionController {
       }
 
       attempt.requireCurrent();
-      await _transport!.connect(AppConfig.instance.liveKitUrl, options.token);
+      final connection = _transport!;
+      await connection.connect(AppConfig.instance.liveKitUrl, response.token);
       if (!ref.mounted || !attempt.isCurrent) {
         return SessionJoinResult.retryableFailure;
       }
 
-      if (!localMedia.isAvailable) {
-        throw StateError('Room connected without a local participant');
+      final admission = runtime.participantAdmission = ParticipantAdmission(
+        transport: connection,
+        view: response.admission,
+        load: () => repository.getMyAdmission(options.sessionSlug),
+        synchronize: () => repository.syncAdmission(options.sessionSlug),
+        onResume: () => runtime.admission?.sync(),
+      );
+      final status = await admission.start();
+      attempt.requireCurrent();
+      if (status != AdmissionStatus.approved) {
+        throw StateError('Admission ended: $status');
       }
-
-      return await _publishInitialMedia(joinMedia, attempt);
+      return await _activateConnected(attempt, joinMedia);
     } on SessionTransportFailure catch (error, stackTrace) {
       _lastJoinFailure = error;
       ErrorHandler.logError(
@@ -921,10 +910,6 @@ class SessionController extends _$SessionController {
     if (!identical(runtime, owner)) return;
     logger.d('Disposing SessionService and closing connections.');
 
-    _admittedMediaRecipients = null;
-    _appliedMediaRecipients = null;
-    _appliedAllParticipantsAllowed = null;
-
     if (ref.mounted && identical(runtime, owner)) {
       try {
         reactionBuffer?.clear();
@@ -988,37 +973,55 @@ class SessionController extends _$SessionController {
   Future<SessionJoinResult> adoptConnectedSession(
     ConnectedSessionLease lease, {
     SessionJoinMedia? joinMedia,
-  }) => runtime.join(
-    media: joinMedia,
-    offer: lease,
-    operation: (attempt) async {
-      _dispatch(
-        const ConnectionChanged(
-          RoomConnectionState.connecting,
-          SessionPhase.connecting,
-        ),
-      );
-      if (!await _initializeSessionInfrastructure() || !attempt.isCurrent) {
-        return SessionJoinResult.retryableFailure;
-      }
-      if (_transport?.connectionState !=
-              SessionTransportConnectionState.connected ||
-          !localMedia.isAvailable) {
-        return SessionJoinResult.retryableFailure;
-      }
-      _onConnected();
-      final result = await _publishInitialMedia(joinMedia, attempt);
-      if (!attempt.isCurrent ||
-          _transport?.connectionState !=
-              SessionTransportConnectionState.connected) {
-        return SessionJoinResult.retryableFailure;
-      }
-      if (result == SessionJoinResult.success) {
-        unawaited(_subscribeRemoteMedia());
-      }
-      return result;
-    },
-  );
+    ParticipantAdmission? participantAdmission,
+  }) => runtime
+      .join(
+        media: joinMedia,
+        offer: lease,
+        operation: (attempt) async {
+          if (participantAdmission != null) {
+            runtime.participantAdmission = participantAdmission;
+            participantAdmission.onResume = () => runtime.admission?.sync();
+          }
+          _dispatch(
+            const ConnectionChanged(
+              RoomConnectionState.connecting,
+              SessionPhase.connecting,
+            ),
+          );
+          if (!await _initializeSessionInfrastructure()) {
+            return SessionJoinResult.retryableFailure;
+          }
+          return await _activateConnected(attempt, joinMedia);
+        },
+      )
+      .whenComplete(() {
+        if (!identical(_runtime?.participantAdmission, participantAdmission)) {
+          participantAdmission?.dispose();
+        }
+      });
+
+  Future<SessionJoinResult> _activateConnected(
+    SessionAttempt attempt,
+    SessionJoinMedia? joinMedia,
+  ) async {
+    final admission = runtime.participantAdmission;
+    if (!attempt.isCurrent ||
+        (admission != null && admission.status != AdmissionStatus.approved) ||
+        _transport?.connectionState !=
+            SessionTransportConnectionState.connected ||
+        !localMedia.isAvailable) {
+      return SessionJoinResult.retryableFailure;
+    }
+    _onConnected();
+    final result = await _publishInitialMedia(joinMedia, attempt);
+    if (!attempt.isCurrent ||
+        _transport?.connectionState !=
+            SessionTransportConnectionState.connected) {
+      return SessionJoinResult.retryableFailure;
+    }
+    return result;
+  }
 
   @visibleForTesting
   Future<SessionTransport> initializeConnection({
@@ -1047,11 +1050,9 @@ class SessionController extends _$SessionController {
       ):
         switch (state) {
           case SessionTransportConnectionState.connected:
-            if (!reconnected) {
-              _onConnected();
-            } else {
+            if (reconnected) {
               _setReconnecting(isReconnecting: false);
-              _applyMediaSubscriptionPermissions(force: true);
+              _updateParticipantsList();
             }
           case SessionTransportConnectionState.reconnecting:
             _setReconnecting(isReconnecting: true);
@@ -1086,69 +1087,10 @@ class SessionController extends _$SessionController {
         }
       case TransportPacketReceived():
         break;
-      case TransportParticipantChanged(:final participant, :final present):
-        if (present) {
-          _onParticipantConnected(participant);
-        } else {
-          _onParticipantDisconnected(participant);
-        }
-      case TransportParticipantUpdated():
+      case TransportParticipantChanged() || TransportParticipantUpdated():
         _updateParticipantsList();
       case TransportMediaChanged():
-        _applyMediaSubscriptionPermissions(force: true);
-    }
-  }
-
-  Future<void> _subscribeRemoteMedia() async {
-    try {
-      await _transport?.subscribeToExistingMedia();
-    } catch (error, stackTrace) {
-      ErrorHandler.logError(
-        error,
-        stackTrace: stackTrace,
-        message: 'Could not subscribe to remote session media',
-      );
-    }
-  }
-
-  bool get _isLocalUserKeeper {
-    final keeperIdentity = state.roomState.keeper;
-    return keeperIdentity.isNotEmpty &&
-        _transport?.localIdentity == keeperIdentity;
-  }
-
-  void _applyMediaSubscriptionPermissions({bool force = false}) {
-    final localIdentity = _transport?.localIdentity;
-    if (!ref.mounted || localIdentity == null) return;
-
-    final isKeeper = _isLocalUserKeeper;
-    final allParticipantsAllowed = isKeeper && _admittedMediaRecipients == null;
-    final recipients = <String>{...?_admittedMediaRecipients};
-    final keeperIdentity = state.roomState.keeper;
-    if (!isKeeper && keeperIdentity.isNotEmpty) {
-      recipients.add(keeperIdentity);
-    }
-    recipients.remove(localIdentity);
-    if (!force &&
-        _appliedAllParticipantsAllowed == allParticipantsAllowed &&
-        _appliedMediaRecipients != null &&
-        setEquals(_appliedMediaRecipients, recipients)) {
-      return;
-    }
-
-    try {
-      _transport!.setSubscriptionPermissions(
-        allowEveryone: allParticipantsAllowed,
-        recipients: recipients,
-      );
-      _appliedMediaRecipients = Set.unmodifiable(recipients);
-      _appliedAllParticipantsAllowed = allParticipantsAllowed;
-    } catch (error, stackTrace) {
-      ErrorHandler.logError(
-        error,
-        stackTrace: stackTrace,
-        message: 'Failed to update local media subscription permissions',
-      );
+        _updateParticipantsList();
     }
   }
 
@@ -1208,7 +1150,9 @@ class SessionController extends _$SessionController {
     final participants = _transport?.participants ?? const <ParticipantInfo>[];
 
     return participantsSorting(
-      originalParticipants: participants,
+      originalParticipants: participants
+          .where((p) => p.canExchangeMedia)
+          .toList(),
       talkingOrder: state.roomState.talkingOrder,
       speakingNow: state.speakingNow,
       nextSpeaker: state.roomState.nextSpeaker.value,

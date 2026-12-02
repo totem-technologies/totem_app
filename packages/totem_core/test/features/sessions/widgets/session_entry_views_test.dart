@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
-import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
+
 import 'package:totem_core/features/sessions/admission/keeper_admission_panel.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_list.dart';
 import 'package:totem_core/features/sessions/admission/session_waiting_queue_button.dart';
@@ -78,12 +78,14 @@ void main() {
   testWidgets('Keeper declines only after confirming the request', (
     tester,
   ) async {
-    final request = AdmissionRequest(
-      id: 'request-7',
-      senderIdentity: 'guest-7',
-      recipientIdentity: 'keeper',
-      expiresAt: DateTime.utc(2030),
-      displayName: 'Sara',
+    final request = AdmissionEntry(
+      user: PublicUserSchema(
+        name: const Omittable('Sara'),
+        slug: const Omittable('guest-7'),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+        dateCreated: DateTime.utc(2024),
+      ),
+      requestId: 'request-7',
     );
     var declines = 0;
     await tester.pumpWidget(
@@ -101,11 +103,11 @@ void main() {
             body: KeeperAdmissionPanel(
               requests: [request],
               onDecision: (selected, approve) async {
-                check(selected).equals(request);
+                check(selected.requestId).equals(request.requestId);
                 check(approve).isFalse();
                 declines++;
               },
-              onAdmitAll: () {},
+              onAdmitAll: () async {},
               onClose: () {},
               busy: false,
               desktop: false,

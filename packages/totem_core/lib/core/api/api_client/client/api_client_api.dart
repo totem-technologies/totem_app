@@ -12,7 +12,7 @@ import 'api_client_security.dart';
 ///
 /// ```dart
 /// final sdk = ClientApi(ApiConfig(client: myClient));
-/// sdk.$default.totemApiMobileApiRegisterFcmFid();
+/// sdk.$default.totemApiMobileApiRegisterFcmToken();
 /// ```
 final class ClientApi {
   ClientApi(this._config);

@@ -228,7 +228,7 @@ void main() {
     required SessionRoomState sessionState,
     String currentUserSlug = 'user-1',
     bool isKeeper = false,
-    Set<String>? admittedIdentities,
+
     Size viewportSize = const Size(390, 844),
     RoomScreen currentScreen = RoomScreen.listening,
     FakeMediaPermissionAdapter? adapter,
@@ -263,15 +263,7 @@ void main() {
             currentSessionStateProvider.overrideWith(
               (ref) => ref.watch(mutableState),
             ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({
-              sessionState.roomState.keeper,
-              ...admittedIdentities ??
-                  sessionState.participantsList.map(
-                    (participant) => participant.identity,
-                  ),
-            }),
-          ),
+
           currentSessionProvider.overrideWith((ref) => session),
           isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
           amNextSpeakerProvider.overrideWith((ref) {
@@ -355,6 +347,7 @@ void main() {
             _mockRemote('keeper-1', 'Keeper'),
           ];
           final everyone = participants.map((p) => p.identity).toSet();
+
           // The seventh participant joins after the six-person waiting grid.
           final waitingParticipants = participants
               .where((p) => p.identity != 'user-6')
@@ -387,7 +380,6 @@ void main() {
             tester,
             sessionState: state(RoomStatus.waitingRoom, 'keeper-1'),
             viewportSize: const Size(1600, 900),
-            admittedIdentities: everyone,
             mutableState: mutable,
           );
           final container = ProviderScope.containerOf(
@@ -480,7 +472,6 @@ void main() {
           participants: [
             _mockRemote('keeper-1', 'Keeper'),
             _mockRemote('admitted', 'Admitted'),
-            _mockRemote('applicant', 'Applicant'),
           ],
         );
         await pumpListeningTurn(
@@ -488,7 +479,6 @@ void main() {
           sessionState: state,
           isKeeper: true,
           viewportSize: const Size(1600, 900),
-          admittedIdentities: {'admitted'},
         );
         check(
           _participantGridIdentities(tester),

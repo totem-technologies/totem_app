@@ -1,6 +1,6 @@
 # Sessions architecture contract
 
-This document describes the implemented ownership model through Phase 6 and records the remaining infrastructure compatibility boundaries. Historical phase notes below distinguish completed changes from remaining SDK migration work. Keep PR #190's `LocalMedia`/`RoomMedia` abstractions, client-side cooperative admission, Safari track reuse, and video rendering safeguards.
+This document describes the implemented ownership model through Phase 6 and records the remaining infrastructure compatibility boundaries. Historical phase notes below distinguish completed changes from remaining SDK migration work. Keep PR #190's `LocalMedia`/`RoomMedia` abstractions, Safari track reuse, and video rendering safeguards.
 
 ## Ownership matrix
 
@@ -9,12 +9,11 @@ This document describes the implemented ownership model through Phase 6 and reco
 | Connection lifecycle | Session connection coordinator; LiveKit is transport truth | `SessionRuntime` alone owns active attempts and transport lifetime; `SessionController` reconciles feature state; the adapter owns SDK resources | Screens observe; connection scoped to one session; never persisted |
 | Server room state | Versioned backend room-state stream, reduced into `SessionRoomState` | `SessionStateReducer` is the client projection; only accepted server events mutate it | Controllers/widgets observe projection; reset on connection identity change; no local persistence |
 | Turn order | Backend `RoomState` | `SessionTurnService` issues commands; reducer accepts monotonic versions | Widgets observe selectors; no local order authority |
-| Participant presence/metadata | `SessionTransport` | `SessionController` maintains its immutable `ParticipantInfo` projection; admission derives visibility | Widgets observe; no independent presence authority |
+| Participant presence/metadata | `SessionTransport` | `SessionController` maintains its immutable `ParticipantInfo` projection; only effective LiveKit publish/subscribe permissions determine visibility | Widgets observe; no independent presence authority |
 | Capture | Local device / `LocalMedia` | `PreJoinMediaController` before handoff; room media owner after handoff; no widget capture ownership | Preview/room renderers observe; device scoped then session scoped; release exactly once |
 | Publication | LiveKit transport, mediated by `RoomMedia`/adapter | `LiveKitLocalMedia` is the only publication boundary | Session controller and UI observe; release before disconnect |
 | Device selection | Local device preferences/provider | `SessionDeviceController` may select; media adapter applies | Controls observe; device lifetime; persistence only where explicit user preference exists |
-| Admission decisions | Cooperative client-side admission protocol | Admission controllers and keeper actions mutate decisions; panel is presentation only | Waiting/admitted/declined UI observes; session scoped, recoverable from protocol state; no backend authority implied |
-| Admitted roster | Admission protocol projection | `KeeperAdmissionRoster` currently owns a projection; must not become an independent competing room roster | Admission UI observes; reset per session |
+| Admission | Django decisions and eligibility; LiveKit effective media permissions | `ParticipantAdmission` observes the caller's view and permission gate; `SessionAdmissionService` exposes the Keeper's server snapshot and actions | Session-scoped observers; no local admission persistence or roster |
 | Chat | `SessionChatService` | Validates/encodes/decodes, deduplicates, sends, and appends immutable arrival-ordered messages | Read-only `sessionChatMessagesProvider` / `sessionMessagesProvider`; entry-local, no persistence |
 | Reactions | Entry-owned `SessionReactionBuffer` | `SessionReactionsService` adapts typed packets; scoped `EmojiReactions` projects the buffer and presents it | Per-entry throttle and maximum 10 pending entries; immutable snapshots, no persistence |
 | Prompts | Client session domain/controller | `SessionPromptsController` mutates prompt state from allowed actions/events | Prompt widgets observe; session scoped |
@@ -35,7 +34,7 @@ LiveKit SDK types belong in `features/sessions/media/` adapters and narrowly doc
 
 Connection: `idle -> joining -> connected -> leaving -> ended`; failures enter recoverable `failed` and may retry. Repeated join for the same connection while joining or connected returns/awaits the same operation. `connected` is observable only after required initialization (room listeners, canonical initial state, and media ownership setup) completes. A connection generation/session identity gates every async completion; stale generations cannot publish state into a newer session.
 
-Admission: `waiting -> admitted | declined`; recovery/reconnect reconstructs client state from protocol events. The panel may mount/unmount without starting or stopping admission. Admission is cooperative and remains client-side; it does not guarantee server-side access control.
+Admission: `POST /join` authorizes a LiveKit connection. The waiting view releases into the session only when Django admits the caller and LiveKit applies both publish and subscribe permissions. Approval transfers the same connection to `SessionRuntime`.
 
 Pre-join media has one owner at a time. Transfer to the room occurs once after successful join preparation; failed join retains or releases according to the explicit failure path. Release is idempotent. Teardown order: stop accepting intents; invalidate session generation; cancel timers and subscriptions/listeners; release published tracks/capture through media owner; disconnect transport; dispose controllers/providers. Every cleanup step tolerates repetition.
 
@@ -46,7 +45,7 @@ Pre-join media has one owner at a time. Transfer to the room occurs once after s
 3. Concurrent same-connection joins deduplicate; success waits for required initialization. **Implemented in Phase 5:** runtime single-flight joining waits for initialization and media publication.
 4. Pre-join capture transfers exactly once. **Implemented in Phase 5:** pre-join rejects repeated capture claims; `JoinMediaReceipt` tracks only unaccepted tracks and publication decisions.
 5. Cleanup is idempotent; stale/disposed sessions cannot mutate newer sessions. **Implemented in Phase 5:** scoped attempt validity, serialized cleanup, and entry-owned infrastructure prevent replacement races.
-6. Admission is independent of panel visibility and remains cooperative/client-side. Existing protocol tests cover recovery; preserve and extend in Phase 3.
+6. Admission is independent of panel visibility; Django owns durable authorization and LiveKit enforces access.
 7. Each active session has isolated presentation state. **Implemented in Phase 3:** presentation and chat UI state depend on the entry scope.
 8. Widgets do not own domain services that outlive them. **Implemented for admission in Phase 2:** the runtime retains its lifetime in Phase 5; feature separation continues in Phase 6.
 9. Media capture/publication goes through media abstractions, preserving Safari reuse and video safeguards. Existing guard checks capture calls; broaden only with reliable checks in Phase 4.
@@ -57,31 +56,17 @@ The session scope is a container for dependencies and presentation projections, 
 
 ## Phases 2–6 issues
 
-- **Phase 2 (implemented):** session-owned admission and roster recovery.
+- **Phase 2 (superseded):** server-backed admission replaces the original cooperative implementation.
 - **Phase 3 (implemented):** entry-scoped presentation and room-owned transient routes.
 - **Phase 4 (partially implemented on this branch):** complete the remaining SDK integrations listed below; preserve the runtime ownership boundary.
 - **Phase 5 (implemented):** runtime attempts, single-flight joining, lease adoption, coordinated cleanup, and media/polling ownership.
 - **Phase 6 (implemented):** typed packet routing, feature-owned chat/turn/moderation/presence, explicit command failure behavior, deterministic reduction, and separate presentation effect lifetimes.
 
-## Phase 2 admission implementation
+## Server-backed admission
 
-`SessionController` retains `SessionAdmissionService` independently of the overlay. Its state listener drives attachment; connection teardown awaits admission detachment before releasing the room. Final provider disposal closes admission and fences late callbacks. Protocol controllers and recovery stores retain their existing formats and client-side semantics. The overlay observes service state and renders recovery stores; it no longer constructs transports, owns protocol subscriptions, or installs a moderation callback.
+Pre-join owns the connected transport and preview until the admission gate opens. The participant observer transfers with the transport, retries unresolved attendance sync without delaying entry, and refreshes on `totem.admission.v2`, effective local permission changes, reconnect and resume. A waiting request is cancelled by its server-issued UUID. Only Django determines expiration and decisions.
 
-Moderation persists a write-ahead removal intent before calling the backend. Initial storage failure prevents that call. Confirmed backend success synchronously revokes the active controller roster and its media/visibility projection before any further storage await. The service then records the committed outcome, persists the canonical roster including its revocation tombstone, and finally clears the journal. Failed final writes retain the live restriction and block another removal until admission recovery completes. An owner-checked persistence callback prevents a superseded service from clearing its journal after saving a different roster.
-
-The journal lives in `SessionAdmissionPreferences` under `session_admission_revocations:` plus the JSON-encoded session slug/Keeper identity pair. It records `intent`, `committed`, or `rejected` per identity; the previous list format is read as committed for compatibility. Journal operations serialize across service instances during entry handoff, with completed queue entries released. The existing Keeper roster storage key persists an optional `revoked` list alongside its members/readiness/revision. This is client-local recovery data, not a packet or backend authorization change.
-
-A definite backend rejection leaves admission intact, records rejection before cleanup, and propagates the rejection. If cleanup fails, recovery is required but the participant remains eligible in the live session. A timeout, network error, or server failure is an unknown outcome: the durable intent remains, automatic decisions/removal retries are blocked, and the local visibility/media projection quarantines the identity. Re-entry conservatively restores that pending state. Retry recovery can finish known commits/rejections but cannot infer an unknown backend result. The recovery panel offers explicit verified-outcome confirmation through `reconcileRemoval`; it never sends another backend removal. Removal confirmation uses the moderation deadline instead of the generic ten-second UI timeout, so a pending commit cannot produce a competing retry prompt. If every write after a rejection fails, a restart retains only the original intent and requires verification again.
-
-Recovery preserves known committed/rejected outcomes across transport replacement for the same Keeper, even if the journal outcome update failed. Keeper changes fence that in-memory knowledge from the next owner. Recovery always awaits a replacement roster write, even if an earlier failed write already mutated its in-memory store. Only then may it clear known records. Durable tombstones stop automatic re-admission across reconnect and re-entry; a new explicit Keeper approval can supersede one. Already-started journal operations are drained during teardown. A backend result arriving after disposal can still record its durable outcome, but its released roster writer rejects the stale save and retains the journal for the next owner; it cannot notify or change permissions on a newer owner. Browser/process termination can interrupt any pending Future; the durable intent makes that interruption conservative rather than atomic. Admission remains cooperative and client-side.
-
-Admission synchronization, receipt-channel setup, disconnect, and final close share one lifecycle queue. Close immediately fences new commands/events and provider observers, waits for the queued synchronization (detach never waits on its own queue), then drains started decisions, journal operations, and roster writes. Detach awaits the terminal roster save, or both session-end clears, before disposing protocol controllers and the channel. Every cleanup step is attempted even after a storage or cancellation failure; close/disconnect report that failure rather than reporting durable success. Concurrent close callers share one completion. Temporary panel unmounts only remove presentation observers.
-
-Roster and declined-store reads, writes, and resets serialize by durable storage key across provider instances. Captured persistence handles retain the initialized storage dependency without reading an unmounted Ref. Detach enqueues its terminal writes and releases its writer before awaiting completion, so late backend outcomes can retain their journal but cannot save an old roster after an end clear. A new service for the same session/Keeper awaits the previous service's close and reloads recovery providers before attaching. If that close failed, admission remains fail-closed until an explicit recovery retry reloads the durable state. Service generations and attachment identities fence old synchronization and presentation callbacks. This is process-local ordering; the browser unload/process-kill path still cannot guarantee pending asynchronous writes finish.
-
-Participant visibility is a reactive projection of the service roster, with the existing Keeper fallback. Media permissions are updated from the same roster. Approval settings invoke a service command. The default remains approval required. No backend authorization guarantees are added.
-
-Validation covers the protocol suite, headless admission and transport reuse, media/visibility projection, replacement and disposal callbacks, persistence retry, and a backend completion represented by a prepared revocation after final disposal. Phase 5 must preserve the distinct pending pre-join connection owner until its explicit handoff, retain the session provider across temporary route changes, and avoid introducing a second admission owner during that handoff.
+The session-owned Keeper service reads the server queue and settings and calls Django for changes. It discards private state when authority is lost. LiveKit automatically subscribes once permission is granted; participant presentation and packet destinations use effective LiveKit permissions. RoomState remains authoritative for speaking order. Removal is sent once and unknown outcomes require verification, not an automatic repeat.
 
 ## Phase 3: session presentation ownership
 
@@ -93,7 +78,7 @@ The pre-join screen keys the nested `ProviderScope` by the identity of its join 
 
 `SessionNavigatorScope` directs session-owned dialogs, sheets, and responsive modals to the room navigator, including actions from docked content. Its observer tracks only routes in that navigator. Termination removes those specific transient routes, including covered confirmations; it does not pop parent application routes. Child panel widgets do not own modal cleanup. Standalone Prompts calls retain their explicit non-session fallback.
 
-Domain resources remain outside this presentation state: admission service/protocol, prompt repository/controller, chat messages, backend room state, and media ownership are unchanged. Tests cover atomic selection, stale close revisions, isolated replacement containers, existing chat reconciliation/unread behaviors, room termination with stacked dialogs, and responsive Chat/Prompts/Admission handoff.
+Domain resources remain outside this presentation state: admission service, prompt repository/controller, chat messages, backend room state, and media ownership are unchanged. Tests cover atomic selection, stale close revisions, isolated replacement containers, existing chat reconciliation/unread behaviors, room termination with stacked dialogs, and responsive Chat/Prompts/Admission handoff.
 
 ## Phase 4 transport migration status: incomplete
 
@@ -124,24 +109,11 @@ failure types. The controller is removed from the direct SDK import allowlist.
 
 - **B2 (completed in Phase 6):** feature messaging uses typed transport packets.
   The weak SDK-event cache and event-conversion bridge are removed. Chat,
-  reactions, moderation, and admission receipts do not use SDK event types.
+  reactions, and moderation do not use SDK event types.
 - **C1:** pre-join capture options, retained-track publication, and the existing
   SDK-shaped error presentation remain infrastructure integrations. The
   existing state/error consumers are preserved, not migrated in B1.
-- **C2:** `activateConnectedRoom` still accepts the existing raw room at the
-  pre-join boundary. Phase 5 replaced `LegacyConnectedRoomOffer` with
-  `ConnectedSessionLease.deferred`: after prior cleanup, its single claim wraps
-  that same room and attaches the stable media facades. No second connection is
-  made. The pending flow releases admission listeners before calling this path.
-  Remaining SDK migration must replace the raw pending argument and the SDK-shaped
-  state/presentation types. Active admission no longer uses read-through SDK access;
-  it receives the runtime's typed events. Preserve the ownership mechanism.
-
-The remaining Phase 4 compatibility work on this branch is pending pre-join SDK
-construction/options and SDK-shaped state/error/presentation types. Active feature
-routing, admission, and receipts now use the application transport. No second
-production connection path or new SDK allowlist exemption was introduced.
-
+- **C2:** production pre-join offers its already connected transport through `ConnectedSessionLease`. The raw-room wrapper remains for compatibility fixtures. No production second connection is made at approval.
 
 ## Phase 5: implemented lifecycle ownership
 
@@ -155,11 +127,11 @@ Keeper, messaging, prompts, and presentation retain their feature state.
 ```mermaid
 flowchart TD
   Preview[PreJoinMediaController: preview capture] -->|one transfer after capture settles| Receipt[JoinMediaOwner: unaccepted tracks]
-  Pending[PreJoinFlowController: pending admission connection] -->|cancel pending listeners; offer same room| Lease[ConnectedSessionLease: single claim]
+  Pending[PreJoinFlowController: pending admission connection] -->|offer the same connected transport| Lease[ConnectedSessionLease: single claim]
   Lease --> Runtime[SessionRuntime: entry + attempt identity]
   Receipt --> Runtime
   Runtime --> Transport[SessionTransport: one active connection]
-  Runtime --> Admission[SessionAdmissionService: protocol and roster]
+  Runtime --> Admission[Admission observer and Keeper snapshot]
   Runtime --> Poll[SessionPollScheduler: one sync timer + one poll timer]
   Runtime --> Infra[SessionInfraController: entry-owned foreground service]
   Runtime -->|publication accepted| Media[LocalMedia adapter: published tracks]
@@ -179,12 +151,7 @@ screen then retain it through normal provider subscriptions. The former imperati
 `preventAutoDispose`/`allowAutoDispose` handoff is removed. Provider teardown starts
 best-effort asynchronous disposal; normal navigation must await `leave()`.
 
-Admission remains orthogonal to connection state. Before active-room adoption,
-`PreJoinFlowPhase.pending` and `AdmissionStatus` describe the waiting connection;
-pre-join owns that connection. Approval releases the pending protocol listeners
-and offers the connected room. `activating` describes the runtime's single claim,
-infrastructure setup, metadata/presence initialization, and local publication.
-Declines, expiry, waiting retries, and recovery retain their client-side protocol.
+Admission remains orthogonal to connection state. `PreJoinFlowPhase.pending` describes the waiting connection. `activating` describes the runtime's single claim, infrastructure setup, metadata/presence initialization, and local publication.
 
 | Current lifecycle | Trigger | Result / completion rule |
 |---|---|---|
@@ -233,14 +200,12 @@ schedule. Requests coalesce, with reconciliation retained; identical fetches do
 not overlap. Replacing schedules stops old timers. A fetch already in flight can
 finish, but its captured runtime and generation must still match before it may
 apply state or failure diagnostics. Accepted backend versions never roll back.
-Device completions and Keeper room-state responses are likewise fenced; prepared
-moderation revocation journals still finish after backend success, even when the
-originating entry ends.
+Device completions and Keeper room-state responses are likewise fenced.
 
 ### Manual compatibility smoke matrix (not executed here)
 
 Use a Keeper and at least two participants; inspect connection/capture counts and
-confirm audio/video continuity, roster recovery, turn controls, and clean re-entry.
+confirm audio/video continuity, admission recovery, turn controls, and clean re-entry.
 
 | Platform | Required manual scenarios |
 |---|---|
@@ -265,15 +230,15 @@ backend change, new protocol, or competing active connection owner in Phase 5.
 | Chat | `SessionChatService.send`, `receive`, immutable `messages` | Explicit connection/role getters and injected clock/ID generator; entry-owned, disposed by its session provider |
 | Reactions | `SessionReactionsService.receive/send` → `SessionReactionBuffer` | Explicit transport, Keeper-presence, and emission dependencies; entry-owned per-sender throttle/bounded state, read-only scoped presentation projection |
 | Turn commands | `SessionTurnService.passTotem/acceptTotem/start/end/reorder/forcePassTotem/setPrompt` | Explicit `SessionTurnBackend`, canonical state getter/commit callback, attempt-validity capture, and device operations; no SDK or widget dependencies |
-| Moderation | `SessionModerationService.removeParticipant/banParticipant/unbanParticipant/muteParticipant/disableParticipantCamera/muteEveryone/receive` | Explicit backend, admission revocation preparation, state commit, and removal/leave callbacks; prepared journal completes after backend success even if the service disposes |
+| Moderation | `SessionModerationService.removeParticipant/banParticipant/unbanParticipant/muteParticipant/disableParticipantCamera/muteEveryone/receive` | Explicit backend, state commit, and removal/leave callbacks; Django owns durable revocation |
 | Keeper presence | `SessionKeeperPresence.disconnected/connected/expired/cancel/dispose` | One owned timeout; explicit mute/leave dependencies; cancellation on reconnect/cleanup, terminal disposal |
 | Backend command boundary | `SessionCommandBackend` implements `SessionTurnBackend` and `SessionModerationBackend` | Existing generated repository endpoints retain version retry/reconciliation and error diagnostics; services never reach through another controller to invoke HTTP |
-| Admission and receipts | `SessionAdmissionService`, `SessionAdmissionChannel`, `AdmissionJoinReceipt` | Active channel receives typed events without a transport subscription; receipt recovery shared with the pending SDK adapter; channel cannot disconnect/dispose its connection |
+| Admission | `ParticipantAdmission`, `SessionAdmissionService` | Observe Django and LiveKit, then render state or send user actions; transport ownership stays with pre-join/runtime |
 | Prepared prompts | Existing `SessionPromptsController` | Remains the only prepared-prompt owner; selecting an active prompt is a versioned room command, not a second prompt collection |
 | Presentation effects | `SessionPresentationEffects` plus status/device/environment widgets | Shared notification precedence; each owner registers, updates, and cancels its own timers/listeners; domain services never receive contexts or routes |
 
 `SessionMessagingController` and `SessionKeeperController` are thin compatibility
-facades. They delegate to these owners and hold no messages, receipt channel,
+facades. They delegate to these owners and hold no messages,
 transport listeners, turn business rules, or presence timer of their own.
 Session runtime still owns connection lifetime, not feature state. The composition
 boundary supplies explicit service dependencies; feature services can be tested
@@ -281,13 +246,7 @@ without mounting widgets or constructing LiveKit rooms.
 
 ### Protocol routing and state
 
-`lk-chat-topic`, `lk-emoji-topic`, `lk-participant-removed-topic`, and the existing
-admission topic retain their payloads and publication policies. The router sends
-only the matching topic to its owner; unknown topics are ignored. Admission also
-receives presence, metadata, and connection events. Active admission has no extra
-SDK listener. The pending adapter continues owning its distinct waiting connection
-until handoff; `AdmissionJoinReceipt` supplies the same two-second and event-driven
-retry/correlation/readiness-confirmation behavior on both paths.
+`lk-chat-topic`, `lk-emoji-topic`, and `lk-participant-removed-topic` retain their payloads. The router treats `totem.admission.v2` as a server invalidation, not as decision or roster data. Chat and reactions never publish with an empty destination list.
 
 Chat enforces Keeper-only Everyone messages, participant-to-Keeper private sends,
 Keeper-to-participant private sends, presence validation on outgoing recipients,
@@ -334,7 +293,7 @@ unavailable device.
 | Accept Totem | Validate → await backend → commit accepted turn → attempt capture. A device failure flags the established device-attention mechanism and returns accepted-device-unavailable; it does not reject or undo the accepted turn. A changed microphone intent revision while pending suppresses automatic capture. |
 | Concurrent turn commands | Turn-changing commands reject overlapping intents, while End has an independent in-flight guard so it can be sent during a pending command. Mute and camera restriction use separate guards per participant. Every asynchronous commit checks the captured session attempt and server version; the backend resolves competing versioned mutations. |
 | Start/end/reorder/force-pass/active prompt | Backend first, then versioned state; no speculative local-media mutation. Failures propagate to the existing error UI. End/leave confirmations stay open on failure; explicit Retry is awaited before completing the original action. |
-| Remove participant | Durable intent → backend removal → immediate live revocation → committed journal → owner-checked roster persistence → journal cleanup. Unknown outcomes require verification; failed final persistence is partial success, never a backend-removal retry. |
+| Remove participant | Send a single backend removal. Django revokes admission; an unknown outcome requires verification, not a replay. |
 | Ban/unban/mute/camera restriction | Existing backend commands remain authoritative; versioned state is committed only for the active attempt. No optimistic local capture change is performed. |
 | Incoming removal | Validate Keeper/server sender and local target → mark removal once per connection → existing awaited lifecycle leave/cleanup path. Repeated packets cannot trigger duplicate removal cleanup. |
 
@@ -342,7 +301,6 @@ A client cannot cancel an HTTP mutation already accepted by the backend or make
 it atomic with local storage/media. Timeouts and conflicts retain existing
 repository diagnostics and canonical polling recovery. This implementation makes
 those failures explicit and fences local effects; it does not promise rollback.
-Admission remains cooperative and client-side.
 
 ### Presentation lifecycle and validation
 
@@ -357,15 +315,10 @@ Only the entry change replaces effect owners; ordinary rebuilds do not register
 additional streams or remount media surfaces.
 
 New headless tests cover topic isolation, chat permissions/deduplication/arrival
-ordering, reactions with the real throttle, moderation/journal partial success,
-turn/media ordering, concurrent/stale commands, and admission channels without
-connection ownership. Existing fixtures now project chat from its owner. Reducer
+ordering, reactions with the real throttle, moderation recovery,
+turn/media ordering, concurrent/stale commands, and admission on the original connection. Existing fixtures now project chat from its owner. Reducer
 regressions prove deterministic timing and monotonic versions. Widget regressions
 cover effect registration/replacement/disposal and end/leave failure/retry flows.
 The SDK guard no longer allowlists messaging or the active admission service.
 
-Remaining limitations are the pre-existing Phase 4 SDK compatibility types and
-pending-room boundary described above, cooperative admission, and real-device
-validation in the Phase 5 smoke matrix. No task in this phase requires a backend
-change. Server-enforced admission or atomic backend/client persistence would be a
-separate product/backend contract, not an implied guarantee of this refactor.
+Remaining limitations are the Phase 4 SDK compatibility types and real-device validation in the Phase 5 smoke matrix.

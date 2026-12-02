@@ -51,14 +51,19 @@ class SessionReactionsService {
       if (!await emit(connection.localIdentity!, emoji)) return;
       if (_disposed ||
           generation != _generation ||
-          !identical(transport(), connection)) {
+          !identical(transport(), connection) ||
+          connection.connectionState !=
+              SessionTransportConnectionState.connected) {
         return;
       }
+      final destinations = connection.messageDestinationIdentities;
+      if (destinations.isEmpty) return;
       await connection
           .publish(
             SessionTransportPacket(
               bytes: utf8.encode(emoji),
               topic: SessionCommunicationTopics.emoji.topic,
+              recipients: destinations,
             ),
           )
           .timeout(const Duration(seconds: 5));

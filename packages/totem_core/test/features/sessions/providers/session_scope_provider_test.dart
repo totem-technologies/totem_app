@@ -186,7 +186,7 @@ void main() {
 
   group('session scope selectors', () {
     test(
-      'hides unknown participants and speaker presentations until admitted',
+      'uses visible participants and preserves authoritative speaking order',
       () {
         final state = _state(
           connectionState: RoomConnectionState.connected,
@@ -195,11 +195,7 @@ void main() {
           currentSpeaker: 'alice',
           nextSpeaker: 'bob',
           talkingOrder: const ['keeper', 'alice', 'bob'],
-          participants: [
-            testParticipant('keeper'),
-            testParticipant('alice'),
-            testParticipant('bob'),
-          ],
+          participants: [testParticipant('keeper')],
         );
         final container = ProviderContainer(
           overrides: [currentSessionStateProvider.overrideWithValue(state)],
@@ -210,9 +206,9 @@ void main() {
         check(
           layout.participants.map((p) => p.identity),
         ).deepEquals(['keeper']);
-        check(layout.talkingOrder).deepEquals(['keeper']);
-        check(layout.speakingNow).isEmpty();
-        check(layout.nextSpeaker).isNull();
+        check(layout.talkingOrder).deepEquals(['keeper', 'alice', 'bob']);
+        check(layout.speakingNow).equals('alice');
+        check(layout.nextSpeaker).equals('bob');
         check(
           container.read(featuredParticipantProvider)?.identity,
         ).equals('keeper');
@@ -224,19 +220,11 @@ void main() {
           state.participants.participants.map(
             (participant) => participant.identity,
           ),
-        ).deepEquals(['keeper', 'alice', 'bob']);
+        ).deepEquals(['keeper']);
       },
     );
 
-    test('reveals admitted participants and resets on a new room scope', () {
-      SessionOptions roomOptions(String slug) => SessionOptions(
-        sessionSlug: slug,
-        token: 'token',
-        cameraEnabled: true,
-        microphoneEnabled: true,
-        speakerEnabled: true,
-        cameraOptions: const CameraCaptureOptions(),
-      );
+    test('derives visible participants and turn order from session state', () {
       final state = _state(
         currentSpeaker: 'alice',
         nextSpeaker: 'bob',
@@ -248,16 +236,10 @@ void main() {
         ],
       );
       final container = ProviderContainer(
-        overrides: [
-          sessionScopeProvider.overrideWithValue(roomOptions('first')),
-          currentSessionStateProvider.overrideWithValue(state),
-        ],
+        overrides: [currentSessionStateProvider.overrideWithValue(state)],
       );
       addTearDown(container.dispose);
 
-      container
-          .read(admittedSessionParticipantIdentitiesProvider.notifier)
-          .update(['alice', 'bob']);
       check(
         container.read(sessionParticipantsProvider).map((p) => p.identity),
       ).deepEquals(['keeper', 'alice', 'bob']);
@@ -267,15 +249,6 @@ void main() {
       check(
         container.read(speakingNextParticipantProvider)?.identity,
       ).equals('bob');
-
-      container.updateOverrides([
-        sessionScopeProvider.overrideWithValue(roomOptions('second')),
-        currentSessionStateProvider.overrideWithValue(state),
-      ]);
-
-      check(
-        container.read(sessionParticipantsProvider).map((p) => p.identity),
-      ).deepEquals(['keeper']);
     });
 
     test('chat updates do not mutate participant state', () {
@@ -456,9 +429,6 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      container
-          .read(admittedSessionParticipantIdentitiesProvider.notifier)
-          .update(['alice', 'bob']);
 
       check(container.read(hasKeeperProvider)).equals(true);
       check(

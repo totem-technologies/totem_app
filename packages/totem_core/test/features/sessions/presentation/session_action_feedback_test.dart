@@ -121,14 +121,7 @@ void main() {
         SessionCommandFailureKind.unknownOutcome,
         'Ana',
         "We're not sure Ana was removed",
-        'Give it a moment before trying again.',
-      ),
-      (
-        SessionAction.removeParticipant,
-        SessionCommandFailureKind.partialSuccess,
-        'Ana',
-        'Ana was removed',
-        "Some cleanup didn't finish. Please keep the session open.",
+        'Check their status before trying again.',
       ),
       (
         SessionAction.banParticipant,

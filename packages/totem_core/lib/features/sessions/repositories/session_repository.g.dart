@@ -218,7 +218,7 @@ final class RemoveParticipantProvider
   }
 }
 
-String _$removeParticipantHash() => r'3791db04e888e43ee11791727578e9beb0e23bd6';
+String _$removeParticipantHash() => r'6f2c7e512cffaf1fd20a1688411d38f5a940b462';
 
 final class RemoveParticipantFamily extends $Family
     with $FunctionalFamilyOverride<FutureOr<void>, (String, String)> {

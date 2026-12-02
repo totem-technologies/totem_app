@@ -609,6 +609,7 @@ void main() {
     setUp(() {
       session = MockSessionController();
       devices = MockSessionDeviceController();
+      when(() => session.admission).thenReturn(FakeSessionAdmissionService());
       final localParticipant = _buildMockParticipant('user-1');
 
       when(() => session.room).thenReturn(FakeRoom(localParticipant));
@@ -1778,11 +1779,7 @@ void main() {
         );
         container.read(screenProvider.notifier).set(RoomScreen.listening);
         await tester.pump();
-        check(
-          container
-              .read(admittedSessionParticipantIdentitiesProvider)
-              .contains('user-1'),
-        ).isFalse();
+
         check(
           tester.widgetList(
             find.text('Current prompt: What brought you here?'),
@@ -2174,13 +2171,6 @@ void main() {
           isReturningParticipant: true,
           admissionPrompt: 'What brought you here?',
         );
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(VideoSessionScreen)),
-          listen: false,
-        );
-        container
-            .read(admittedSessionParticipantIdentitiesProvider.notifier)
-            .update(['user-1']);
         await tester.pump();
         check(
           tester.widgetList(find.byKey(const ValueKey('loading-screen'))),
@@ -2578,6 +2568,7 @@ void main() {
     setUp(() {
       session = MockSessionController();
       devices = MockSessionDeviceController();
+      when(() => session.admission).thenReturn(FakeSessionAdmissionService());
       _TestSessionDeviceController.lastInstance = null;
       _TestSessionDeviceController.initialState = const SessionDeviceState(
         selectedCameraDeviceId: null,

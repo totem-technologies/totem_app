@@ -15,6 +15,7 @@ final class ErrorCode {
       'not_current_speaker' => notCurrentSpeaker,
       'not_next_speaker' => notNextSpeaker,
       'banned' => banned,
+      'permanently_declined' => permanentlyDeclined,
       'invalid_transition' => invalidTransition,
       'room_not_active' => roomNotActive,
       'room_not_waiting' => roomNotWaiting,
@@ -22,6 +23,7 @@ final class ErrorCode {
       'invalid_participant_order' => invalidParticipantOrder,
       'keeper_not_in_room' => keeperNotInRoom,
       'stale_version' => staleVersion,
+      'stale_request' => staleRequest,
       'not_joinable' => notJoinable,
       'livekit_error' => livekitError,
       'not_found' => notFound,
@@ -39,6 +41,10 @@ final class ErrorCode {
 
   static const ErrorCode banned = ErrorCode._('banned');
 
+  static const ErrorCode permanentlyDeclined = ErrorCode._(
+    'permanently_declined',
+  );
+
   static const ErrorCode invalidTransition = ErrorCode._('invalid_transition');
 
   static const ErrorCode roomNotActive = ErrorCode._('room_not_active');
@@ -55,6 +61,8 @@ final class ErrorCode {
 
   static const ErrorCode staleVersion = ErrorCode._('stale_version');
 
+  static const ErrorCode staleRequest = ErrorCode._('stale_request');
+
   static const ErrorCode notJoinable = ErrorCode._('not_joinable');
 
   static const ErrorCode livekitError = ErrorCode._('livekit_error');
@@ -67,6 +75,7 @@ final class ErrorCode {
     notCurrentSpeaker,
     notNextSpeaker,
     banned,
+    permanentlyDeclined,
     invalidTransition,
     roomNotActive,
     roomNotWaiting,
@@ -74,6 +83,7 @@ final class ErrorCode {
     invalidParticipantOrder,
     keeperNotInRoom,
     staleVersion,
+    staleRequest,
     notJoinable,
     livekitError,
     notFound,

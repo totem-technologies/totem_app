@@ -38,13 +38,10 @@ class FakeSessionTransport implements SessionTransport {
   Exception? connectFailure;
   Exception? publishFailure;
   int connectCalls = 0;
+  String? lastConnectedToken;
   int disconnectCalls = 0;
   int underlyingDisposals = 0;
-  int subscribeCalls = 0;
   bool? autoSubscribe;
-  int permissionUpdates = 0;
-  bool allowEveryone = false;
-  Set<String> recipients = {};
   final publications = <SessionTransportPacket>[];
   @override
   SessionTransportConnectionState connectionState =
@@ -54,7 +51,16 @@ class FakeSessionTransport implements SessionTransport {
   @override
   String? metadata;
   @override
-  List<ParticipantInfo> participants = [];
+  List<ParticipantInfo> participants = const [
+    ParticipantInfo(
+      sid: 'local',
+      identity: 'local',
+      name: 'Local participant',
+      isLocal: true,
+      canPublish: true,
+      canSubscribe: true,
+    ),
+  ];
   @override
   final LocalMedia localMedia;
   @override
@@ -104,6 +110,7 @@ class FakeSessionTransport implements SessionTransport {
   }) async {
     _active();
     connectCalls++;
+    lastConnectedToken = token;
     connectStarted?.complete();
     this.autoSubscribe = autoSubscribe;
     emit(
@@ -136,23 +143,6 @@ class FakeSessionTransport implements SessionTransport {
     }
     if (publishFailure case final failure?) throw failure;
     publications.add(packet);
-  }
-
-  @override
-  void setSubscriptionPermissions({
-    required bool allowEveryone,
-    required Set<String> recipients,
-  }) {
-    _active();
-    permissionUpdates++;
-    this.allowEveryone = allowEveryone;
-    this.recipients = Set.unmodifiable(recipients);
-  }
-
-  @override
-  Future<void> subscribeToExistingMedia() async {
-    _active();
-    subscribeCalls++;
   }
 
   @override

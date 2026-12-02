@@ -16,8 +16,22 @@ const _sender = ParticipantInfo(
   sid: 'sender',
   identity: 'sender',
   name: 'Sender',
+  canPublish: true,
+  canSubscribe: true,
 );
-const _other = ParticipantInfo(sid: 'other', identity: 'other', name: 'Other');
+const _other = ParticipantInfo(
+  sid: 'other',
+  identity: 'other',
+  name: 'Other',
+  canPublish: true,
+  canSubscribe: true,
+);
+const _ineligible = ParticipantInfo(
+  sid: 'ineligible',
+  identity: 'ineligible',
+  name: 'Ineligible',
+  canPublish: true,
+);
 
 SessionTransportPacket _reaction({
   ParticipantInfo? sender = _sender,
@@ -36,7 +50,8 @@ class _Harness {
     );
     connection = FakeSessionTransport()
       ..localIdentity = 'local'
-      ..connectionState = SessionTransportConnectionState.connected;
+      ..connectionState = SessionTransportConnectionState.connected
+      ..participants = [_sender, _other, _ineligible];
     service = SessionReactionsService(
       transport: () => connection,
       hasKeeper: () => keeperPresent,
@@ -148,7 +163,7 @@ void main() {
       check(packet.topic).equals(SessionCommunicationTopics.emoji.topic);
       check(utf8.decode(packet.bytes)).equals('👍');
       check(packet.reliable).isFalse();
-      check(packet.recipients).isEmpty();
+      check(packet.recipients).deepEquals(['sender', 'other']);
 
       h.now = h.now.add(const Duration(milliseconds: 310));
       await h.service.send('❤️');
@@ -158,6 +173,25 @@ void main() {
       ).deepEquals(['👍', '❤️']);
     },
   );
+
+  test('a reaction stays local without eligible recipients', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.connection.participants = [
+      const ParticipantInfo(
+        sid: 'cannot-receive',
+        identity: 'cannot-receive',
+        name: 'Cannot receive',
+        canPublish: true,
+        canSubscribe: false,
+      ),
+    ];
+
+    await h.service.send('👍');
+
+    check(h.reactions).length.equals(1);
+    check(h.connection.publications).isEmpty();
+  });
 
   test(
     'missing Keeper or disconnected transport prevents local and remote emission',
