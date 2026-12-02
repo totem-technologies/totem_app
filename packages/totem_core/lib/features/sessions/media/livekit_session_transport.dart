@@ -1,10 +1,13 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+
 import 'package:livekit_client/livekit_client.dart' as sdk;
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
+import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
+    as compatibility;
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 class LiveKitSessionTransportFactory implements SessionTransportFactory {
@@ -55,12 +58,30 @@ class LiveKitSessionTransport implements SessionTransport {
           _connection(SessionTransportConnectionState.reconnecting);
         }
       })
-      ..on<sdk.RoomReconnectedEvent>(
-        (_) => _connection(
+      ..on<sdk.RoomReconnectedEvent>((_) {
+        _connection(
           SessionTransportConnectionState.connected,
           reconnected: true,
-        ),
-      )
+        );
+        if (_subscribeExisting) {
+          _subscriptionRetryUsed.clear();
+          unawaited(_retryEligibleMedia());
+        }
+      })
+      ..on<sdk.TrackSubscriptionPermissionChangedEvent>((event) {
+        _subscriptionRetryUsed.remove(event.publication);
+        if (event.state == sdk.TrackSubscriptionState.unsubscribed &&
+            _subscribeExisting) {
+          unawaited(_retryPublication(event.publication));
+        }
+      })
+      ..on<sdk.TrackSubscriptionExceptionEvent>((event) {
+        if (!_subscribeExisting || event.sid == null) return;
+        final publication = _findPublication(event.sid!);
+        if (publication != null && _subscriptionRetryUsed.add(publication)) {
+          unawaited(_retryAfterSubscriptionFailure(publication));
+        }
+      })
       ..on<sdk.RoomDisconnectedEvent>(
         (event) => _connection(
           SessionTransportConnectionState.disconnected,
@@ -113,20 +134,18 @@ class LiveKitSessionTransport implements SessionTransport {
         (_) => _emit(const TransportMediaChanged()),
       )
       ..on<sdk.TrackPublishedEvent>((event) {
+        _subscriptionRetryUsed.remove(event.publication);
         _emit(const TransportMediaChanged());
         if (_subscribeExisting) {
           unawaited(
-            _subscribe(event.publication).catchError((
-              Object error,
-              StackTrace stackTrace,
-            ) {
-              if (!_disposed) _events.addError(error, stackTrace);
-            }),
+            _subscribe(event.publication).catchError(_logSubscriptionError),
           );
         }
       })
       ..on<sdk.TrackUnpublishedEvent>((event) {
         _subscriptions.remove(event.publication);
+        _subscriptionTokens.remove(event.publication);
+        _subscriptionRetryUsed.remove(event.publication);
         _emit(const TransportMediaChanged());
       });
   }
@@ -136,7 +155,11 @@ class LiveKitSessionTransport implements SessionTransport {
   sdk.Room get legacyRoomForB2AndC2 => _room;
   late final sdk.EventsListener<sdk.RoomEvent> _listener;
   final _events = StreamController<SessionTransportEvent>.broadcast(sync: true);
-  final Map<sdk.RemoteTrackPublication, Object> _subscriptions = Map.identity();
+  final Map<sdk.RemoteTrackPublication, Future<void>> _subscriptions =
+      Map.identity();
+  final Map<sdk.RemoteTrackPublication, Object> _subscriptionTokens =
+      Map.identity();
+  final Set<sdk.RemoteTrackPublication> _subscriptionRetryUsed = Set.identity();
   bool _subscribeExisting = false;
   bool _disposed = false;
   Future<void>? _disposal;
@@ -253,18 +276,8 @@ class LiveKitSessionTransport implements SessionTransport {
       await _room.connect(
         url,
         token,
-        connectOptions: sdk.ConnectOptions(
+        connectOptions: compatibility.sessionConnectOptions(
           autoSubscribe: autoSubscribe,
-          timeouts: defaultTargetPlatform == TargetPlatform.iOS
-              ? const sdk.Timeouts(
-                  connection: Duration(seconds: 30),
-                  debounce: Duration(milliseconds: 20),
-                  publish: Duration(seconds: 10),
-                  subscribe: Duration(seconds: 10),
-                  peerConnection: Duration(seconds: 10),
-                  iceRestart: Duration(seconds: 10),
-                )
-              : (const sdk.ConnectOptions()).timeouts,
         ),
       );
       _requireActive();
@@ -313,33 +326,104 @@ class LiveKitSessionTransport implements SessionTransport {
     );
   }
 
-  Future<void> _subscribe(sdk.RemoteTrackPublication publication) async {
-    if (_disposed || _subscriptions.containsKey(publication)) return;
+  Future<void> _subscribe(sdk.RemoteTrackPublication publication) {
+    if (_disposed ||
+        publication.subscribed ||
+        !publication.subscriptionAllowed) {
+      return Future<void>.value();
+    }
+    final current = _subscriptions[publication];
+    if (current != null) return current;
     final token = Object();
-    _subscriptions[publication] = token;
+    final request = _requestSubscription(publication, token);
+    _subscriptionTokens[publication] = token;
+    _subscriptions[publication] = request;
+    return request;
+  }
+
+  Future<void> _requestSubscription(
+    sdk.RemoteTrackPublication publication,
+    Object token,
+  ) async {
     try {
       await publication.subscribe();
     } catch (error, stackTrace) {
-      if (identical(_subscriptions[publication], token)) {
-        _subscriptions.remove(publication);
-      }
       throw failure(
         error,
         stackTrace,
         fallback: SessionTransportFailureKind.subscription,
       );
+    } finally {
+      if (identical(_subscriptionTokens[publication], token)) {
+        _subscriptionTokens.remove(publication);
+        _subscriptions.remove(publication);
+      }
     }
+  }
+
+  void _logSubscriptionError(Object error, StackTrace stackTrace) {
+    if (_disposed) return;
+    ErrorHandler.logError(
+      error,
+      stackTrace: stackTrace,
+      message: 'Could not subscribe to remote session media',
+    );
+  }
+
+  sdk.RemoteTrackPublication? _findPublication(String sid) => _room
+      .remoteParticipants
+      .values
+      .expand((participant) => participant.getTrackPublications())
+      .where((publication) => publication.sid == sid)
+      .firstOrNull;
+
+  Future<void> _retryAfterSubscriptionFailure(
+    sdk.RemoteTrackPublication publication,
+  ) async {
+    final current = _subscriptions[publication];
+    if (current != null) {
+      try {
+        await current;
+      } catch (_) {
+        // The SDK failure event is the signal to make one further attempt.
+      }
+    }
+    await _retryPublication(publication);
+  }
+
+  Future<void> _retryPublication(sdk.RemoteTrackPublication publication) async {
+    try {
+      await _subscribe(publication);
+    } catch (error, stackTrace) {
+      _logSubscriptionError(error, stackTrace);
+    }
+  }
+
+  Future<void> _retryEligibleMedia() async {
+    try {
+      await _subscribeToEligibleMedia();
+    } catch (error, stackTrace) {
+      _logSubscriptionError(error, stackTrace);
+    }
+  }
+
+  Future<void> _subscribeToEligibleMedia() async {
+    await Future.wait(
+      _room.remoteParticipants.values
+          .expand((participant) => participant.getTrackPublications())
+          .where(
+            (publication) =>
+                publication.subscriptionAllowed && !publication.subscribed,
+          )
+          .map(_subscribe),
+    );
   }
 
   @override
   Future<void> subscribeToExistingMedia() async {
     _requireActive();
     _subscribeExisting = true;
-    await Future.wait(
-      _room.remoteParticipants.values
-          .expand((p) => p.getTrackPublications())
-          .map(_subscribe),
-    );
+    await _subscribeToEligibleMedia();
   }
 
   @override

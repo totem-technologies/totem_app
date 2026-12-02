@@ -6,20 +6,34 @@ import 'package:livekit_client/livekit_client.dart' hide SessionOptions;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import 'package:totem_core/core/api/api_client/api_client.dart'
-    show AdmissionViewState, JoinResponse;
+    show
+        AdmissionView,
+        AdmissionViewState,
+        ApiError,
+        ErrorCode,
+        JoinResponse,
+        RoomErrorResponse;
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/policy.dart';
 import 'package:totem_core/features/sessions/admission/server_participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/livekit_server_admission_connection.dart';
+import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
+    as compatibility;
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
-import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
-import 'package:totem_core/features/sessions/repositories/session_repository.dart';
+import 'package:totem_core/features/sessions/repositories/session_repository.dart'
+    as session_repository
+    show
+        cancelAdmission,
+        getMyAdmission,
+        isTerminalSessionJoinError,
+        sessionTokenProvider;
 
 part 'pre_join_flow_controller.g.dart';
 
@@ -30,6 +44,8 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     ref.onDispose(() {
       _cancelRequested = true;
       ++_admissionAttempt;
+      _tokenlessPollTimer?.cancel();
+      _tokenlessExpiryTimer?.cancel();
       unawaited(() async {
         try {
           await _admissionSetup;
@@ -57,6 +73,12 @@ class PreJoinFlowController extends _$PreJoinFlowController {
 
   bool _returningToPreJoin = false;
   bool _cancelRequested = false;
+  AdmissionView? _tokenlessAdmissionView;
+
+  Timer? _tokenlessPollTimer;
+  Timer? _tokenlessExpiryTimer;
+  Future<void>? _tokenlessRefresh;
+  int _tokenlessPollAttempts = 0;
   int _admissionAttempt = 0;
   int? _handledAdmissionAttempt;
 
@@ -83,7 +105,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   Future<void> connectAdmissionRoom(Room room, String token) => room.connect(
     AppConfig.instance.liveKitUrl,
     token,
-    connectOptions: const ConnectOptions(autoSubscribe: false),
+    connectOptions: compatibility.sessionConnectOptions(autoSubscribe: false),
   );
 
   Future<PreJoinJoinOutcome> requestJoin({
@@ -93,7 +115,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         state.admissionStatus == AdmissionStatus.denied ||
         state.admissionStatus == AdmissionStatus.expired ||
         state.admissionStatus == AdmissionStatus.ended ||
-        isTerminalSessionJoinError(state.error)) {
+        session_repository.isTerminalSessionJoinError(state.error)) {
       return PreJoinJoinOutcome.ignored;
     }
 
@@ -103,12 +125,16 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       clearAdmissionStatus: true,
     );
     _cancelRequested = false;
+    _tokenlessAdmissionView = null;
+    _tokenlessPollTimer?.cancel();
+    _tokenlessExpiryTimer?.cancel();
+    _tokenlessPollAttempts = 0;
     final attempt = ++_admissionAttempt;
     _admissionSetup = null;
 
     try {
       final response = await ref.refresh(
-        sessionTokenProvider(sessionSlug).future,
+        session_repository.sessionTokenProvider(sessionSlug).future,
       );
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
       if (response.isAlreadyPresent && !replaceExistingSession) {
@@ -146,6 +172,28 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       return PreJoinJoinOutcome.pending;
     } catch (caughtError, caughtStackTrace) {
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
+      if (caughtError case ApiError(
+        error: RoomErrorResponse(code: ErrorCode.waitingFull),
+      )) {
+        try {
+          final view = await session_repository.getMyAdmission(
+            ref.read(apiServiceProvider),
+            sessionSlug: sessionSlug,
+          );
+          if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
+          await _updateTokenlessAdmission(view, attempt);
+          if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
+          return PreJoinJoinOutcome.pending;
+        } catch (recoveryError, recoveryStackTrace) {
+          if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
+          ErrorHandler.logError(
+            recoveryError,
+            stackTrace: recoveryStackTrace,
+            message: 'Failed to recover waiting admission',
+          );
+        }
+      }
+      if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
       final error = caughtError;
       final stackTrace = caughtStackTrace;
       try {
@@ -158,7 +206,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         );
       }
       if (!_isCurrent(attempt)) return PreJoinJoinOutcome.ignored;
-      if (isTerminalSessionJoinError(error)) {
+      if (session_repository.isTerminalSessionJoinError(error)) {
         try {
           await ref
               .read(preJoinMediaControllerProvider(sessionSlug).notifier)
@@ -178,7 +226,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
           error: error,
         );
       }
-      if (!isTerminalSessionJoinError(error)) {
+      if (!session_repository.isTerminalSessionJoinError(error)) {
         ErrorHandler.logError(
           error,
           stackTrace: stackTrace,
@@ -194,7 +242,7 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     Room room,
     JoinResponse initial,
   ) => ServerParticipantAdmission(
-    repository: ref.read(participantAdmissionRepositoryProvider),
+    apiService: ref.read(apiServiceProvider),
     sessionSlug: sessionSlug,
     connection: LiveKitServerAdmissionConnection(room),
     initial: initial,
@@ -352,6 +400,19 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   }
 
   Future<void> _cancelWaitingAdmission() async {
+    final tokenlessView = _tokenlessAdmissionView;
+    if (tokenlessView?.state == AdmissionViewState.waiting) {
+      final requestId = tokenlessView!.requestId.value;
+      if (requestId == null || requestId.isEmpty) {
+        throw StateError('No admission request ID is available to cancel');
+      }
+      await session_repository.cancelAdmission(
+        ref.read(apiServiceProvider),
+        sessionSlug: sessionSlug,
+        requestId: requestId,
+      );
+      return;
+    }
     final admission = _serverAdmission;
     if (admission?.snapshot?.state == AdmissionViewState.waiting) {
       await admission!.cancel();
@@ -359,20 +420,161 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   }
 
   Future<void> refreshAdmission() async {
-    final admission = _serverAdmission;
-    if (state.phase == PreJoinFlowPhase.pending && admission != null) {
-      await admission.refresh();
+    final attempt = _admissionAttempt;
+    if (state.phase != PreJoinFlowPhase.pending) return;
+    if (_tokenlessAdmissionView != null) {
+      _tokenlessPollTimer?.cancel();
+      _tokenlessPollAttempts = 0;
+      await _refreshTokenlessAdmission(attempt);
+      return;
     }
+    final admission = _serverAdmission;
+    if (admission != null) await admission.refresh();
+  }
+
+  void _scheduleTokenlessPoll(int attempt) {
+    _tokenlessPollTimer?.cancel();
+    if (!_isCurrent(attempt) ||
+        _tokenlessAdmissionView == null ||
+        _tokenlessPollAttempts >= 5) {
+      return;
+    }
+    final delay = Duration(seconds: 2 << _tokenlessPollAttempts++);
+    _tokenlessPollTimer = Timer(delay, () {
+      _tokenlessPollTimer = null;
+      unawaited(_refreshTokenlessAdmission(attempt));
+    });
+  }
+
+  Future<void> _refreshTokenlessAdmission(int attempt) {
+    final current = _tokenlessRefresh;
+    if (current != null) return current;
+    final refresh = _performTokenlessRefresh(attempt);
+    _tokenlessRefresh = refresh;
+    return refresh.whenComplete(() {
+      if (identical(_tokenlessRefresh, refresh)) _tokenlessRefresh = null;
+    });
+  }
+
+  Future<void> _performTokenlessRefresh(int attempt) async {
+    if (!_isCurrent(attempt) || _tokenlessAdmissionView == null) return;
+    try {
+      final view = await session_repository.getMyAdmission(
+        ref.read(apiServiceProvider),
+        sessionSlug: sessionSlug,
+      );
+      if (!_isCurrent(attempt) || _tokenlessAdmissionView == null) return;
+      await _updateTokenlessAdmission(view, attempt);
+    } catch (error, stackTrace) {
+      if (!_isCurrent(attempt)) return;
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Failed to refresh tokenless admission',
+      );
+      _scheduleTokenlessPoll(attempt);
+    }
+  }
+
+  Future<void> _updateTokenlessAdmission(
+    AdmissionView view,
+    int attempt,
+  ) async {
+    if (!_isCurrent(attempt)) return;
+    if (view.expiresAt.value case final expiresAt?
+        when !expiresAt.isAfter(now())) {
+      await _finishTokenlessAdmission(attempt, AdmissionStatus.expired);
+      return;
+    }
+    switch (view.state) {
+      case AdmissionViewState.waiting:
+        _tokenlessAdmissionView = view;
+
+        _scheduleTokenlessExpiry(attempt, view);
+        state = state.copyWith(
+          phase: PreJoinFlowPhase.pending,
+          admissionStatus: AdmissionStatus.pending,
+          clearError: true,
+        );
+        _scheduleTokenlessPoll(attempt);
+      case AdmissionViewState.admitted:
+        await _finishTokenlessAdmission(attempt, AdmissionStatus.approved);
+      case AdmissionViewState.blocked:
+        await _finishTokenlessAdmission(attempt, AdmissionStatus.denied);
+      case AdmissionViewState.closed:
+        await _finishTokenlessAdmission(
+          attempt,
+          view.reason.value == 'cancelled'
+              ? AdmissionStatus.cancelled
+              : AdmissionStatus.ended,
+        );
+      case AdmissionViewState.notWaiting:
+        await _finishTokenlessAdmission(attempt, switch (view.reason.value) {
+          'expired' => AdmissionStatus.expired,
+          'cancelled' => AdmissionStatus.cancelled,
+          'declined' || 'revoked' => AdmissionStatus.denied,
+          _ => AdmissionStatus.failed,
+        });
+      default:
+        _tokenlessAdmissionView = view;
+        _scheduleTokenlessPoll(attempt);
+    }
+  }
+
+  void _scheduleTokenlessExpiry(int attempt, AdmissionView view) {
+    _tokenlessExpiryTimer?.cancel();
+    final expiresAt = view.expiresAt.value;
+    if (expiresAt == null) return;
+    final remaining = expiresAt.difference(now());
+    if (remaining <= Duration.zero) {
+      unawaited(_finishTokenlessAdmission(attempt, AdmissionStatus.expired));
+      return;
+    }
+    _tokenlessExpiryTimer = Timer(remaining, () {
+      _tokenlessExpiryTimer = null;
+      if (_isCurrent(attempt) &&
+          _tokenlessAdmissionView?.expiresAt.value == expiresAt) {
+        unawaited(_finishTokenlessAdmission(attempt, AdmissionStatus.expired));
+      }
+    });
+  }
+
+  Future<void> _finishTokenlessAdmission(
+    int attempt,
+    AdmissionStatus status,
+  ) async {
+    _tokenlessPollTimer?.cancel();
+    _tokenlessPollTimer = null;
+    _tokenlessExpiryTimer?.cancel();
+    _tokenlessExpiryTimer = null;
+    _tokenlessAdmissionView = null;
+    if (!_isCurrent(attempt)) return;
+    if (status != AdmissionStatus.approved) {
+      await ref
+          .read(preJoinMediaControllerProvider(sessionSlug).notifier)
+          .releaseForTerminalOutcome();
+    }
+    if (!_isCurrent(attempt)) return;
+    state = state.copyWith(
+      phase: PreJoinFlowPhase.idle,
+      admissionStatus: status,
+      clearError: true,
+    );
   }
 
   Future<void> cancelAdmission() async {
     if (state.phase == PreJoinFlowPhase.joined ||
         (state.phase == PreJoinFlowPhase.idle &&
             _admissionRoom == null &&
-            _admissionCleanup == null)) {
+            _admissionCleanup == null &&
+            _tokenlessAdmissionView == null)) {
       return;
     }
     _cancelRequested = true;
+    _tokenlessPollTimer?.cancel();
+    _tokenlessPollTimer = null;
+    _tokenlessExpiryTimer?.cancel();
+    _tokenlessExpiryTimer = null;
     final attempt = ++_admissionAttempt;
     final setup = _admissionSetup;
     try {
@@ -441,6 +643,11 @@ class PreJoinFlowController extends _$PreJoinFlowController {
   }
 
   Future<void> _disposeAdmission() async {
+    _tokenlessPollTimer?.cancel();
+    _tokenlessPollTimer = null;
+    _tokenlessExpiryTimer?.cancel();
+    _tokenlessExpiryTimer = null;
+    _tokenlessAdmissionView = null;
     final serverSubscription = _serverAdmissionSubscription;
     final serverAdmission = _serverAdmission;
     final room = _admissionRoom;
@@ -646,11 +853,11 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         }
         if (_isCurrent(attempt)) state = state.copyWith(error: error);
       }
-      if (!isTerminalSessionJoinError(error)) {
+      if (!session_repository.isTerminalSessionJoinError(error)) {
         ErrorHandler.logError(
           error,
           stackTrace: stackTrace,
-          message: 'Failed to join room',
+          message: 'Failed to join session',
         );
       }
       return _isCurrent(attempt)

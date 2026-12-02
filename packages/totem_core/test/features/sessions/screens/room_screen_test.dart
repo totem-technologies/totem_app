@@ -561,6 +561,7 @@ class _PageExitRecordingRouter extends FakeTotemRouter {
   VoidCallback? pageExitHandler;
   Future<bool> Function()? activeSessionNotificationHandler;
   int popOrHomeCalls = 0;
+  int rejoinSessionCalls = 0;
 
   @override
   void setPageExitHandler(VoidCallback? onExit) => pageExitHandler = onExit;
@@ -588,6 +589,11 @@ class _PageExitRecordingRouter extends FakeTotemRouter {
 
   @override
   void popOrHome([BuildContext? context]) => popOrHomeCalls++;
+
+  @override
+  Future<void> rejoinSession(BuildContext context, String sessionSlug) async {
+    rejoinSessionCalls++;
+  }
 }
 
 void main() {
@@ -799,48 +805,46 @@ void main() {
     );
 
     testWidgets(
-      'retrying a connection error waits for joining before returning to the room',
+      'retrying an error returns to prejoin for fresh authorization',
       (tester) async {
-        final response = Completer<SessionJoinResult>();
-        final screenProvider =
-            NotifierProvider<_RoomScreenOverrideNotifier, RoomScreen>(
-              () => _RoomScreenOverrideNotifier(RoomScreen.error),
-            );
-        late ProviderContainer container;
-        var joinCalls = 0;
-        when(() => session.rejoin()).thenAnswer((_) async {
-          joinCalls++;
-          final result = await response.future;
-          if (result == SessionJoinResult.success) {
-            container.read(screenProvider.notifier).set(RoomScreen.listening);
-          }
-        });
+        var preJoinCalls = 0;
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
           event: _createSessionEventWithElapsed(_testNow(tester)),
           screen: RoomScreen.error,
-          roomScreenProvider: screenProvider,
-        );
-        container = ProviderScope.containerOf(
-          tester.element(find.byType(VideoSessionScreen)),
-          listen: false,
+          onReturnToPreJoin: () async {
+            preJoinCalls++;
+          },
         );
         await tester.tap(find.text('Try Joining Again'));
         await tester.pump();
-        check(joinCalls).equals(1);
-        check(container.read(screenProvider)).equals(RoomScreen.error);
-        check(find.text('Try Joining Again').evaluate()).isEmpty();
-        response.complete(SessionJoinResult.success);
-        await tester.pumpAndSettle();
-        check(find.text('Try Joining Again').evaluate()).isEmpty();
-        check(
-          find.bySemanticsLabel('Chat').hitTestable().evaluate(),
-        ).length.equals(1);
-        check(container.read(screenProvider)).equals(RoomScreen.listening);
+        check(preJoinCalls).equals(1);
         await _unmountRoomScreen(tester);
       },
     );
+
+    testWidgets('retry without a callback routes back through prejoin', (
+      tester,
+    ) async {
+      final router = _PageExitRecordingRouter();
+      TotemRouter.instance = router;
+      addTearDown(() => TotemRouter.instance = FakeTotemRouter());
+      await _pumpRoomScreenForResolvedScreen(
+        tester,
+        session: session,
+        event: _createSessionEventWithElapsed(_testNow(tester)),
+        screen: RoomScreen.error,
+      );
+
+      final retry = find.text('Try Joining Again');
+      check(retry.evaluate()).isNotEmpty();
+      await tester.tap(retry);
+      await tester.pump();
+
+      check(router.rejoinSessionCalls).equals(1);
+      await _unmountRoomScreen(tester);
+    });
 
     for (final screen in [RoomScreen.error, RoomScreen.disconnected]) {
       testWidgets('retry from $screen returns to pre-join', (tester) async {
@@ -1805,11 +1809,7 @@ void main() {
         );
         container.read(screenProvider.notifier).set(RoomScreen.listening);
         await tester.pump();
-        check(
-          container
-              .read(admittedSessionParticipantIdentitiesProvider)
-              .contains('user-1'),
-        ).isFalse();
+
         check(
           tester.widgetList(
             find.text('Current prompt: What brought you here?'),
@@ -2201,13 +2201,6 @@ void main() {
           isReturningParticipant: true,
           admissionPrompt: 'What brought you here?',
         );
-        final container = ProviderScope.containerOf(
-          tester.element(find.byType(VideoSessionScreen)),
-          listen: false,
-        );
-        container
-            .read(admittedSessionParticipantIdentitiesProvider.notifier)
-            .update(['user-1']);
         await tester.pump();
         check(
           tester.widgetList(find.byKey(const ValueKey('loading-screen'))),

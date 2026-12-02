@@ -1,18 +1,21 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:checks/checks.dart';
-import 'package:degenerate_dio/degenerate_dio.dart';
-import 'package:dio/dio.dart';
+import 'package:degenerate_runtime/testing.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart'
     hide ConnectionState, SessionOptions;
 import 'package:mocktail/mocktail.dart';
+
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 
 import 'package:totem_core/features/permissions/platform_info.dart';
@@ -24,8 +27,7 @@ import 'package:totem_core/features/sessions/controllers/core/session_runtime.da
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
-import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
-import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
+
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
@@ -258,30 +260,64 @@ class _DefaultFlow extends PreJoinFlowController {
   DateTime now() => _defaultTime;
 }
 
-class _ServerRepository extends Mock implements ParticipantAdmissionRepository {
-  AdmissionView current = _admittedAdmission;
-  Completer<AdmissionView>? waiting;
+class _ServerFlow extends _DefaultFlow {
+  _ServerFlow(this.connection, {AdmissionView? admission, this.onSync})
+    : currentAdmission = admission ?? _admittedAdmission;
 
-  @override
-  Future<AdmissionView> me({required String sessionSlug}) =>
-      waiting?.future ?? Future.value(current);
-}
+  final _ServerConnection connection;
 
-class _NoopKeeperAdmissionRepository extends KeeperAdmissionRepository {
-  _NoopKeeperAdmissionRepository()
-    : super(
-        apiService: ClientApi(
-          ApiConfig(
-            client: DioApiClient(
-              baseUrl: Uri.parse('http://localhost'),
-              inner: Dio(),
-            ),
-          ),
-        ),
+  final void Function()? onSync;
+  AdmissionView currentAdmission;
+
+  final cancelledRequestIds = <String>[];
+  late final client = RecordingClient(
+    onRequest: (request) {
+      if (request.path.endsWith('/admission/me')) {
+        return ApiResponse(
+          statusCode: 200,
+          body: jsonEncode(currentAdmission.toJson()),
+        );
+      }
+      if (request.path.endsWith('/admission/sync')) {
+        onSync?.call();
+        return ApiResponse(statusCode: 204, body: '');
+      }
+      if (request.path.contains('/admission/entries/')) {
+        final requestId = request.path.split('/').last;
+        cancelledRequestIds.add(requestId);
+        return ApiResponse(statusCode: 204, body: '');
+      }
+      return ApiResponse(
+        statusCode: 500,
+        body: 'unexpected request: ${request.path}',
       );
+    },
+  );
+  late final apiService = ClientApi(ApiConfig(client: client));
+
+  ServerParticipantAdmission? admission;
+  Room? admissionRoom;
+  int connectionCount = 0;
 
   @override
-  Future<void> sync({required String sessionSlug, String? identity}) async {}
+  Room createAdmissionRoom() => admissionRoom = _ServerAdmissionRoom();
+
+  @override
+  Future<void> connectAdmissionRoom(Room room, String token) async {
+    connectionCount++;
+  }
+
+  @override
+  ServerParticipantAdmission createServerAdmission(
+    Room room,
+    JoinResponse initial,
+  ) => admission = ServerParticipantAdmission(
+    apiService: apiService,
+    sessionSlug: _slug,
+    initial: initial,
+    connection: connection,
+    now: () => _defaultTime,
+  );
 }
 
 class _ServerConnection implements ServerAdmissionConnection {
@@ -302,37 +338,6 @@ class _ServerConnection implements ServerAdmissionConnection {
   }
 }
 
-class _ServerFlow extends _DefaultFlow {
-  _ServerFlow(this.repository, this.connection);
-
-  final _ServerRepository repository;
-  final _ServerConnection connection;
-  ServerParticipantAdmission? admission;
-  Room? admissionRoom;
-  int connectionCount = 0;
-
-  @override
-  Room createAdmissionRoom() => admissionRoom = _ServerAdmissionRoom();
-
-  @override
-  Future<void> connectAdmissionRoom(Room room, String token) async {
-    connectionCount++;
-  }
-
-  @override
-  ServerParticipantAdmission createServerAdmission(
-    Room room,
-    JoinResponse initial,
-  ) => admission = ServerParticipantAdmission(
-    repository: repository,
-    sessionSlug: _slug,
-    initial: initial,
-    connection: connection,
-    keeperRepository: _NoopKeeperAdmissionRepository(),
-    now: () => _defaultTime,
-  );
-}
-
 ProviderContainer _container({
   required PreJoinPreviewTrackFactory factory,
   required JoinResponse response,
@@ -348,8 +353,9 @@ ProviderContainer _container({
   PreJoinFlowController Function()? flowController,
   Future<void>? precacheGate,
   bool stableSession = false,
+  _ServerFlow? flow,
 }) {
-  final defaultFlow = _ServerFlow(_ServerRepository(), _ServerConnection());
+  final defaultFlow = flow ?? _ServerFlow(_ServerConnection());
   return ProviderContainer(
       retry: (_, _) => null,
       overrides: [
@@ -360,6 +366,7 @@ ProviderContainer _container({
           FakeMediaPermissionAdapter(),
         ),
         preJoinPreviewTrackFactoryProvider.overrideWithValue(factory),
+        apiServiceProvider.overrideWithValue(defaultFlow.apiService),
 
         sessionTokenProvider(
           _slug,
@@ -436,8 +443,133 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(setupAppConfig);
 
+  test(
+    'waiting_full observes and cancels the retained request without joining',
+    () async {
+      const waiting = AdmissionView(
+        state: AdmissionViewState.waiting,
+        requestId: Omittable('request-1'),
+      );
+      const waitingFull = ApiError<JoinResponse, RoomErrorResponse>(
+        statusCode: 409,
+        error: RoomErrorResponse(
+          code: ErrorCode.waitingFull,
+          message: 'Waiting room is full',
+        ),
+      );
+      final flow = _ServerFlow(_ServerConnection(), admission: waiting);
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _joinResponse(token: 'unused', isAlreadyPresent: false),
+        getToken: () async => throw waitingFull,
+        flow: flow,
+        sessionController: _SuccessfulSessionController.new,
+        flowController: () => flow,
+      );
+      addTearDown(() async {
+        container.dispose();
+        await pumpEventQueue();
+        await flow.admission?.dispose();
+        await flow.connection.dispose();
+      });
+      await _waitForMedia(container);
+
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      check(flow.connectionCount).equals(0);
+      check(flow.admissionRoom).isNull();
+      check(flow.admission).isNull();
+      check(
+        container.read(preJoinFlowControllerProvider(_slug)).phase,
+      ).equals(PreJoinFlowPhase.pending);
+
+      await flow.cancelAdmission();
+      check(flow.cancelledRequestIds).deepEquals(['request-1']);
+      check(
+        container.read(preJoinFlowControllerProvider(_slug)).phase,
+      ).equals(PreJoinFlowPhase.idle);
+    },
+  );
+
+  test(
+    'tokenless waiting admission becomes an explicit retry after approval',
+    () async {
+      const waiting = AdmissionView(
+        state: AdmissionViewState.waiting,
+        requestId: Omittable('request-1'),
+      );
+      const admitted = AdmissionView(state: AdmissionViewState.admitted);
+      const waitingFull = ApiError<JoinResponse, RoomErrorResponse>(
+        statusCode: 409,
+        error: RoomErrorResponse(
+          code: ErrorCode.waitingFull,
+          message: 'Waiting room is full',
+        ),
+      );
+      final flow = _ServerFlow(_ServerConnection(), admission: waiting);
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _joinResponse(token: 'unused', isAlreadyPresent: false),
+        getToken: () async => throw waitingFull,
+        flow: flow,
+        sessionController: _SuccessfulSessionController.new,
+        flowController: () => flow,
+      );
+      addTearDown(() async {
+        container.dispose();
+        await pumpEventQueue();
+        await flow.connection.dispose();
+      });
+      await _waitForMedia(container);
+
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      flow.currentAdmission = admitted;
+      await flow.refreshAdmission();
+
+      final state = container.read(preJoinFlowControllerProvider(_slug));
+      check(state.phase).equals(PreJoinFlowPhase.idle);
+      check(state.admissionStatus).equals(AdmissionStatus.approved);
+      check(flow.connectionCount).equals(0);
+      check(flow.admissionRoom).isNull();
+    },
+  );
+
+  test('initial tokenless admission state can already be admitted', () async {
+    const waitingFull = ApiError<JoinResponse, RoomErrorResponse>(
+      statusCode: 409,
+      error: RoomErrorResponse(
+        code: ErrorCode.waitingFull,
+        message: 'Waiting room is full',
+      ),
+    );
+    final flow = _ServerFlow(
+      _ServerConnection(),
+      admission: _admittedAdmission,
+    );
+    final container = _container(
+      factory: _TrackFactory(),
+      response: _joinResponse(token: 'unused', isAlreadyPresent: false),
+      getToken: () async => throw waitingFull,
+      flow: flow,
+      sessionController: _SuccessfulSessionController.new,
+      flowController: () => flow,
+    );
+    addTearDown(() async {
+      container.dispose();
+      await pumpEventQueue();
+      await flow.connection.dispose();
+    });
+    await _waitForMedia(container);
+
+    check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+    final state = container.read(preJoinFlowControllerProvider(_slug));
+    check(state.phase).equals(PreJoinFlowPhase.idle);
+    check(state.admissionStatus).equals(AdmissionStatus.approved);
+    check(flow.connectionCount).equals(0);
+    check(flow.admissionRoom).isNull();
+  });
+
   test('blocked admission does not connect the room', () async {
-    final flow = _ServerFlow(_ServerRepository(), _ServerConnection());
+    final flow = _ServerFlow(_ServerConnection());
     final container = _container(
       factory: _TrackFactory(),
       response: _joinResponse(
@@ -445,6 +577,7 @@ void main() {
         isAlreadyPresent: false,
         admission: const AdmissionView(state: AdmissionViewState.blocked),
       ),
+      flow: flow,
       sessionController: _SuccessfulSessionController.new,
       flowController: () => flow,
     );
@@ -457,12 +590,53 @@ void main() {
   });
 
   test(
+    'already admitted entry hands off without waiting for attendance sync',
+    () async {
+      final syncStarted = Completer<void>();
+      final flow = _ServerFlow(
+        _ServerConnection(),
+        admission: _admittedAdmission,
+        onSync: syncStarted.complete,
+      );
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _joinResponse(token: 'token', isAlreadyPresent: false),
+        flow: flow,
+        sessionController: _SuccessfulSessionController.new,
+        flowController: () => flow,
+      );
+      addTearDown(() async {
+        container.dispose();
+        await pumpEventQueue();
+        await flow.admission?.dispose();
+      });
+      await _waitForMedia(container);
+
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      await syncStarted.future;
+      await pumpEventQueue();
+
+      check(
+        container.read(preJoinFlowControllerProvider(_slug)).phase,
+      ).equals(PreJoinFlowPhase.joined);
+      check(
+        identical(
+          _SuccessfulSessionController.activatedRoom,
+          flow.admissionRoom,
+        ),
+      ).isTrue();
+      check(syncStarted.isCompleted).isTrue();
+    },
+  );
+
+  test(
     'server admission transitions from waiting to an activated session',
     () async {
-      final repository = _ServerRepository()
-        ..current = const AdmissionView(state: AdmissionViewState.waiting);
       final connection = _ServerConnection();
-      final flow = _ServerFlow(repository, connection);
+      final flow = _ServerFlow(
+        connection,
+        admission: const AdmissionView(state: AdmissionViewState.waiting),
+      );
       final factory = _TrackFactory();
       final container = _container(
         factory: factory,
@@ -471,6 +645,7 @@ void main() {
           isAlreadyPresent: false,
           admission: const AdmissionView(state: AdmissionViewState.waiting),
         ),
+        flow: flow,
         sessionController: _SuccessfulSessionController.new,
         flowController: () => flow,
       );
@@ -485,7 +660,7 @@ void main() {
       check(
         container.read(preJoinFlowControllerProvider(_slug)).phase,
       ).equals(PreJoinFlowPhase.pending);
-      repository.current = _admittedAdmission;
+      flow.currentAdmission = _admittedAdmission;
       connection.events.add(ServerAdmissionConnectionEvent.notification);
       await pumpEventQueue();
 
@@ -601,10 +776,11 @@ void main() {
   );
 
   test('keeper verifies admission through one room before joining', () async {
-    final flow = _ServerFlow(_ServerRepository(), _ServerConnection());
+    final flow = _ServerFlow(_ServerConnection());
     final container = _container(
       factory: _TrackFactory(),
       response: _joinResponse(token: 'token', isAlreadyPresent: false),
+      flow: flow,
       sessionController: _SuccessfulSessionController.new,
       keeperSlug: 'keeper',
       userSlug: 'keeper',

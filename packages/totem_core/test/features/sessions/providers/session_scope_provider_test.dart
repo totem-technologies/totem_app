@@ -186,7 +186,7 @@ void main() {
 
   group('session scope selectors', () {
     test(
-      'hides unknown participants and speaker presentations until admitted',
+      'uses permission-filtered participants while preserving RoomState order',
       () {
         final state = _state(
           connectionState: RoomConnectionState.connected,
@@ -206,17 +206,17 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        final layout = container.read(visibleSessionParticipantLayoutProvider);
         check(
-          layout.participants.map((p) => p.identity),
-        ).deepEquals(['keeper']);
-        check(layout.talkingOrder).deepEquals(['keeper']);
-        check(layout.speakingNow).isEmpty();
-        check(layout.nextSpeaker).isNull();
+          container.read(sessionParticipantsProvider).map((p) => p.identity),
+        ).deepEquals(['keeper', 'alice', 'bob']);
+        check(container.read(speakingNowIdentityProvider)).equals('alice');
+        check(container.read(nextSpeakerIdentityProvider)).equals('bob');
         check(
           container.read(featuredParticipantProvider)?.identity,
-        ).equals('keeper');
-        check(container.read(speakingNextParticipantProvider)).isNull();
+        ).equals('alice');
+        check(
+          container.read(speakingNextParticipantProvider)?.identity,
+        ).equals('bob');
         check(
           state.roomState.talkingOrder,
         ).deepEquals(['keeper', 'alice', 'bob']);
@@ -228,7 +228,7 @@ void main() {
       },
     );
 
-    test('reveals admitted participants and resets on a new room scope', () {
+    test('keeps state participants across room scope changes', () {
       SessionOptions roomOptions(String slug) => SessionOptions(
         sessionSlug: slug,
         token: 'token',
@@ -255,9 +255,6 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      container
-          .read(admittedSessionParticipantIdentitiesProvider.notifier)
-          .update(['alice', 'bob']);
       check(
         container.read(sessionParticipantsProvider).map((p) => p.identity),
       ).deepEquals(['keeper', 'alice', 'bob']);
@@ -275,7 +272,7 @@ void main() {
 
       check(
         container.read(sessionParticipantsProvider).map((p) => p.identity),
-      ).deepEquals(['keeper']);
+      ).deepEquals(['keeper', 'alice', 'bob']);
     });
 
     test('chat updates do not mutate participant state', () {
@@ -456,9 +453,6 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      container
-          .read(admittedSessionParticipantIdentitiesProvider.notifier)
-          .update(['alice', 'bob']);
 
       check(container.read(hasKeeperProvider)).equals(true);
       check(

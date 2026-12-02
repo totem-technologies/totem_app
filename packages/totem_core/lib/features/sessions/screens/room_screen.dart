@@ -20,6 +20,7 @@ import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
 import 'package:totem_core/features/sessions/widgets/session_panels.dart';
+import 'package:totem_core/shared/router.dart';
 
 class VideoSessionScreen extends ConsumerStatefulWidget {
   const VideoSessionScreen({
@@ -327,7 +328,6 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen>
         waitingForAdmission ? RoomScreen.loading : currentRoomScreen,
         currentSessionEvent,
         disconnectReason,
-        connectionState: connectionState,
         sessionError: sessionError,
         isOffline: isOffline,
         wasRemoved: wasRemoved,
@@ -335,12 +335,20 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen>
     );
   }
 
+  Future<void> _returnToPreJoin() async {
+    final callback = widget.onReturnToPreJoin;
+    if (callback != null) {
+      await callback();
+    } else {
+      await TotemRouter.instance.rejoinSession(context, widget.sessionSlug);
+    }
+  }
+
   Widget _buildBody(
     SessionController session,
     RoomScreen screen,
     SessionDetailSchema sessionEvent,
     DisconnectReason? disconnectReason, {
-    required RoomConnectionState connectionState,
     required RoomError? sessionError,
     required bool isOffline,
     required bool wasRemoved,
@@ -360,9 +368,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen>
     switch (screen) {
       case RoomScreen.error:
         return SessionErrorScreen(
-          onRetry: connectionState == RoomConnectionState.disconnected
-              ? widget.onReturnToPreJoin
-              : session.rejoin,
+          onRetry: _returnToPreJoin,
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:
@@ -370,7 +376,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen>
       case RoomScreen.disconnected:
         if (isInternetDisconnect || isTechnicalDisconnect) {
           return SessionErrorScreen(
-            onRetry: widget.onReturnToPreJoin,
+            onRetry: _returnToPreJoin,
             error: disconnectionError,
           );
         }

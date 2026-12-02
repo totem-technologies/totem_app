@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:collection';
+
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
@@ -6,6 +9,14 @@ import 'package:totem_core/features/sessions/media/livekit_session_transport.dar
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import '../livekit_mocks.dart';
 
+class _Remote extends MockRemoteParticipant {
+  _Remote(super.id, super.name, this.publications);
+  final List<sdk.RemoteTrackPublication<sdk.RemoteTrack>> publications;
+  @override
+  List<sdk.RemoteTrackPublication<sdk.RemoteTrack>> getTrackPublications() =>
+      publications;
+}
+
 class _Room extends FakeRoom {
   _Room(super.participant);
   final transportEvents = sdk.EventsEmitter<sdk.RoomEvent>();
@@ -13,6 +24,10 @@ class _Room extends FakeRoom {
   int disposals = 0;
   sdk.ConnectOptions? connectedOptions;
   sdk.LiveKitException? failure;
+  final remote = <String, sdk.RemoteParticipant>{};
+  @override
+  UnmodifiableMapView<String, sdk.RemoteParticipant> get remoteParticipants =>
+      UnmodifiableMapView(remote);
   @override
   sdk.ConnectionState connectionState = sdk.ConnectionState.disconnected;
   @override
@@ -57,6 +72,13 @@ void main() {
     () async {
       final participant = MockLocalParticipant('local');
       when(participant.unpublishAllTracks).thenAnswer((_) async {});
+      when(() => participant.permissions).thenReturn(
+        const sdk.ParticipantPermissions(
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: true,
+        ),
+      );
       final room = _Room(participant);
       final transport = LiveKitSessionTransport(
         room: room,
@@ -101,6 +123,13 @@ void main() {
     () async {
       final participant = MockLocalParticipant('local');
       when(participant.unpublishAllTracks).thenAnswer((_) async {});
+      when(() => participant.permissions).thenReturn(
+        const sdk.ParticipantPermissions(
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: true,
+        ),
+      );
       when(
         () => participant.publishData(
           any(),
@@ -138,6 +167,12 @@ void main() {
           const sdk.RoomMetadataChangedEvent(metadata: 'versioned state'),
         );
         final remote = MockRemoteParticipant('keeper', 'Keeper');
+        when(() => remote.permissions).thenReturn(
+          const sdk.ParticipantPermissions(
+            canPublish: true,
+            canSubscribe: true,
+          ),
+        );
         room.transportEvents.emit(
           sdk.ParticipantConnectedEvent(participant: remote),
         );
@@ -213,6 +248,89 @@ void main() {
         verify(participant.unpublishAllTracks).called(1);
       } finally {
         await subscription.cancel();
+        await transport.dispose();
+        await room.transportEvents.dispose();
+      }
+    },
+  );
+
+  test(
+    'manual subscriptions deduplicate in-flight and retry after permission grant',
+    () async {
+      final local = MockLocalParticipant('local');
+      when(local.unpublishAllTracks).thenAnswer((_) async {});
+      when(() => local.permissions).thenReturn(
+        const sdk.ParticipantPermissions(canPublish: true, canSubscribe: true),
+      );
+      final room = _Room(local);
+      final publication = MockRemoteTrackPublication<sdk.RemoteTrack>();
+      final remote = _Remote('remote', 'Remote', [publication]);
+      when(() => remote.permissions).thenReturn(
+        const sdk.ParticipantPermissions(canPublish: true, canSubscribe: true),
+      );
+      final completion = Completer<void>();
+      var attempts = 0;
+      when(() => publication.sid).thenReturn('track-sid');
+      when(() => publication.subscribed).thenReturn(false);
+      when(() => publication.subscriptionAllowed).thenReturn(true);
+      when(publication.subscribe).thenAnswer((_) {
+        attempts++;
+        return completion.future;
+      });
+      room.remote['remote'] = remote;
+      final transport = LiveKitSessionTransport(
+        room: room,
+        cameraOptions: const sdk.CameraCaptureOptions(),
+      );
+      try {
+        await transport.connect('url', 'token', autoSubscribe: false);
+        final first = transport.subscribeToExistingMedia();
+        final second = transport.subscribeToExistingMedia();
+        check(attempts).equals(1);
+        completion.complete();
+        await first;
+        await second;
+
+        when(() => publication.subscriptionAllowed).thenReturn(false);
+        room.transportEvents.emit(
+          sdk.TrackSubscriptionPermissionChangedEvent(
+            participant: remote,
+            publication: publication,
+            state: sdk.TrackSubscriptionState.notAllowed,
+          ),
+        );
+        when(() => publication.subscriptionAllowed).thenReturn(true);
+        room.transportEvents.emit(
+          sdk.TrackSubscriptionPermissionChangedEvent(
+            participant: remote,
+            publication: publication,
+            state: sdk.TrackSubscriptionState.unsubscribed,
+          ),
+        );
+        await pumpEventQueue();
+        check(attempts).equals(2);
+
+        room.transportEvents.emit(const sdk.RoomReconnectedEvent());
+        await pumpEventQueue();
+        check(attempts).equals(3);
+
+        room.transportEvents.emit(
+          sdk.TrackSubscriptionExceptionEvent(
+            sid: 'track-sid',
+            reason: sdk.TrackSubscribeFailReason.values.first,
+          ),
+        );
+        await pumpEventQueue();
+        check(attempts).equals(4);
+        room.transportEvents.emit(
+          sdk.TrackSubscriptionExceptionEvent(
+            sid: 'track-sid',
+            reason: sdk.TrackSubscribeFailReason.values.first,
+          ),
+        );
+        await pumpEventQueue();
+        check(attempts).equals(4);
+      } finally {
         await transport.dispose();
         await room.transportEvents.dispose();
       }

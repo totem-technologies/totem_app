@@ -30,7 +30,6 @@ import '../controllers/core/session_controller_mock.dart';
 import '../media/fake_room_media.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
-import '../session_test_fixtures.dart';
 
 class _PendingRemovalKeeper extends Fake implements SessionKeeperController {
   final completion = Completer<void>();
@@ -345,9 +344,6 @@ void main() {
           currentSessionStateProvider.overrideWithValue(
             fakeSessionState.mockState,
           ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({'user-1'}),
-          ),
         ],
         child: const FeaturedParticipantCard(),
       );
@@ -448,12 +444,6 @@ void main() {
                   );
             }),
             isCurrentUserKeeperProvider.overrideWith((ref) => true),
-            admittedSessionParticipantIdentitiesProvider.overrideWith(
-              () => TestAdmittedSessionParticipantIdentities({
-                keeper.identity,
-                participant.identity,
-              }),
-            ),
           ],
           child: const FeaturedParticipantCard(),
         );
@@ -544,9 +534,6 @@ void main() {
         overrides: [
           currentSessionStateProvider.overrideWithValue(
             fakeSessionState.mockState,
-          ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({'user-1'}),
           ),
         ],
         child: const FeaturedParticipantCard(),

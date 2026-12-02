@@ -4,8 +4,7 @@ import 'dart:math' as math;
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/admission_status.dart';
 import 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
-import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
-import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
+import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 
 export 'package:totem_core/features/sessions/admission/admission_status.dart';
 export 'package:totem_core/features/sessions/admission/server_admission_connection.dart';
@@ -13,22 +12,17 @@ export 'package:totem_core/features/sessions/admission/server_admission_connecti
 /// Observes server admission for a participant using an externally owned room.
 class ServerParticipantAdmission {
   ServerParticipantAdmission({
-    required this.repository,
+    required this.apiService,
     required this.sessionSlug,
     required this.connection,
     required JoinResponse initial,
-    KeeperAdmissionRepository? keeperRepository,
     DateTime Function()? now,
-  }) : keeperRepository =
-           keeperRepository ??
-           KeeperAdmissionRepository(apiService: repository.apiService),
-       _snapshot = initial.admission,
+  }) : _snapshot = initial.admission,
        _now = now ?? DateTime.now;
 
   static const _maxRetryAttempts = 5;
 
-  final ParticipantAdmissionRepository repository;
-  final KeeperAdmissionRepository keeperRepository;
+  final ClientApi apiService;
   final String sessionSlug;
   final ServerAdmissionConnection connection;
   final DateTime Function() _now;
@@ -36,7 +30,8 @@ class ServerParticipantAdmission {
   final _changes = StreamController<AdmissionStatus>.broadcast();
   AdmissionView? _snapshot;
   Object? _error;
-  AdmissionStatus _status = AdmissionStatus.idle;
+  AdmissionStatus? _terminalOverride;
+  AdmissionStatus _emittedStatus = AdmissionStatus.idle;
   StreamSubscription<ServerAdmissionConnectionEvent>? _subscription;
   Timer? _retry;
   Timer? _expiry;
@@ -50,11 +45,12 @@ class ServerParticipantAdmission {
   int _generation = 0;
   int _failures = 0;
 
-  AdmissionStatus get status => _status;
+  AdmissionStatus get status =>
+      _started ? _deriveStatus() : AdmissionStatus.idle;
   AdmissionView? get snapshot => _snapshot;
   Object? get error => _error;
   Stream<AdmissionStatus> get changes => _changes.stream;
-  bool get _terminal => switch (_status) {
+  bool get _terminal => switch (status) {
     AdmissionStatus.denied ||
     AdmissionStatus.cancelled ||
     AdmissionStatus.expired ||
@@ -68,11 +64,12 @@ class ServerParticipantAdmission {
     if (_started) return;
     _started = true;
     _subscription = connection.admissionEvents.listen(_onEvent);
-    _scheduleExpiry(_snapshot!);
-    _evaluate();
-    await refresh();
-    if (_snapshot?.state == AdmissionViewState.admitted) {
-      await _syncIfAdmitted();
+    _scheduleExpiry(_snapshot);
+    _emitStatusIfChanged();
+    unawaited(refresh());
+    if (_snapshot?.state == AdmissionViewState.admitted &&
+        connection.isConnected) {
+      unawaited(_syncIfAdmitted());
     }
   }
 
@@ -102,14 +99,23 @@ class ServerParticipantAdmission {
       _refreshQueued = false;
       try {
         final previousState = _snapshot?.state;
-        final view = await repository.me(sessionSlug: sessionSlug);
+        final view = await getMyAdmission(apiService, sessionSlug: sessionSlug);
         if (!_valid(generation)) return;
         _snapshot = view;
         _error = null;
         _retry?.cancel();
         _retry = null;
         _scheduleExpiry(view);
-        _evaluate();
+        _emitStatusIfChanged();
+        if (status == AdmissionStatus.approved) {
+          _failures = 0;
+        } else if (status == AdmissionStatus.pending) {
+          _scheduleRetry(
+            sync:
+                _snapshot?.state == AdmissionViewState.admitted &&
+                connection.isConnected,
+          );
+        }
         if (previousState != AdmissionViewState.admitted &&
             view.state == AdmissionViewState.admitted) {
           unawaited(_syncIfAdmitted());
@@ -117,73 +123,62 @@ class ServerParticipantAdmission {
       } catch (error) {
         if (!_valid(generation)) return;
         _error = error;
-        if (_status != AdmissionStatus.approved) {
-          _setStatus(AdmissionStatus.pending);
-        }
+        _emitStatusIfChanged();
         _scheduleRetry();
       }
     } while (_refreshQueued && _valid(generation));
   }
 
-  void _evaluate() {
-    if (_disposed || !_started || _terminal) return;
+  AdmissionStatus _deriveStatus() {
+    if (_disposed) return AdmissionStatus.idle;
+    if (_terminalOverride case final override?) return override;
     final view = _snapshot;
-    if (view == null) {
-      _setStatus(AdmissionStatus.pending);
-      _scheduleRetry();
-      return;
-    }
+    if (view == null) return AdmissionStatus.pending;
     final state = view.state;
     final reason = view.reason.value;
     if (state == AdmissionViewState.closed) {
-      _setStatus(switch (reason) {
-        'cancelled' => AdmissionStatus.cancelled,
-        'ended' => AdmissionStatus.ended,
-        _ => AdmissionStatus.ended,
-      });
-      return;
+      return reason == 'cancelled'
+          ? AdmissionStatus.cancelled
+          : AdmissionStatus.ended;
     }
     if (view.expiresAt.value case final expiresAt?
         when !expiresAt.isAfter(_now())) {
-      _setStatus(AdmissionStatus.expired);
-      return;
+      return AdmissionStatus.expired;
     }
     if (state == AdmissionViewState.blocked) {
-      _setStatus(switch (reason) {
+      return switch (reason) {
         'not_eligible' ||
         'banned' ||
         'permanently_declined' => AdmissionStatus.denied,
         _ => AdmissionStatus.pending,
-      });
-      return;
+      };
     }
     if (state == AdmissionViewState.notWaiting) {
-      _setStatus(switch (reason) {
+      return switch (reason) {
         'expired' => AdmissionStatus.expired,
         'cancelled' => AdmissionStatus.cancelled,
         'declined' || 'revoked' => AdmissionStatus.denied,
         _ => AdmissionStatus.pending,
-      });
-      if (!_terminal) _scheduleRetry();
-      return;
-    }
-    if (state == AdmissionViewState.waiting) {
-      _setStatus(AdmissionStatus.pending);
-      return;
+      };
     }
     if (state == AdmissionViewState.admitted) {
-      if (connection.isConnected && connection.hasMediaPermissions) {
-        _retry?.cancel();
-        _failures = 0;
-        _setStatus(AdmissionStatus.approved);
-        return;
-      }
-      _setStatus(AdmissionStatus.pending);
-      _scheduleRetry(sync: connection.isConnected);
-      return;
+      return connection.isConnected && connection.hasMediaPermissions
+          ? AdmissionStatus.approved
+          : AdmissionStatus.pending;
     }
-    _setStatus(AdmissionStatus.pending);
-    _scheduleRetry();
+    return AdmissionStatus.pending;
+  }
+
+  void _emitStatusIfChanged() {
+    if (_disposed || !_started) return;
+    final current = status;
+    if (_emittedStatus == current) return;
+    _emittedStatus = current;
+    if (_terminal) {
+      _retry?.cancel();
+      _expiry?.cancel();
+    }
+    _changes.add(current);
   }
 
   Future<void> _syncIfAdmitted() {
@@ -208,7 +203,7 @@ class ServerParticipantAdmission {
 
   Future<void> _syncLoop(int generation) async {
     try {
-      await keeperRepository.sync(sessionSlug: sessionSlug);
+      await syncAdmission(apiService, sessionSlug: sessionSlug);
       if (!_valid(generation)) return;
       _error = null;
       await refresh();
@@ -239,34 +234,45 @@ class ServerParticipantAdmission {
     });
   }
 
-  void _scheduleExpiry(AdmissionView view) {
+  void _scheduleExpiry(AdmissionView? view) {
     _expiry?.cancel();
-    final expiresAt = view.expiresAt.value;
-    if (view.state != AdmissionViewState.waiting || expiresAt == null) return;
+    final expiresAt = view?.expiresAt.value;
+    if (view?.state != AdmissionViewState.waiting || expiresAt == null) return;
     final remaining = expiresAt.difference(_now());
     if (remaining <= Duration.zero) {
-      _setStatus(AdmissionStatus.expired);
+      _emitStatusIfChanged();
       return;
     }
     _expiry = Timer(remaining, () {
       _expiry = null;
       final current = _snapshot;
       if (!_disposed &&
-          !_terminal &&
           current?.state == AdmissionViewState.waiting &&
           current?.expiresAt.value == expiresAt &&
           !expiresAt.isAfter(_now())) {
-        _setStatus(AdmissionStatus.expired);
+        _emitStatusIfChanged();
       }
     });
   }
 
   void _onEvent(ServerAdmissionConnectionEvent event) {
     if (_disposed || _terminal || _cancelling) return;
+    if (event == ServerAdmissionConnectionEvent.reconnected ||
+        event == ServerAdmissionConnectionEvent.permissionsChanged) {
+      _failures = 0;
+      _retry?.cancel();
+      _retry = null;
+    }
     if (event == ServerAdmissionConnectionEvent.terminated) {
       _error = StateError('Admission connection was lost');
-      _setStatus(AdmissionStatus.failed);
+      _terminalOverride = AdmissionStatus.failed;
+      _emitStatusIfChanged();
       return;
+    }
+    if (event == ServerAdmissionConnectionEvent.permissionsChanged ||
+        event == ServerAdmissionConnectionEvent.reconnected ||
+        event == ServerAdmissionConnectionEvent.disconnected) {
+      _emitStatusIfChanged();
     }
     unawaited(_refreshAfterEvent(event));
   }
@@ -288,7 +294,7 @@ class ServerParticipantAdmission {
 
   Future<void> cancel() async {
     _ensureAlive();
-    if (_terminal) return;
+    if (_terminal || _cancelling) return;
     final view = _snapshot;
     if (view?.state != AdmissionViewState.waiting) {
       throw StateError('No waiting admission request is available to cancel');
@@ -305,31 +311,26 @@ class ServerParticipantAdmission {
     _retry?.cancel();
     _expiry?.cancel();
     try {
-      await keeperRepository.cancel(
+      await cancelAdmission(
+        apiService,
         sessionSlug: sessionSlug,
         requestId: requestId,
       );
       if (!_valid(generation)) return;
-      _setStatus(AdmissionStatus.cancelled);
+      _terminalOverride = AdmissionStatus.cancelled;
+      _emitStatusIfChanged();
     } catch (error) {
       if (_valid(generation)) {
         _error = error;
+        _scheduleExpiry(_snapshot);
+        _emitStatusIfChanged();
         _scheduleRetry();
       }
       rethrow;
     } finally {
       _cancelling = false;
+      _emitStatusIfChanged();
     }
-  }
-
-  void _setStatus(AdmissionStatus value) {
-    if (_disposed || _status == value) return;
-    _status = value;
-    if (_terminal) {
-      _retry?.cancel();
-      _expiry?.cancel();
-    }
-    _changes.add(value);
   }
 
   bool _valid(int generation) =>

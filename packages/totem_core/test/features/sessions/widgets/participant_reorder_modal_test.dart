@@ -16,26 +16,11 @@ import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.d
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
 import '../controllers/core/session_controller_mock.dart';
-import '../media/test_participants.dart';
 import '../session_test_mocks.dart';
 import '../transport/fake_session_transport.dart';
 
-class _TestAdmission extends FakeAdmissionService {
-  Set<String>? recipients;
-
-  @override
-  Set<String>? get serverDataRecipients => recipients;
-
-  @override
-  Set<String> get admittedIdentities => recipients ?? const {};
-}
-
 class _TestSession extends MockSessionController {
-  final _TestAdmission _admission = _TestAdmission();
   FakeSessionTransport? connectedTransport;
-
-  @override
-  _TestAdmission get admission => _admission;
 
   @override
   FakeSessionTransport? get transport => connectedTransport;
@@ -61,17 +46,21 @@ _ReorderTestHarness _createHarness({
   required String speakingNow,
   AsyncValueSetter<List<String>>? reorderHandler,
 }) {
-  final session = _TestSession()..admission.recipients = participantIds.toSet();
+  final session = _TestSession();
   final keeper = MockSessionKeeperController();
   final sessionState = MockSessionRoomState();
   final participantList = [
     for (final id in participantIds)
-      testParticipant(
-        id,
+      ParticipantInfo(
+        sid: id,
+        identity: id,
         name: switch (id) {
           'keeper-1' => 'Keeper',
           _ => 'User ${id.split('-').last}',
         },
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
       ),
   ];
 
@@ -101,18 +90,12 @@ Future<void> _pumpReorderWidget(
   WidgetTester tester,
   _ReorderTestHarness harness, {
   required Widget child,
-  Set<String>? admittedIdentities,
 }) async {
-  harness.session.admission.recipients =
-      admittedIdentities ?? harness.participantIds.toSet();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
-        admittedSessionParticipantIdentitiesProvider.overrideWithValue(
-          admittedIdentities ?? harness.participantIds.toSet(),
-        ),
       ],
       child: child,
     ),
@@ -128,7 +111,7 @@ void main() {
   });
 
   testWidgets(
-    'keeps admitted offline order entries but hides waiting and restricted connected entries',
+    'keeps offline order entries but hides waiting and restricted connected entries',
     (tester) async {
       const roomState = RoomState(
         sessionSlug: 'test-session',
@@ -151,41 +134,39 @@ void main() {
         roomState: roomState,
         speakingNow: 'keeper-1',
       );
+      final connectedParticipants = [
+        for (final identity in [
+          'keeper-1',
+          'user-1',
+          'restricted-connected',
+          'waiting-connected',
+        ])
+          ParticipantInfo(
+            sid: identity,
+            identity: identity,
+            name: identity,
+            canPublish:
+                identity != 'restricted-connected' &&
+                identity != 'waiting-connected',
+            canSubscribe:
+                identity != 'restricted-connected' &&
+                identity != 'waiting-connected',
+            canPublishData:
+                identity != 'restricted-connected' &&
+                identity != 'waiting-connected',
+          ),
+      ];
       final transport = FakeSessionTransport()
-        ..participants = [
-          for (final identity in [
-            'keeper-1',
-            'user-1',
-            'restricted-connected',
-            'waiting-connected',
-          ])
-            ParticipantInfo(
-              sid: identity,
-              identity: identity,
-              name: identity,
-              canPublish:
-                  identity != 'restricted-connected' &&
-                  identity != 'waiting-connected',
-              canSubscribe:
-                  identity != 'restricted-connected' &&
-                  identity != 'waiting-connected',
-              canPublishData:
-                  identity != 'restricted-connected' &&
-                  identity != 'waiting-connected',
-            ),
-        ];
-
+        ..participants = connectedParticipants;
       harness.session.connectedTransport = transport;
       addTearDown(transport.dispose);
+      when(
+        () => harness.sessionState.participants,
+      ).thenReturn(ParticipantsState(participants: connectedParticipants));
       await _pumpReorderWidget(
         tester,
         harness,
-        admittedIdentities: {
-          'keeper-1',
-          'user-1',
-          'offline-admitted',
-          'restricted-connected',
-        },
+
         child: const MaterialApp(
           home: Scaffold(body: ParticipantReorderWidget()),
         ),
@@ -197,6 +178,12 @@ void main() {
       check(find.text('offline-admitted').evaluate()).isNotEmpty();
       check(find.text('restricted-connected').evaluate()).isEmpty();
       check(find.text('waiting-connected').evaluate()).isEmpty();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final captured =
+          verify(() => harness.keeper.reorder(captureAny())).captured.single
+              as List<String>;
+      check(captured).deepEquals(['keeper-1', 'user-1', 'offline-admitted']);
     },
   );
 
@@ -255,159 +242,7 @@ void main() {
     ).not((it) => it.equals(['keeper-1', 'user-1', 'user-2', 'user-3']));
   });
 
-  testWidgets('updates the order as participants are admitted while open', (
-    tester,
-  ) async {
-    const roomState = RoomState(
-      sessionSlug: 'test-session',
-      version: 1,
-      status: RoomStatus.waitingRoom,
-      turnState: TurnState.idle,
-      statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-      talkingOrder: [
-        'keeper-1',
-        'user-1',
-        'user-2',
-        'user-3',
-        'user-4',
-        'user-5',
-      ],
-      keeper: 'keeper-1',
-      roundNumber: 1,
-    );
-    final harness = _createHarness(
-      participantIds: [
-        'keeper-1',
-        'user-1',
-        'user-2',
-        'user-3',
-        'user-4',
-        'user-5',
-      ],
-      roomState: roomState,
-      speakingNow: 'keeper-1',
-    );
-    harness.session.admission.recipients = {};
-    final container = ProviderContainer(
-      overrides: [
-        currentSessionProvider.overrideWith((ref) => harness.session),
-        currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
-        admittedSessionParticipantIdentitiesProvider.overrideWithValue(
-          <String>{},
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(
-          home: Scaffold(body: ParticipantReorderWidget()),
-        ),
-      ),
-    );
-    check(tester.widgetList(find.text('Save'))).isEmpty();
-
-    void admit(Set<String> identities) {
-      harness.session.admission.recipients = identities;
-      container.updateOverrides([
-        currentSessionProvider.overrideWith((ref) => harness.session),
-        currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
-        admittedSessionParticipantIdentitiesProvider.overrideWithValue(
-          identities,
-        ),
-      ]);
-    }
-
-    admit({'keeper-1', 'user-1', 'user-2', 'user-3'});
-    await tester.pump();
-    final handle = find.byType(ReorderableDragStartListener).at(2);
-    final gesture = await tester.startGesture(tester.getCenter(handle));
-    await tester.pump(const Duration(milliseconds: 120));
-    await gesture.moveBy(const Offset(0, -120));
-    await tester.pump(const Duration(milliseconds: 200));
-    await gesture.up();
-    await tester.pumpAndSettle();
-
-    admit({'keeper-1', 'user-1', 'user-2', 'user-3', 'user-4'});
-    await tester.pump();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    final captured =
-        verify(() => harness.keeper.reorder(captureAny())).captured.single
-            as List<String>;
-    check(
-      captured,
-    ).deepEquals(['keeper-1', 'user-3', 'user-1', 'user-2', 'user-4']);
-  });
-
-  testWidgets('save waits for the roster and its visible admissions', (
-    tester,
-  ) async {
-    const roomState = RoomState(
-      sessionSlug: 'test-session',
-      version: 1,
-      status: RoomStatus.waitingRoom,
-      turnState: TurnState.idle,
-      statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-      talkingOrder: ['keeper-1', 'user-1', 'user-2'],
-      keeper: 'keeper-1',
-      roundNumber: 1,
-    );
-    final harness = _createHarness(
-      participantIds: ['keeper-1', 'user-1', 'user-2'],
-      roomState: roomState,
-      speakingNow: 'keeper-1',
-    );
-    harness.session.admission.recipients = null;
-    final container = ProviderContainer(
-      overrides: [
-        currentSessionProvider.overrideWith((ref) => harness.session),
-        currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
-        admittedSessionParticipantIdentitiesProvider.overrideWithValue({
-          'keeper-1',
-        }),
-      ],
-    );
-    addTearDown(container.dispose);
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: const MaterialApp(
-          home: Scaffold(body: ParticipantReorderWidget()),
-        ),
-      ),
-    );
-    bool saveEnabled() =>
-        tester
-            .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Save'))
-            .onPressed !=
-        null;
-    check(saveEnabled()).isFalse();
-    verifyNever(() => harness.keeper.reorder(any()));
-
-    harness.session.admission.recipients = {'user-1'};
-    await tester.pump();
-    check(saveEnabled()).isFalse();
-    container.updateOverrides([
-      currentSessionProvider.overrideWith((ref) => harness.session),
-      currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
-      admittedSessionParticipantIdentitiesProvider.overrideWithValue({
-        'keeper-1',
-        'user-1',
-      }),
-    ]);
-    await tester.pump();
-    check(saveEnabled()).isTrue();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    final captured =
-        verify(() => harness.keeper.reorder(captureAny())).captured.single
-            as List<String>;
-    check(captured).deepEquals(['keeper-1', 'user-1']);
-  });
-
-  testWidgets('includes retained members and hides unadmitted participants', (
+  testWidgets('preserves offline members from the room talking order', (
     tester,
   ) async {
     const roomState = RoomState(
@@ -429,21 +264,21 @@ void main() {
     await _pumpReorderWidget(
       tester,
       harness,
-      admittedIdentities: {'keeper-1', 'user-1', 'user-3'},
+
       child: const MaterialApp(
         home: Scaffold(body: ParticipantReorderWidget()),
       ),
     );
 
     check(tester.widgetList(find.byKey(const ValueKey('user-1')))).isNotEmpty();
-    check(tester.widgetList(find.byKey(const ValueKey('user-2')))).isEmpty();
+    check(tester.widgetList(find.byKey(const ValueKey('user-2')))).isNotEmpty();
     check(tester.widgetList(find.byKey(const ValueKey('user-3')))).isNotEmpty();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     final captured =
         verify(() => harness.keeper.reorder(captureAny())).captured.single
             as List<String>;
-    check(captured).deepEquals(['keeper-1', 'user-1', 'user-3']);
+    check(captured).deepEquals(['keeper-1', 'user-1', 'user-2', 'user-3']);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

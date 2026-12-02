@@ -14,6 +14,85 @@ const _timeoutDuration = Duration(seconds: 15);
 /// makes progress.
 const _maxStaleVersionAttempts = 3;
 
+Future<AdmissionView> getMyAdmission(
+  ClientApi apiService, {
+  required String sessionSlug,
+}) => RepositoryUtils.handleApiCall<AdmissionView>(
+  apiCall: () =>
+      apiService.rooms.totemRoomsApiGetMyAdmission(sessionSlug: sessionSlug),
+  operationName: 'get my admission',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
+Future<AdmissionSnapshot> getAdmissionSnapshot(
+  ClientApi apiService, {
+  required String sessionSlug,
+}) => RepositoryUtils.handleApiCall<AdmissionSnapshot>(
+  apiCall: () =>
+      apiService.rooms.totemRoomsApiGetAdmission(sessionSlug: sessionSlug),
+  operationName: 'get Keeper admission',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
+Future<void> decideAdmission(
+  ClientApi apiService, {
+  required String sessionSlug,
+  required List<String> requestIds,
+  required AdmissionDecisionInputDecision decision,
+}) => RepositoryUtils.handleApiCall<void>(
+  apiCall: () => apiService.rooms.totemRoomsApiDecide(
+    sessionSlug: sessionSlug,
+    body: AdmissionDecisionInput(requestIds: requestIds, decision: decision),
+  ),
+  operationName: 'decide admission',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
+Future<void> updateAdmissionSettings(
+  ClientApi apiService, {
+  required String sessionSlug,
+  required bool approvalRequired,
+}) => RepositoryUtils.handleApiCall<void>(
+  apiCall: () => apiService.rooms.totemRoomsApiUpdateSettings(
+    sessionSlug: sessionSlug,
+    approvalRequired: approvalRequired,
+  ),
+  operationName: 'update admission settings',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
+Future<void> cancelAdmission(
+  ClientApi apiService, {
+  required String sessionSlug,
+  required String requestId,
+}) => RepositoryUtils.handleApiCall<void>(
+  apiCall: () => apiService.rooms.totemRoomsApiCancel(
+    sessionSlug: sessionSlug,
+    requestId: requestId,
+  ),
+  operationName: 'cancel admission request',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
+Future<void> syncAdmission(
+  ClientApi apiService, {
+  required String sessionSlug,
+  String? identity,
+}) => RepositoryUtils.handleApiCall<void>(
+  apiCall: () => apiService.rooms.totemRoomsApiSync(
+    sessionSlug: sessionSlug,
+    identity: identity,
+  ),
+  operationName: 'sync admission',
+  timeout: _timeoutDuration,
+  diagnostics: {'session_slug': sessionSlug},
+);
+
 bool _isStaleVersionError(ErrorCode? code) => code == ErrorCode.staleVersion;
 
 bool _isInvalidTransitionError(ErrorCode? code) =>
@@ -137,12 +216,6 @@ Future<JoinResponse> sessionToken(Ref ref, String sessionSlug) async {
     diagnostics: {'session_slug': sessionSlug},
     shouldReport: (error) => !isTerminalSessionJoinError(error),
   );
-  final admission = response.admission;
-  if (admission.state.isUnknown ||
-      admission.state == AdmissionViewState.blocked ||
-      admission.state == AdmissionViewState.closed) {
-    throw StateError('Server admission is unavailable or unsupported');
-  }
   return response;
 }
 

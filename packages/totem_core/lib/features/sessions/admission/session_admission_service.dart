@@ -3,24 +3,47 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
+import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
+import 'package:totem_core/features/sessions/repositories/session_repository.dart';
+import 'package:totem_core/features/sessions/services/session_commands.dart';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
+typedef _Authority = ({
+  SessionTransport? room,
+  String keeper,
+  String? local,
+  SessionAttempt? attempt,
+  Object token,
+});
+
 /// Session-owned coordinator for Keeper admission; it does not own the UI.
 class SessionAdmissionService extends ChangeNotifier {
-  SessionAdmissionService(this.ref, this.session, {this.now});
+  SessionAdmissionService(this.ref, this.session);
 
   final Ref ref;
   final SessionController session;
-  final DateTime Function()? now;
+  ClientApi get _api => ref.read(apiServiceProvider);
+  String get _slug => session.options.sessionSlug;
+  bool get mounted => !_closed;
+  bool get busy => _command != null && _isCurrent(_commandAuthority!);
 
   AdmissionSnapshot? _snapshot;
-  AdmissionSnapshot? get snapshot =>
-      mounted && !_disconnecting && _authorityCurrent && _isKeeper
-      ? _snapshot
-      : null;
+  _Authority? _snapshotAuthority;
+  _Authority? _observedAuthority;
+  AdmissionSnapshot? get snapshot {
+    final owner = _snapshotAuthority;
+    return mounted &&
+            !_disconnecting &&
+            owner != null &&
+            _keeper(owner) &&
+            (owner.attempt?.isCurrent ?? true) &&
+            _same(owner, _authorityNow)
+        ? _snapshot
+        : null;
+  }
 
   List<AdmissionEntry> get requests =>
       List.unmodifiable(snapshot?.waiting ?? const <AdmissionEntry>[]);
@@ -30,304 +53,245 @@ class SessionAdmissionService extends ChangeNotifier {
   bool get approvalRequired => snapshot?.approvalRequired ?? true;
   Set<String> get admittedIdentities =>
       Set.unmodifiable(snapshot?.admitted ?? const <String>{});
-  Set<String>? get serverDataRecipients => snapshot?.admitted.toSet();
 
-  bool _busy = false;
-  bool get busy => _busy;
   String? error;
   bool _closed = false;
   bool _disconnecting = false;
-  bool get mounted => !_closed;
-
-  Future<void> _queue = Future.value();
-  Future<void> get synchronized => _queue;
-  int _generation = 0;
-  bool _refreshQueued = false;
   bool _refreshAgain = false;
-  Timer? _refreshTimer;
+  Future<bool>? _command;
+  _Authority? _commandAuthority;
+  Future<void>? _refreshing;
   Future<void>? _closing;
-  bool _authorityObserved = false;
-  SessionTransport? _authorityRoom;
-  String? _authorityKeeper;
-  String? _authorityLocal;
 
-  bool get _isKeeper =>
-      session.transport?.localIdentity ==
-      session.admissionState.roomState.keeper;
-  bool get _authorityCurrent =>
-      _authorityObserved &&
-      identical(session.transport, _authorityRoom) &&
-      session.admissionState.roomState.keeper == _authorityKeeper &&
-      session.transport?.localIdentity == _authorityLocal;
+  late final _commands = SessionCommandGate(() {
+    final authority = _authorityNow;
+    return () => _isCurrent(authority);
+  });
 
-  KeeperAdmissionRepository get _repository =>
-      ref.read(keeperAdmissionRepositoryProvider);
-  String get _slug => session.options.sessionSlug;
+  _Authority get _authorityNow {
+    final current = (
+      room: session.transport,
+      keeper: session.admissionState.roomState.keeper,
+      local: session.transport?.localIdentity,
+      attempt: session.activeAttempt,
+      token: Object(),
+    );
+    final previous = _observedAuthority;
+    if (previous == null || !_sameState(previous, current)) {
+      _observedAuthority = current;
+      if (previous != null) {
+        _snapshot = null;
+        _snapshotAuthority = null;
+      }
+    }
+    return _observedAuthority!;
+  }
 
-  bool _current(int generation, SessionTransport room, String keeper) =>
-      !_observeAuthority() &&
-      mounted &&
-      !_disconnecting &&
-      generation == _generation &&
-      identical(session.transport, room) &&
-      session.admissionState.roomState.keeper == keeper &&
-      session.admissionState.connectionState == RoomConnectionState.connected &&
-      session.session?.ended != true;
+  bool _same(_Authority a, _Authority b) => identical(a.token, b.token);
+  bool _sameState(_Authority a, _Authority b) =>
+      identical(a.room, b.room) &&
+      a.keeper == b.keeper &&
+      a.local == b.local &&
+      identical(a.attempt, b.attempt);
+  bool _keeper(_Authority authority) =>
+      authority.room != null && authority.local == authority.keeper;
 
-  Future<T> _enqueue<T>(Future<T> Function() action) {
-    final result = _queue.then((_) => action());
-    _queue = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
+  bool _isCurrent(_Authority authority) {
+    if (_observeAuthority()) _notify();
+    return mounted &&
+        !_disconnecting &&
+        _same(authority, _authorityNow) &&
+        (authority.attempt?.isCurrent ?? true) &&
+        session.admissionState.connectionState ==
+            RoomConnectionState.connected &&
+        session.session?.ended != true;
+  }
+
+  bool _observeAuthority() {
+    final previous = _observedAuthority;
+    final current = _authorityNow;
+    return previous != null && !_same(previous, current);
   }
 
   void _notify() {
     if (mounted) notifyListeners();
   }
 
-  void _clearSnapshot() {
-    _snapshot = null;
-    session.updateAdmittedMediaRecipients(const {});
-  }
-
-  bool _observeAuthority() {
-    if (!mounted || _disconnecting) return false;
-    final room = session.transport;
-    final keeper = session.admissionState.roomState.keeper;
-    final local = room?.localIdentity;
-    final changed =
-        _authorityObserved &&
-        (!identical(room, _authorityRoom) ||
-            keeper != _authorityKeeper ||
-            local != _authorityLocal);
-    _authorityObserved = true;
-    _authorityRoom = room;
-    _authorityKeeper = keeper;
-    _authorityLocal = local;
-    if (changed) {
-      _generation++;
-      _refreshQueued = false;
-      _clearSnapshot();
-      _busy = false;
-    }
-    return changed;
-  }
-
   void sync() {
-    final changed = _observeAuthority();
-    if (changed) _notify();
-    if (!mounted || _disconnecting || _refreshTimer != null) return;
-    _refreshTimer = Timer(const Duration(milliseconds: 100), () {
-      _refreshTimer = null;
-      if (_refreshQueued) {
+    if (_observeAuthority()) _notify();
+    if (!mounted || _disconnecting) return;
+    if (_refreshing != null) {
+      _refreshAgain = true;
+      return;
+    }
+    unawaited(
+      _refresh().catchError((Object failure) {
+        if (mounted && !_disconnecting) {
+          error = 'Could not refresh admission: $failure';
+          _notify();
+        }
+      }),
+    );
+  }
+
+  Future<void> _refresh({bool force = false}) async {
+    final active = _refreshing;
+    if (active != null) {
+      if (!force) {
         _refreshAgain = true;
+        await active;
         return;
       }
-      _refreshQueued = true;
-      final generation = _generation;
-      unawaited(
-        _enqueue(() async {
-          try {
-            if (generation != _generation || !mounted || _disconnecting) return;
-            await _refresh(generation);
-          } catch (failure) {
-            if (mounted && generation == _generation) {
-              _clearSnapshot();
-              error = 'Could not refresh admission: $failure';
-              _notify();
-            }
-          } finally {
-            _refreshQueued = false;
-            if (_refreshAgain && mounted && !_disconnecting) {
-              _refreshAgain = false;
-              sync();
-            }
-          }
-        }),
-      );
-    });
-  }
-
-  Future<void> _refresh(int generation) async {
-    final room = session.transport;
-    if (room == null ||
-        !mounted ||
-        _disconnecting ||
-        generation != _generation ||
-        session.admissionState.connectionState !=
-            RoomConnectionState.connected ||
-        session.session?.ended == true) {
-      _clearSnapshot();
-      _notify();
-      return;
+      await active;
     }
-    final keeper = session.admissionState.roomState.keeper;
-    if (keeper.isEmpty || !_current(generation, room, keeper)) {
-      _clearSnapshot();
-      throw StateError('Room Keeper is not synchronized');
-    }
-    if (room.localIdentity != keeper) {
-      _clearSnapshot();
-      error = null;
-      _notify();
-      return;
-    }
-    final data = await _repository.snapshot(sessionSlug: _slug);
-    if (!_current(generation, room, keeper)) return;
-    _snapshot = data;
-    session.updateAdmittedMediaRecipients(data.admitted.toSet());
-    error = null;
-    _notify();
-  }
-
-  Future<void> _refreshAfterMutation(
-    int generation,
-    SessionTransport room,
-    String keeper,
-    Object? mutationFailure,
-  ) async {
-    Object? refreshFailure;
+    final flight = _refreshLoop();
+    _refreshing = flight;
     try {
-      if (_current(generation, room, keeper)) await _refresh(generation);
-    } catch (failure) {
-      refreshFailure = failure;
+      await flight;
+    } finally {
+      if (identical(_refreshing, flight)) _refreshing = null;
     }
-    if (!_current(generation, room, keeper)) return;
-    error = switch ((mutationFailure, refreshFailure)) {
-      (final failure?, final refresh?) =>
-        'Could not update admission: $failure; could not refresh admission: $refresh',
-      (final failure?, null) => 'Could not update admission: $failure',
-      (null, final refresh?) => 'Could not refresh admission: $refresh',
-      (null, null) => null,
-    };
+  }
+
+  Future<void> _refreshLoop() async {
+    do {
+      _refreshAgain = false;
+      await _loadSnapshot(_authorityNow);
+    } while (_refreshAgain && mounted && !_disconnecting);
+  }
+
+  Future<void> _loadSnapshot(_Authority authority) async {
+    if (!_isCurrent(authority) || !_keeper(authority)) {
+      _snapshot = null;
+      _snapshotAuthority = null;
+      _notify();
+      return;
+    }
+    final data = await getAdmissionSnapshot(_api, sessionSlug: _slug);
+    if (!_isCurrent(authority)) return;
+    _snapshot = data;
+    _snapshotAuthority = authority;
+    error = null;
     _notify();
   }
 
   Future<bool> _runKeeperAction(Future<void> Function() action) async {
-    if (_observeAuthority()) _notify();
-    final generation = _generation;
-    final room = session.transport;
-    final keeper = session.admissionState.roomState.keeper;
-    if (room == null ||
-        !_current(generation, room, keeper) ||
-        room.localIdentity != keeper) {
+    if (_command != null) return false;
+    final authority = _authorityNow;
+    if (!_isCurrent(authority) || !_keeper(authority)) {
       error = 'Only the current Keeper can change admission.';
       _notify();
       return false;
     }
-    _busy = true;
+    _commandAuthority = authority;
+    final command = _commands.run((current) async {
+      Object? failure;
+      try {
+        await action();
+      } catch (exception) {
+        failure = exception;
+      }
+      Object? refreshFailure;
+      try {
+        if (current()) await _refresh(force: true);
+      } catch (exception) {
+        refreshFailure = exception;
+      }
+      if (!current()) return false;
+      error = switch ((failure, refreshFailure)) {
+        (final actionError?, final refreshError?) =>
+          'Could not update admission: $actionError; could not refresh admission: $refreshError',
+        (final actionError?, null) =>
+          'Could not update admission: $actionError',
+        (null, final refreshError?) =>
+          'Could not refresh admission: $refreshError',
+        (null, null) => null,
+      };
+      _notify();
+      return failure == null && current() && error == null;
+    });
+    _command = command;
     error = null;
     _notify();
-    var executed = false;
     try {
-      return await _enqueue(() async {
-        if (!_current(generation, room, keeper) ||
-            room.localIdentity != keeper) {
-          return false;
-        }
-        executed = true;
-        Object? failure;
-        try {
-          await action();
-        } catch (exception) {
-          failure = exception;
-        }
-        await _refreshAfterMutation(generation, room, keeper, failure);
-        return executed &&
-            failure == null &&
-            _current(generation, room, keeper) &&
-            error == null;
-      });
+      return await command;
+    } on SessionCommandException {
+      return false;
     } finally {
-      if (mounted && generation == _generation) {
-        _busy = false;
+      if (identical(_command, command)) {
+        _command = null;
+        _commandAuthority = null;
         _notify();
       }
     }
   }
 
-  Future<void> decide(
+  String? _selectedId(List<AdmissionEntry>? entries, String id) {
+    for (final entry in entries ?? const <AdmissionEntry>[]) {
+      if (entry.requestId == id) return entry.requestId;
+    }
+    return null;
+  }
+
+  Future<void> _decideEntry(
+    List<AdmissionEntry>? entries,
     AdmissionEntry entry,
     AdmissionDecisionInputDecision decision,
+    String missingMessage,
   ) async {
-    final requestIds = _snapshot?.waiting
-        .where((request) => request.requestId == entry.requestId)
-        .map((request) => request.requestId)
-        .toList(growable: false);
-    if (requestIds == null || requestIds.isEmpty) {
-      error = 'This request is no longer waiting';
+    final id = _selectedId(entries, entry.requestId);
+    if (id == null) {
+      error = missingMessage;
       _notify();
       return;
     }
     await _runKeeperAction(
-      () => _repository.decide(
+      () => decideAdmission(
+        _api,
         sessionSlug: _slug,
-        requestIds: requestIds,
+        requestIds: [id],
         decision: decision,
       ),
     );
   }
 
+  Future<void> decide(
+    AdmissionEntry entry,
+    AdmissionDecisionInputDecision decision,
+  ) => _decideEntry(
+    _snapshot?.waiting,
+    entry,
+    decision,
+    'This request is no longer waiting',
+  );
+
   Future<bool> admitAll() {
-    final requestIds = _snapshot?.waiting
-        .map((entry) => entry.requestId)
-        .toList();
-    if (requestIds == null || requestIds.isEmpty) return Future.value(false);
+    final ids = _snapshot?.waiting.map((entry) => entry.requestId).toList();
+    if (ids == null || ids.isEmpty) return Future.value(false);
     return _runKeeperAction(
-      () => _repository.decide(
+      () => decideAdmission(
+        _api,
         sessionSlug: _slug,
-        requestIds: requestIds,
+        requestIds: ids,
         decision: AdmissionDecisionInputDecision.approve,
       ),
     );
   }
 
-  Future<void> setApprovalRequired(bool value) async {
-    await _runKeeperAction(
-      () => _repository.setApprovalRequired(
-        sessionSlug: _slug,
-        approvalRequired: value,
-      ),
-    );
-  }
+  Future<void> setApprovalRequired(bool value) => _runKeeperAction(
+    () => updateAdmissionSettings(
+      _api,
+      sessionSlug: _slug,
+      approvalRequired: value,
+    ),
+  );
 
-  Future<void> allow(AdmissionEntry entry) async {
-    final matches = _snapshot?.permanentlyDeclined.where(
-      (request) => request.requestId == entry.requestId,
-    );
-    if (matches == null || matches.isEmpty) {
-      error = 'Participant is no longer permanently declined';
-      _notify();
-      return;
-    }
-    await _runKeeperAction(
-      () => _repository.decide(
-        sessionSlug: _slug,
-        requestIds: [matches.first.requestId],
-        decision: AdmissionDecisionInputDecision.allow,
-      ),
-    );
-  }
-
-  Future<void> cancel(AdmissionEntry entry) async {
-    final requestId = _snapshot?.waiting
-        .where((request) => request.requestId == entry.requestId)
-        .map((request) => request.requestId)
-        .toList(growable: false);
-    if (requestId == null || requestId.isEmpty) {
-      error = 'This request is no longer waiting';
-      _notify();
-      return;
-    }
-    await _runKeeperAction(
-      () => _repository.cancel(sessionSlug: _slug, requestId: requestId.single),
-    );
-  }
-
-  Future<void> synchronize({String? identity}) async {
-    await _runKeeperAction(
-      () => _repository.sync(sessionSlug: _slug, identity: identity),
-    );
-  }
+  Future<void> allow(AdmissionEntry entry) => _decideEntry(
+    _snapshot?.permanentlyDeclined,
+    entry,
+    AdmissionDecisionInputDecision.allow,
+    'Participant is no longer permanently declined',
+  );
 
   void handleTransportEvent(SessionTransportEvent event) {
     if (event is TransportParticipantChanged) return;
@@ -339,18 +303,19 @@ class SessionAdmissionService extends ChangeNotifier {
     }
   }
 
+  Future<void> get synchronized async {
+    await _refreshing;
+    await _command;
+  }
+
   Future<void> disconnect() async {
     if (!mounted || _disconnecting) return;
     _disconnecting = true;
-    _generation++;
-    _refreshTimer?.cancel();
-    _refreshTimer = null;
-    _refreshQueued = false;
     _refreshAgain = false;
-    _clearSnapshot();
-    _busy = false;
+    _snapshot = null;
+    _snapshotAuthority = null;
     _notify();
-    await _queue;
+    await synchronized;
     if (mounted) _disconnecting = false;
   }
 
@@ -358,10 +323,8 @@ class SessionAdmissionService extends ChangeNotifier {
   Future<void> _close() async {
     if (!mounted) return;
     _closed = true;
-    _generation++;
-    _refreshTimer?.cancel();
-    _refreshTimer = null;
-    await _queue;
+    _commands.dispose();
+    await synchronized;
     super.dispose();
   }
 }

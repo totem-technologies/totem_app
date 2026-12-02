@@ -27,8 +27,15 @@ void main() {
     }),
   );
 
-  for (final state in ['not_waiting', 'waiting', 'admitted']) {
-    test('accepts supported server admission state $state', () async {
+  for (final state in [
+    'not_waiting',
+    'waiting',
+    'admitted',
+    'blocked',
+    'closed',
+    'future_state',
+  ]) {
+    test('returns the join response with admission state $state', () async {
       final client = RecordingClient(onRequest: (_) => joinResponse(state));
       final container = containerFor(client);
       addTearDown(container.dispose);
@@ -43,20 +50,6 @@ void main() {
       check(
         client.requests.single.path,
       ).equals('/api/mobile/protected/rooms/session/join');
-    });
-  }
-
-  for (final state in ['blocked', 'closed', 'future_state']) {
-    test('rejects unsupported server admission state $state', () async {
-      final client = RecordingClient(onRequest: (_) => joinResponse(state));
-      final container = containerFor(client);
-      addTearDown(container.dispose);
-
-      await expectLater(
-        container.read(sessionTokenProvider('session').future),
-        throwsStateError,
-      );
-      check(client.requests).length.equals(1);
     });
   }
 }

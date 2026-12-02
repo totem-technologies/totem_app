@@ -33,7 +33,6 @@ void main() {
         ],
         child: MaterialApp(
           home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
             child: Builder(
               builder: (context) {
                 scope = SessionAdmissionScope.maybeOf(context);
@@ -72,10 +71,7 @@ void main() {
           ),
         ],
         child: const MaterialApp(
-          home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
-            child: SessionAdmissionPanel(),
-          ),
+          home: SessionAdmissionOverlay(child: SessionAdmissionPanel()),
         ),
       ),
     );
@@ -102,10 +98,7 @@ void main() {
           ),
         ],
         child: const MaterialApp(
-          home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
-            child: SessionAdmissionPanel(),
-          ),
+          home: SessionAdmissionOverlay(child: SessionAdmissionPanel()),
         ),
       ),
     );
@@ -130,7 +123,6 @@ void main() {
         ],
         child: MaterialApp(
           home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
             child: ValueListenableBuilder<bool>(
               valueListenable: open,
               builder: (_, value, _) => value
@@ -173,10 +165,7 @@ void main() {
           ),
         ],
         child: const MaterialApp(
-          home: SessionAdmissionOverlay(
-            sessionSlug: 'test-session',
-            child: SessionAdmissionPanel(),
-          ),
+          home: SessionAdmissionOverlay(child: SessionAdmissionPanel()),
         ),
       ),
     );

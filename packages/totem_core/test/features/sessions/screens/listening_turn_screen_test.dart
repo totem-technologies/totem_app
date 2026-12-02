@@ -263,15 +263,7 @@ void main() {
             currentSessionStateProvider.overrideWith(
               (ref) => ref.watch(mutableState),
             ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({
-              sessionState.roomState.keeper,
-              ...admittedIdentities ??
-                  sessionState.participantsList.map(
-                    (participant) => participant.identity,
-                  ),
-            }),
-          ),
+
           currentSessionProvider.overrideWith((ref) => session),
           isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
           amNextSpeakerProvider.overrideWith((ref) {
@@ -480,7 +472,6 @@ void main() {
           participants: [
             _mockRemote('keeper-1', 'Keeper'),
             _mockRemote('admitted', 'Admitted'),
-            _mockRemote('applicant', 'Applicant'),
           ],
         );
         await pumpListeningTurn(

@@ -30,7 +30,7 @@ import '../../controllers/features/session_device_controller_mock.dart';
 import '../../media/fake_local_media.dart';
 import '../../media/test_participants.dart';
 import '../../presentation/action_feedback_host.dart';
-import '../../session_test_fixtures.dart';
+
 import '../../session_test_mocks.dart';
 
 class _ObservedRouter extends FakeTotemRouter {
@@ -135,14 +135,7 @@ Future<void> _pumpMoreOptions(
         ),
         currentSessionProvider.overrideWith((ref) => session),
         currentSessionStateProvider.overrideWithValue(state),
-        admittedSessionParticipantIdentitiesProvider.overrideWith(
-          () => TestAdmittedSessionParticipantIdentities({
-            state.roomState.keeper,
-            ...state.participantsList.map(
-              (participant) => participant.identity,
-            ),
-          }),
-        ),
+
         sessionDeviceControllerProvider(
           session,
         ).overrideWith(() => deviceController),

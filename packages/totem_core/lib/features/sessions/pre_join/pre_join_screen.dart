@@ -487,6 +487,9 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       joinNote = flow.admissionStatus == AdmissionStatus.failed
           ? 'Waiting room connection was lost. Check your connection and try again.'
           : _joinFailureNote(flow.error);
+    } else if (flow.admissionStatus == AdmissionStatus.approved &&
+        flow.phase == PreJoinFlowPhase.idle) {
+      joinNote = 'You can now retry to get a session connection.';
     }
 
     void leaveWaiting() {

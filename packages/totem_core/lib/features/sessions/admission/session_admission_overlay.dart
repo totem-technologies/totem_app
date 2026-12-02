@@ -19,16 +19,9 @@ import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// Presents session-owned admission state and commands in the room layout.
 class SessionAdmissionOverlay extends ConsumerStatefulWidget {
-  const SessionAdmissionOverlay({
-    required this.sessionSlug,
-    required this.child,
-    this.now,
-    super.key,
-  });
+  const SessionAdmissionOverlay({required this.child, super.key});
 
-  final String sessionSlug;
   final Widget child;
-  final DateTime Function()? now;
 
   @override
   ConsumerState<SessionAdmissionOverlay> createState() =>
@@ -51,24 +44,12 @@ class _SessionAdmissionOverlayState
     if (!mounted) return;
     final error = _service?.error;
     if (error != null && error != _lastError) {
-      if (error == 'Admission in progress' ||
-          error == 'New participants arrived') {
-        _notifications.showTimed(
-          context,
-          icon: TotemIcons.info,
-          title: error,
-          message: error == 'Admission in progress'
-              ? 'Wait for the current admission decision to finish, then try again.'
-              : 'Review the waiting room and try again before starting.',
-        );
-      } else {
-        _notifications.showError(
-          context,
-          icon: TotemIcons.errorOutlined,
-          title: error,
-          message: 'Please check your connection and try again.',
-        );
-      }
+      _notifications.showError(
+        context,
+        icon: TotemIcons.errorOutlined,
+        title: error,
+        message: 'Please check your connection and try again.',
+      );
     }
     _lastError = error;
     setState(() {});
@@ -85,7 +66,6 @@ class _SessionAdmissionOverlayState
     }
     return SessionAdmissionScope(
       requests: service?.requests ?? const <AdmissionEntry>[],
-      enabled: service?.approvalRequired ?? false,
       busy: service?.busy ?? false,
       onRetry: service?.snapshot == null && service != null
           ? service.sync

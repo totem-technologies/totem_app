@@ -228,12 +228,6 @@ class FakeSessionController implements SessionController {
   @override
   void markParticipantRemoved(RemoveReason reason) {}
 
-  Set<String> mediaRecipients = {};
-  @override
-  void updateAdmittedMediaRecipients(Set<String> identities) {
-    mediaRecipients = Set.of(identities);
-  }
-
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -257,8 +251,6 @@ class FakeAdmissionService extends Fake implements SessionAdmissionService {
 
   @override
   Set<String> get admittedIdentities => const {};
-  @override
-  Set<String>? get serverDataRecipients => null;
   @override
   String? get error => null;
   @override

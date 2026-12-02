@@ -6,7 +6,6 @@ import 'package:checks/checks.dart';
 import 'package:degenerate_runtime/testing.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' show ClientException;
 import 'package:livekit_client/livekit_client.dart'
     as livekit
     show ConnectionState;
@@ -24,9 +23,9 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
-import 'package:totem_core/features/sessions/repositories/keeper_admission_repository.dart';
-import 'package:totem_core/features/sessions/repositories/participant_admission_repository.dart';
+
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
+import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 import '../../../../auth/controllers/auth_controller_mock.dart';
@@ -283,12 +282,6 @@ class _TestAdmissionConnection implements ServerAdmissionConnection {
   Future<void> dispose() => events.close();
 }
 
-class _MockParticipantAdmissionRepository extends Mock
-    implements ParticipantAdmissionRepository {}
-
-class _MockKeeperAdmissionRepository extends Mock
-    implements KeeperAdmissionRepository {}
-
 ServerParticipantAdmission _approvedAdmission() {
   final admission = _MockServerParticipantAdmission();
   final connection = _MockServerAdmissionConnection();
@@ -468,9 +461,15 @@ void main() {
           );
           late SessionController controller;
           final client = RecordingClient(
-            onRequest: (_) => ApiResponse(
+            onRequest: (request) => ApiResponse(
               statusCode: 200,
-              body: jsonEncode(controller.state.roomState.toJson()),
+              body: request.method == 'GET'
+                  ? jsonEncode(
+                      const AdmissionView(
+                        state: AdmissionViewState.admitted,
+                      ).toJson(),
+                    )
+                  : '',
             ),
           );
           final container = ProviderContainer(
@@ -504,20 +503,8 @@ void main() {
             sessionControllerProvider(options).notifier,
           );
           final connection = _TestAdmissionConnection();
-          final repository = _MockParticipantAdmissionRepository();
-          final keeperRepository = _MockKeeperAdmissionRepository();
-          when(
-            () => keeperRepository.sync(sessionSlug: options.sessionSlug),
-          ).thenAnswer((_) async {});
-          when(
-            () => repository.me(sessionSlug: options.sessionSlug),
-          ).thenAnswer(
-            (_) async =>
-                const AdmissionView(state: AdmissionViewState.admitted),
-          );
           final admission = ServerParticipantAdmission(
-            repository: repository,
-            keeperRepository: keeperRepository,
+            apiService: ClientApi(ApiConfig(client: client)),
             sessionSlug: options.sessionSlug,
             initial: const JoinResponse(
               token: 'unused',
@@ -1099,6 +1086,59 @@ void main() {
         }
 
         test(
+          'refreshes participant visibility from current transport permissions after notifications',
+          () async {
+            final (controller, transport) = await connectedSession();
+            const granted = ParticipantInfo(
+              sid: 'remote-sid',
+              identity: 'remote',
+              name: 'Remote',
+              canPublish: true,
+              canSubscribe: true,
+              canPublishData: true,
+            );
+            const revoked = ParticipantInfo(
+              sid: 'remote-sid',
+              identity: 'remote',
+              name: 'Remote',
+            );
+            transport
+              ..participants = [revoked]
+              ..emit(
+                TransportPacketReceived(
+                  SessionTransportPacket(
+                    bytes: const [],
+                    topic: SessionCommunicationTopics.admission.topic,
+                  ),
+                ),
+              );
+            await pumpEventQueue();
+            check(controller.state.participantsList).isEmpty();
+
+            transport
+              ..participants = [granted]
+              ..emit(
+                TransportPacketReceived(
+                  SessionTransportPacket(
+                    bytes: const [],
+                    topic: SessionCommunicationTopics.admission.topic,
+                  ),
+                ),
+              );
+            await pumpEventQueue();
+            check(
+              controller.state.participantsList.map((p) => p.identity),
+            ).deepEquals(['remote']);
+
+            transport
+              ..participants = [revoked]
+              ..emit(const TransportMetadataChanged(null));
+            await pumpEventQueue();
+            check(controller.state.participantsList).isEmpty();
+          },
+        );
+
+        test(
           'retries existing media when local subscription permission is granted',
           () async {
             final (controller, transport) = await connectedSession();
@@ -1177,142 +1217,6 @@ void main() {
             ).isTrue();
           },
         );
-      });
-
-      group('rejoin', () {
-        const options = SessionOptions(
-          sessionSlug: 'test-session',
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-
-        test('retrying after a fatal join failure connects again', () async {
-          var attempts = 0;
-          final factory = FakeSessionTransportFactory(
-            configure: (transport) {
-              if (attempts++ != 0) return;
-              transport.connectFailure = SessionTransportFailure(
-                SessionTransportFailureKind.connection,
-                'internal error',
-                cause: StateError('internal error'),
-                stackTrace: StackTrace.empty,
-              );
-            },
-          );
-          final controller = _transportController(options, factory);
-          check(await controller.join()).equals(SessionJoinResult.fatalFailure);
-          check(
-            controller.state.connectionState,
-          ).equals(RoomConnectionState.error);
-
-          check(await controller.resetAfterFailedJoin()).isTrue();
-          controller.runtime.attachServerAdmission(
-            _approvedAdmission(),
-            (_) {},
-          );
-          check(await controller.join()).equals(SessionJoinResult.success);
-
-          check(factory.created.length).equals(2);
-          check(factory.created.last.connectCalls).equals(1);
-          check(
-            controller.state.connectionState,
-          ).equals(RoomConnectionState.connected);
-          check(controller.state.connection.error).isNull();
-        });
-
-        test(
-          'a failed rejoin without a LiveKit cause shows the error screen',
-          () async {
-            // On web, LiveKit's validate request fails like this when the
-            // video server can't be reached.
-            final failure = SessionTransportFailure(
-              SessionTransportFailureKind.unexpected,
-              'Failed to fetch',
-              cause: ClientException('Failed to fetch'),
-              stackTrace: StackTrace.empty,
-            );
-            final factory = FakeSessionTransportFactory(
-              configure: (transport) => transport.connectFailure = failure,
-            );
-            final controller = _transportController(options, factory);
-
-            await controller.rejoin();
-
-            check(
-              controller.state.connectionState,
-            ).equals(RoomConnectionState.error);
-            check(
-              classifySessionError(controller.state.connection.error),
-            ).equals(SessionErrorCategory.serverUnreachable);
-          },
-        );
-
-        test('leaving during a rejoin does not report a failure', () async {
-          final started = Completer<void>();
-          final gate = Completer<void>();
-          final factory = FakeSessionTransportFactory(
-            configure: (transport) {
-              transport
-                ..connectStarted = started
-                ..connectCompletion = gate;
-            },
-          );
-          final controller = _transportController(options, factory);
-
-          final rejoining = controller.rejoin();
-          await started.future;
-          final leaving = controller.leave();
-          gate.complete();
-          await leaving;
-          await rejoining;
-
-          check(factory.created.single.disconnectCalls).equals(1);
-          check(
-            controller.state.connectionState,
-          ).equals(RoomConnectionState.disconnected);
-          check(controller.state.connection.error).isNull();
-        });
-      });
-
-      test('a failed rejoin from the error screen reports its cause', () async {
-        const options = SessionOptions(
-          sessionSlug: 'test-session',
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-        final container = _createContainerWithEventOverride('test-session');
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final timeout = ConnectException(
-          'timed out',
-          reason: ConnectionErrorReason.Timeout,
-        );
-        controller.room = _CountingRoom(
-          MockLocalParticipant('me', 'Me'),
-          connectError: timeout,
-        );
-
-        await controller.rejoin();
-
-        // Not stuck connecting: the room shows its error screen again.
-        check(
-          controller.state.connectionState,
-        ).equals(RoomConnectionState.error);
-        check(controller.state.livekitError).identicalTo(timeout);
       });
 
       test('a failed join keeps its cause for the pre-join note', () async {
@@ -2037,11 +1941,23 @@ void main() {
         await pumpEventQueue();
 
         final publication = MockRemoteTrackPublication<RemoteTrack>();
-        when(publication.subscribe).thenAnswer((_) async {});
+        var subscribed = false;
+        when(() => publication.subscribed).thenAnswer((_) => subscribed);
+        when(() => publication.subscriptionAllowed).thenReturn(true);
+        when(publication.subscribe).thenAnswer((_) async {
+          subscribed = true;
+        });
         final offeredParticipant = _RemoteParticipantWithPublications(
           'remote',
           'Remote',
           [publication],
+        );
+        when(() => offeredParticipant.permissions).thenReturn(
+          const ParticipantPermissions(
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
+          ),
         );
         final offeredLocalParticipant = MockLocalParticipant();
         when(
@@ -2171,12 +2087,33 @@ void main() {
         );
         final existingPublication = MockRemoteTrackPublication<RemoteTrack>();
         final publishedPublication = MockRemoteTrackPublication<RemoteTrack>();
-        when(existingPublication.subscribe).thenAnswer((_) async {});
-        when(publishedPublication.subscribe).thenAnswer((_) async {});
+        var existingSubscribed = false;
+        var publishedSubscribed = false;
+        when(
+          () => existingPublication.subscribed,
+        ).thenAnswer((_) => existingSubscribed);
+        when(() => existingPublication.subscriptionAllowed).thenReturn(true);
+        when(existingPublication.subscribe).thenAnswer((_) async {
+          existingSubscribed = true;
+        });
+        when(
+          () => publishedPublication.subscribed,
+        ).thenAnswer((_) => publishedSubscribed);
+        when(() => publishedPublication.subscriptionAllowed).thenReturn(true);
+        when(publishedPublication.subscribe).thenAnswer((_) async {
+          publishedSubscribed = true;
+        });
         final participant = _RemoteParticipantWithPublications(
           'remote',
           'Remote',
           [existingPublication],
+        );
+        when(() => participant.permissions).thenReturn(
+          const ParticipantPermissions(
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
+          ),
         );
         final localParticipant = MockLocalParticipant();
         when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
@@ -2223,6 +2160,7 @@ void main() {
             publication: publishedPublication,
           ),
         );
+        publishedSubscribed = false;
         await room.listener.trigger(
           TrackPublishedEvent(
             participant: participant,
@@ -2249,6 +2187,8 @@ void main() {
           final secondAttempt = Completer<void>();
           var subscribeAttempts = 0;
           final publication = MockRemoteTrackPublication<RemoteTrack>();
+          when(() => publication.subscribed).thenReturn(false);
+          when(() => publication.subscriptionAllowed).thenReturn(true);
           when(publication.subscribe).thenAnswer((_) {
             subscribeAttempts++;
             return switch (subscribeAttempts) {
@@ -2261,6 +2201,13 @@ void main() {
             'remote',
             'Remote',
             [publication],
+          );
+          when(() => participant.permissions).thenReturn(
+            const ParticipantPermissions(
+              canPublish: true,
+              canSubscribe: true,
+              canPublishData: true,
+            ),
           );
           final localParticipant = MockLocalParticipant();
           when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
@@ -2379,9 +2326,6 @@ void main() {
           ).called(1);
           clearInteractions(localParticipant);
 
-          controller
-            ..updateAdmittedMediaRecipients({'admitted', 'participant'})
-            ..updateAdmittedMediaRecipients({'admitted', 'participant'});
           verifyNever(
             () => localParticipant.setTrackSubscriptionPermissions(
               allParticipantsAllowed: any(named: 'allParticipantsAllowed'),
@@ -2406,174 +2350,176 @@ void main() {
         },
       );
 
-      test('keeper reconciles admitted participant connections only', () async {
-        const eventSlug = 'test-session';
-        const options = SessionOptions(
-          sessionSlug: eventSlug,
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-        const roomState = RoomState(
-          keeper: 'keeper',
-          nextSpeaker: Omittable(''),
-          currentSpeaker: Omittable(''),
-          status: RoomStatus.waitingRoom,
-          turnState: TurnState.idle,
-          sessionSlug: eventSlug,
-          statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-          talkingOrder: [],
-          version: 1,
-          roundNumber: 0,
-        );
-        var serverRoom = roomState;
-        var admissionRequests = 0;
-        final client = RecordingClient(
-          onRequest: (request) {
-            if (!request.path.endsWith('/state')) admissionRequests++;
-            return ApiResponse(
-              statusCode: 200,
-              body: jsonEncode(
-                request.path.endsWith('/state')
-                    ? serverRoom.toJson()
-                    : {
-                        'approval_required': true,
-                        'waiting': <Object>[],
-                        'permanently_declined': <Object>[],
-                        'admitted': ['keeper'],
-                        'capacity': 0,
-                      },
+      test(
+        'keeper reconciles participant connections only after permissions are granted',
+        () async {
+          const eventSlug = 'test-session';
+          const options = SessionOptions(
+            sessionSlug: eventSlug,
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: false,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+            speakerEnabled: true,
+          );
+          const roomState = RoomState(
+            keeper: 'keeper',
+            nextSpeaker: Omittable(''),
+            currentSpeaker: Omittable(''),
+            status: RoomStatus.waitingRoom,
+            turnState: TurnState.idle,
+            sessionSlug: eventSlug,
+            statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
+            talkingOrder: [],
+            version: 1,
+            roundNumber: 0,
+          );
+          var serverRoom = roomState;
+          var admissionRequests = 0;
+          final client = RecordingClient(
+            onRequest: (request) {
+              if (!request.path.endsWith('/state')) admissionRequests++;
+              return ApiResponse(
+                statusCode: 200,
+                body: jsonEncode(
+                  request.path.endsWith('/state')
+                      ? serverRoom.toJson()
+                      : {
+                          'approval_required': true,
+                          'waiting': <Object>[],
+                          'permanently_declined': <Object>[],
+                          'admitted': ['keeper'],
+                          'capacity': 0,
+                        },
+                ),
+              );
+            },
+          );
+          var reconcilePolls = 0;
+          final container = ProviderContainer(
+            overrides: [
+              apiServiceProvider.overrideWithValue(
+                ClientApi(ApiConfig(client: client)),
               ),
-            );
-          },
-        );
-        var reconcilePolls = 0;
-        final container = ProviderContainer(
-          overrides: [
-            apiServiceProvider.overrideWithValue(
-              ClientApi(ApiConfig(client: client)),
-            ),
-            authControllerProvider.overrideWith(
-              () => FakeAuthController(
-                AuthState.authenticated(
-                  user: UserSchema(
-                    email: 'keeper@example.com',
-                    slug: const Omittable('keeper'),
-                    name: const Omittable('Keeper'),
-                    profileAvatarType: ProfileAvatarTypeEnum.td,
-                    circleCount: 0,
-                    dateCreated: DateTime(2024),
+              authControllerProvider.overrideWith(
+                () => FakeAuthController(
+                  AuthState.authenticated(
+                    user: UserSchema(
+                      email: 'keeper@example.com',
+                      slug: const Omittable('keeper'),
+                      name: const Omittable('Keeper'),
+                      profileAvatarType: ProfileAvatarTypeEnum.td,
+                      circleCount: 0,
+                      dateCreated: DateTime(2024),
+                    ),
                   ),
                 ),
               ),
+              sessionProvider(
+                eventSlug,
+              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+              roomStateProvider(eventSlug).overrideWith((_) async => roomState),
+              roomStateProvider(eventSlug, attemptReconcile: true).overrideWith(
+                (_) async {
+                  reconcilePolls++;
+                  return roomState;
+                },
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+          final subscription = container.listen(
+            sessionControllerProvider(options),
+            (_, _) {},
+            fireImmediately: true,
+          );
+          addTearDown(subscription.close);
+          final controller = container.read(
+            sessionControllerProvider(options).notifier,
+          );
+          final localParticipant = MockLocalParticipant('keeper');
+          final admittedParticipant = _RemoteParticipantWithPublications(
+            'admitted',
+            'Admitted',
+            const [],
+          );
+          when(() => admittedParticipant.permissions).thenReturn(
+            const ParticipantPermissions(
+              canPublish: true,
+              canSubscribe: true,
+              canPublishData: true,
             ),
-            sessionProvider(
-              eventSlug,
-            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-            roomStateProvider(eventSlug).overrideWith((_) async => roomState),
-            roomStateProvider(eventSlug, attemptReconcile: true).overrideWith((
-              _,
-            ) async {
-              reconcilePolls++;
-              return roomState;
-            }),
-          ],
-        );
-        addTearDown(container.dispose);
-        final subscription = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(subscription.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final localParticipant = MockLocalParticipant('keeper');
-        final admittedParticipant = _RemoteParticipantWithPublications(
-          'admitted',
-          'Admitted',
-          const [],
-        );
-        when(() => admittedParticipant.permissions).thenReturn(
-          const ParticipantPermissions(
-            canPublish: true,
-            canSubscribe: true,
-            canPublishData: true,
-          ),
-        );
-        when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-        when(
-          () => localParticipant.setMicrophoneEnabled(
-            false,
-            audioCaptureOptions: any(named: 'audioCaptureOptions'),
-          ),
-        ).thenAnswer((_) async => null);
-        final room = _CountingRoom(
-          localParticipant,
-          remoteParticipantMap: {'admitted': admittedParticipant},
-        );
-        controller.applyRoomState(roomState);
+          );
+          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
+          when(
+            () => localParticipant.setMicrophoneEnabled(
+              false,
+              audioCaptureOptions: any(named: 'audioCaptureOptions'),
+            ),
+          ).thenAnswer((_) async => null);
+          final room = _CountingRoom(
+            localParticipant,
+            remoteParticipantMap: {'admitted': admittedParticipant},
+          );
+          controller.applyRoomState(roomState);
 
-        check(
-          await _activate(controller, room: room),
-        ).equals(SessionJoinResult.success);
-        await controller.admission.synchronized;
-        check(controller.admission.error).isNull();
-        await pumpEventQueue();
-        reconcilePolls = 0;
-        final initialRequests = admissionRequests;
-        serverRoom = roomState.copyWith(
-          version: 2,
-          currentSpeaker: const Omittable('keeper'),
-        );
-        controller.applyRoomState(serverRoom);
-        await pumpEventQueue();
-        await controller.admission.synchronized;
-        check(admissionRequests).equals(initialRequests);
+          check(
+            await _activate(controller, room: room),
+          ).equals(SessionJoinResult.success);
+          await controller.admission.synchronized;
+          check(controller.admission.error).isNull();
+          await pumpEventQueue();
+          reconcilePolls = 0;
+          final initialRequests = admissionRequests;
+          serverRoom = roomState.copyWith(
+            version: 2,
+            currentSpeaker: const Omittable('keeper'),
+          );
+          controller.applyRoomState(serverRoom);
+          await pumpEventQueue();
+          await controller.admission.synchronized;
+          check(admissionRequests).equals(initialRequests);
 
-        serverRoom = serverRoom.copyWith(
-          version: 3,
-          talkingOrder: ['admitted'],
-        );
-        controller.applyRoomState(serverRoom);
-        await pumpEventQueue();
-        await controller.admission.synchronized;
-        check(admissionRequests).equals(initialRequests);
+          serverRoom = serverRoom.copyWith(
+            version: 3,
+            talkingOrder: ['admitted'],
+          );
+          controller.applyRoomState(serverRoom);
+          await pumpEventQueue();
+          await controller.admission.synchronized;
+          check(admissionRequests).equals(initialRequests);
 
-        controller.updateAdmittedMediaRecipients({'keeper', 'admitted'});
-        await pumpEventQueue();
-        check(reconcilePolls).equals(1);
+          final pendingParticipant = MockRemoteParticipant(
+            'pending',
+            'Pending',
+          );
+          when(
+            () => pendingParticipant.permissions,
+          ).thenReturn(const ParticipantPermissions());
+          await room.listener.trigger(
+            ParticipantConnectedEvent(participant: pendingParticipant),
+          );
+          await pumpEventQueue();
+          check(reconcilePolls).equals(0);
 
-        final pendingParticipant = MockRemoteParticipant('pending', 'Pending');
-        when(
-          () => pendingParticipant.permissions,
-        ).thenReturn(const ParticipantPermissions());
-        await room.listener.trigger(
-          ParticipantConnectedEvent(participant: pendingParticipant),
-        );
-        await pumpEventQueue();
-        check(reconcilePolls).equals(1);
-
-        final connectedParticipant = MockRemoteParticipant(
-          'admitted',
-          'Admitted',
-        );
-        when(() => connectedParticipant.permissions).thenReturn(
-          const ParticipantPermissions(
-            canPublish: true,
-            canSubscribe: true,
-            canPublishData: true,
-          ),
-        );
-        await room.listener.trigger(
-          ParticipantConnectedEvent(participant: connectedParticipant),
-        );
-        await pumpEventQueue();
-        check(reconcilePolls).equals(2);
-      });
+          final connectedParticipant = MockRemoteParticipant(
+            'admitted',
+            'Admitted',
+          );
+          when(() => connectedParticipant.permissions).thenReturn(
+            const ParticipantPermissions(
+              canPublish: true,
+              canSubscribe: true,
+              canPublishData: true,
+            ),
+          );
+          await room.listener.trigger(
+            ParticipantConnectedEvent(participant: connectedParticipant),
+          );
+          await pumpEventQueue();
+          check(reconcilePolls).equals(1);
+        },
+      );
 
       test(
         'joining an already connected session releases only the newly supplied media',

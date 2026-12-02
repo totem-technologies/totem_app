@@ -290,7 +290,6 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     return SessionNavigatorScope(
       navigatorKey: _roomNavigatorKey,
       child: SessionAdmissionOverlay(
-        sessionSlug: widget.sessionSlug,
         child: SessionKeyboardShortcuts(
           navigatorKey: _roomNavigatorKey,
           onEscape: () =>

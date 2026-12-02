@@ -127,7 +127,7 @@ class SessionController extends _$SessionController {
   late SessionTransportFactory _transportFactory;
   LocalMedia get localMedia => _transportFactory.localMedia;
   RoomMedia get roomMedia => _transportFactory.roomMedia;
-  Set<String>? _admittedMediaRecipients;
+
   SessionTransport? _permissionsTransport;
 
   JoinMediaOwner get _joinMediaOwner => runtime.media;
@@ -221,13 +221,9 @@ class SessionController extends _$SessionController {
   void addSessionChatMessage(SessionChatMessage message) => chat.add(message);
 
   Set<String>? _sessionDataRecipients() {
-    final transport = _transport;
-    if (transport == null) return null;
-    return transport.participants
-        .where(
-          (participant) =>
-              !participant.isLocal && participant.hasSessionPermissions,
-        )
+    if (_transport == null) return null;
+    return state.participants.participants
+        .where((participant) => !participant.isLocal)
         .map((participant) => participant.identity)
         .toSet();
   }
@@ -238,24 +234,6 @@ class SessionController extends _$SessionController {
 
   void applyRoomState(RoomState roomState) {
     _updateRoomState(roomState);
-  }
-
-  /// Updates the admitted roster used to reconcile participant connections.
-  ///
-  /// Media subscription permissions remain open; LiveKit denies waiting
-  /// participants subscription permission until the server admits them.
-  void updateAdmittedMediaRecipients(Set<String> identities) {
-    final newlyAdmitted = identities.difference(_admittedMediaRecipients ?? {});
-    _admittedMediaRecipients = Set.unmodifiable(identities);
-
-    final remoteParticipants = _transport?.participants
-        .where((p) => !p.isLocal && p.hasSessionPermissions)
-        .map((p) => p.identity)
-        .toSet();
-    if (remoteParticipants != null &&
-        newlyAdmitted.any(remoteParticipants.contains)) {
-      _attemptReconcile();
-    }
   }
 
   Future<void> disconnectFromRoom() => leave();
@@ -631,7 +609,6 @@ class SessionController extends _$SessionController {
   }
 
   bool _isMediaRecipientOrKeeper(String identity) =>
-      _admittedMediaRecipients?.contains(identity) == true ||
       identity == state.roomState.keeper ||
       _transport?.participants.any(
             (participant) =>
@@ -864,53 +841,6 @@ class SessionController extends _$SessionController {
     return applied;
   }
 
-  /// Joins again from the room's error screen.
-  ///
-  /// [join] leaves a failed attempt in the connecting state, which the room
-  /// renders as an endless loading screen. A failed rejoin is torn down and
-  /// reported instead, so the error screen comes back with its cause.
-  Future<void> rejoin() async {
-    if (runtime.isLeaving) return;
-    // A fatal failure parks the runtime until it is reset.
-    if (runtime.phase == SessionRuntimePhase.terminalFailure ||
-        state.connectionState == RoomConnectionState.error) {
-      await resetAfterFailedJoin();
-      if (!ref.mounted || runtime.isLeaving) return;
-    }
-    final result = await join();
-    if (result == SessionJoinResult.success ||
-        !ref.mounted ||
-        runtime.isLeaving) {
-      return;
-    }
-    // Fatal failures already moved the session into its error state.
-    if (state.connectionState == RoomConnectionState.error) return;
-    // Only a failure of this attempt is reported; a leave or a newer join
-    // superseded it otherwise.
-    if (runtime.phase != SessionRuntimePhase.recoverableFailure &&
-        runtime.phase != SessionRuntimePhase.terminalFailure) {
-      return;
-    }
-
-    final cause = lastJoinFailure;
-    if (!await resetAfterFailedJoin()) return;
-    _dispatch(
-      const ConnectionChanged(
-        RoomConnectionState.disconnected,
-        SessionPhase.disconnected,
-      ),
-    );
-    _dispatch(
-      SessionErrorChanged(
-        cause is SessionTransportFailure
-            ? compatibility.legacyCompatibleError(cause)
-            : compatibility.legacyDisconnectError(
-                SessionTransportDisconnectReason.joinFailure,
-              ),
-      ),
-    );
-  }
-
   Future<void> leave() {
     final owner = runtime;
     if (owner.leaving case final pending?) return pending;
@@ -955,7 +885,6 @@ class SessionController extends _$SessionController {
     if (!identical(runtime, owner)) return;
     logger.d('Disposing SessionService and closing connections.');
 
-    _admittedMediaRecipients = null;
     _permissionsTransport = null;
 
     if (ref.mounted && identical(runtime, owner)) {
@@ -1149,6 +1078,7 @@ class SessionController extends _$SessionController {
     switch (event) {
       case TransportMetadataChanged():
         _updateRoomState();
+        _updateParticipantsList();
       case TransportConnectionChanged(
         :final state,
         :final reason,
@@ -1193,8 +1123,10 @@ class SessionController extends _$SessionController {
           default:
             break;
         }
-      case TransportPacketReceived():
-        break;
+      case TransportPacketReceived(:final packet):
+        if (packet.topic == SessionCommunicationTopics.admission.topic) {
+          _updateParticipantsList();
+        }
       case TransportParticipantChanged(:final participant, :final present):
         if (present) {
           _onParticipantConnected(participant);

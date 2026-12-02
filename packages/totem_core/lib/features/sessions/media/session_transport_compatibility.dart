@@ -31,6 +31,20 @@ sdk.VideoPublishOptions videoPublishOptionsForPlatform({
   videoCodec: (isWeb || isWasm) ? 'h264' : 'h265',
   backupVideoCodec: const sdk.BackupVideoCodec(codec: 'h264'),
 );
+sdk.ConnectOptions sessionConnectOptions({required bool autoSubscribe}) =>
+    sdk.ConnectOptions(
+      autoSubscribe: autoSubscribe,
+      timeouts: defaultTargetPlatform == TargetPlatform.iOS
+          ? const sdk.Timeouts(
+              connection: Duration(seconds: 30),
+              debounce: Duration(milliseconds: 20),
+              publish: Duration(seconds: 10),
+              subscribe: Duration(seconds: 10),
+              peerConnection: Duration(seconds: 10),
+              iceRestart: Duration(seconds: 10),
+            )
+          : (const sdk.ConnectOptions()).timeouts,
+    );
 sdk.RoomOptions sessionRoomOptions({
   required sdk.CameraCaptureOptions cameraOptions,
   required bool speakerEnabled,

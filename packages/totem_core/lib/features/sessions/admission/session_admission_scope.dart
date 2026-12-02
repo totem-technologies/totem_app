@@ -6,8 +6,6 @@ import 'package:totem_core/core/api/api_client/api_client.dart'
 class SessionAdmissionScope extends InheritedWidget {
   const SessionAdmissionScope({
     required this.requests,
-
-    required this.enabled,
     required this.busy,
     required this.onDecision,
     required this.onDeclinePermanently,
@@ -22,7 +20,6 @@ class SessionAdmissionScope extends InheritedWidget {
 
   final List<AdmissionEntry> requests;
 
-  final bool enabled;
   final bool busy;
   final VoidCallback? onRetry;
   final VoidCallback? onRefresh;

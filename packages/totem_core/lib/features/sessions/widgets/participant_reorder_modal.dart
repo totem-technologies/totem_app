@@ -64,14 +64,10 @@ class _ParticipantReorderWidgetState
     final visibleParticipants = ref.watch(sessionParticipantsProvider);
     if (sessionState == null) return const SizedBox.shrink();
 
-    final admitted = ref.watch(admittedSessionParticipantIdentitiesProvider);
     final session = ref.watch(currentSessionProvider);
-    final recipients = session?.admission.serverDataRecipients;
     final visibleIdentities = _visibleIdentities(
-      visibleParticipants: visibleParticipants,
       connectedParticipants: session?.transport?.participants ?? const [],
       talkingOrder: sessionState.talkingOrder,
-      admitted: admitted,
     );
     _syncOrder(
       visibleIdentities,
@@ -89,13 +85,6 @@ class _ParticipantReorderWidgetState
       return const Center(child: Text('No participants to reorder'));
     }
 
-    final canSave = _rosterReady(
-      recipients,
-      sessionState.connected.map((participant) => participant.identity),
-      sessionState.talkingOrder.where(visibleIdentities.contains),
-      visibleIdentities,
-      keeperSlug,
-    );
     final viewportKind = ViewportResolver.getViewportKind(context);
 
     return PopScope(
@@ -298,7 +287,7 @@ class _ParticipantReorderWidgetState
                                 Expanded(
                                   child: ElevatedButton(
                                     style: SessionButtonStyle.filled(),
-                                    onPressed: _loading || !canSave
+                                    onPressed: _loading
                                         ? null
                                         : () async {
                                             setState(() => _loading = true);
@@ -316,14 +305,8 @@ class _ParticipantReorderWidgetState
                                               setState(() => _loading = false);
                                               return;
                                             }
-                                            final admitted = ref.read(
-                                              admittedSessionParticipantIdentitiesProvider,
-                                            );
                                             final latestIdentities =
                                                 _visibleIdentities(
-                                                  visibleParticipants: ref.read(
-                                                    sessionParticipantsProvider,
-                                                  ),
                                                   connectedParticipants:
                                                       session
                                                           .transport
@@ -332,29 +315,7 @@ class _ParticipantReorderWidgetState
                                                   talkingOrder: latestState
                                                       .roomState
                                                       .talkingOrder,
-                                                  admitted: admitted,
                                                 );
-                                            if (!_rosterReady(
-                                              session
-                                                  .admission
-                                                  .serverDataRecipients,
-                                              latestState
-                                                  .participants
-                                                  .participants
-                                                  .map(
-                                                    (participant) =>
-                                                        participant.identity,
-                                                  ),
-                                              latestState.roomState.talkingOrder
-                                                  .where(
-                                                    latestIdentities.contains,
-                                                  ),
-                                              latestIdentities,
-                                              latestState.roomState.keeper,
-                                            )) {
-                                              setState(() => _loading = false);
-                                              return;
-                                            }
                                             _syncOrder(
                                               latestIdentities,
                                               latestState
@@ -413,40 +374,17 @@ class _ParticipantReorderWidgetState
   }
 
   Set<String> _visibleIdentities({
-    required Iterable<ParticipantInfo> visibleParticipants,
     required Iterable<ParticipantInfo> connectedParticipants,
     required Iterable<String> talkingOrder,
-    required Set<String> admitted,
   }) {
     final connected = {
       for (final participant in connectedParticipants)
         participant.identity: participant,
     };
-    return {
-      ...visibleParticipants.map((participant) => participant.identity),
-      ...talkingOrder.where((identity) {
-        if (!admitted.contains(identity)) return false;
-        final participant = connected[identity];
-        return participant == null || participant.hasSessionPermissions;
-      }),
-    };
-  }
-
-  bool _rosterReady(
-    Set<String>? recipients,
-    Iterable<String> connected,
-    Iterable<String> talkingOrder,
-    Set<String> visible,
-    String keeper,
-  ) {
-    if (recipients == null) return false;
-    final expected = {...connected, ...talkingOrder}
-        .where(
-          (identity) => identity == keeper || recipients.contains(identity),
-        )
-        .toSet();
-    return expected.contains(keeper) &&
-        const SetEquality<String>().equals(expected, visible);
+    return talkingOrder.where((identity) {
+      final participant = connected[identity];
+      return participant == null || participant.hasSessionPermissions;
+    }).toSet();
   }
 
   void _syncOrder(

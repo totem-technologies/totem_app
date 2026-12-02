@@ -212,72 +212,14 @@ RoomScreen? resolveCurrentScreen(Ref ref) {
   }
 }
 
-/// Read-only presentation projection of the session admission roster.
-///
-/// Before a client receives a roster, only the room state's keeper is visible.
-/// The Keeper remains visible while authoritative recovery is unavailable.
-@Riverpod(
-  keepAlive: true,
-  dependencies: [sessionScope, keeperIdentity, currentSession],
-)
-class AdmittedSessionParticipantIdentities
-    extends _$AdmittedSessionParticipantIdentities {
-  @override
-  Set<String> build() {
-    ref.watch(sessionScopeProvider);
-    final keeperIdentity = ref.watch(keeperIdentityProvider);
-    final candidate = ref.watch(currentSessionProvider)?.admission;
-    final service = candidate?.mounted == true ? candidate : null;
-    void changed() {
-      if (ref.mounted) {
-        state = _withKeeper(service?.admittedIdentities ?? const []);
-      }
-    }
-
-    service?.addListener(changed);
-    ref.onDispose(() => service?.removeListener(changed));
-    return Set.unmodifiable({?keeperIdentity, ...?service?.admittedIdentities});
-  }
-
-  @visibleForTesting
-  void update(Iterable<String> identities) {
-    state = _withKeeper(identities);
-  }
-
-  Set<String> _withKeeper(Iterable<String> identities) {
-    final keeperIdentity = ref.read(keeperIdentityProvider);
-    return Set.unmodifiable({?keeperIdentity, ...identities});
-  }
-}
-
-/// Filters participant presentation against the room-scoped admitted roster.
-/// RoomState itself remains authoritative and unchanged.
-@Riverpod(
-  dependencies: [currentSessionState, AdmittedSessionParticipantIdentities],
-)
-SessionParticipantLayout visibleSessionParticipantLayout(Ref ref) {
-  final layout = ref.watch(
-    currentSessionStateProvider.select(sessionParticipantLayout),
-  );
-  final admitted = ref.watch(admittedSessionParticipantIdentitiesProvider);
-  final isAdmitted = admitted.contains;
-  return (
-    participants: layout.participants
-        .where((participant) => isAdmitted(participant.identity))
-        .toList(),
-    talkingOrder: layout.talkingOrder.where(isAdmitted).toList(),
-    speakingNow: isAdmitted(layout.speakingNow) ? layout.speakingNow : '',
-    nextSpeaker: switch (layout.nextSpeaker) {
-      final identity? when isAdmitted(identity) => identity,
-      _ => null,
-    },
-  );
-}
-
 /// The list of participants shown in the session.
-@Riverpod(dependencies: [visibleSessionParticipantLayout])
+@Riverpod(dependencies: [currentSessionState])
 List<ParticipantInfo> sessionParticipants(Ref ref) {
-  return ref.watch(visibleSessionParticipantLayoutProvider).participants;
+  return ref.watch(
+    currentSessionStateProvider.select(
+      (state) => state?.participants.participants ?? const <ParticipantInfo>[],
+    ),
+  );
 }
 
 /// The local participant, once connected.
@@ -600,14 +542,20 @@ String? keeperIdentity(Ref ref) {
   );
 }
 
-@Riverpod(dependencies: [visibleSessionParticipantLayout])
+@Riverpod(dependencies: [currentSessionState])
 String speakingNowIdentity(Ref ref) {
-  return ref.watch(visibleSessionParticipantLayoutProvider).speakingNow;
+  return ref.watch(
+    currentSessionStateProvider.select((state) => state?.speakingNow ?? ''),
+  );
 }
 
-@Riverpod(dependencies: [visibleSessionParticipantLayout])
+@Riverpod(dependencies: [currentSessionState])
 String? nextSpeakerIdentity(Ref ref) {
-  return ref.watch(visibleSessionParticipantLayoutProvider).nextSpeaker;
+  return ref.watch(
+    currentSessionStateProvider.select(
+      (state) => state?.roomState.nextSpeaker.value,
+    ),
+  );
 }
 
 /// Whether the keeper participant is currently present in the room.
@@ -621,27 +569,29 @@ bool hasKeeper(Ref ref) {
 @Riverpod(
   dependencies: [
     currentSessionState,
-    visibleSessionParticipantLayout,
+    sessionParticipants,
+    speakingNowIdentity,
     keeperIdentity,
   ],
 )
 ParticipantInfo? featuredParticipant(Ref ref) {
-  final layout = ref.watch(visibleSessionParticipantLayoutProvider);
+  final participants = ref.watch(sessionParticipantsProvider);
+  final speakingNow = ref.watch(speakingNowIdentityProvider);
   final roomStatus = ref.watch(
     currentSessionStateProvider.select((state) => state?.roomState.status),
   );
   final keeper = ref.watch(keeperIdentityProvider);
-  final hasVisibleKeeper = layout.participants.any(
+  final hasVisibleKeeper = participants.any(
     (participant) => participant.identity == keeper,
   );
-  if (layout.participants.isEmpty ||
+  if (participants.isEmpty ||
       (roomStatus == RoomStatus.waitingRoom && !hasVisibleKeeper)) {
     return null;
   }
-  return layout.participants.firstWhereOrNull(
-        (participant) => participant.identity == layout.speakingNow,
+  return participants.firstWhereOrNull(
+        (participant) => participant.identity == speakingNow,
       ) ??
-      layout.participants.firstWhereOrNull(
+      participants.firstWhereOrNull(
         (participant) => participant.identity == keeper,
       );
 }
@@ -665,12 +615,12 @@ DateTime? featuredTurnStartTime(Ref ref) {
 }
 
 /// Participant expected to speak next.
-@Riverpod(dependencies: [visibleSessionParticipantLayout])
+@Riverpod(dependencies: [sessionParticipants, nextSpeakerIdentity])
 ParticipantInfo? speakingNextParticipant(Ref ref) {
-  final layout = ref.watch(visibleSessionParticipantLayoutProvider);
-  final nextSpeaker = layout.nextSpeaker;
+  final participants = ref.watch(sessionParticipantsProvider);
+  final nextSpeaker = ref.watch(nextSpeakerIdentityProvider);
   if (nextSpeaker == null) return null;
-  return layout.participants.firstWhereOrNull(
+  return participants.firstWhereOrNull(
     (participant) => participant.identity == nextSpeaker,
   );
 }
