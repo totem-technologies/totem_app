@@ -280,6 +280,11 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
         ? (_lastDocked ?? shouldDockSessionChat(context))
         : shouldDockSessionChat(context);
     ref.listen(sessionPresentationProvider, (previous, next) {
+      if (next.panel == SessionPanel.admission &&
+          previous?.panel != SessionPanel.admission &&
+          ref.read(isCurrentUserKeeperProvider)) {
+        session.admission.sync();
+      }
       _schedulePresentationSync();
     });
     if (_lastDocked != dockChatSlot) {

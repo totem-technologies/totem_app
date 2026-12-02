@@ -138,6 +138,12 @@ abstract interface class SessionTransport {
   Future<void> dispose();
 }
 
+extension SessionTransportAdmissionAccess on SessionTransport {
+  bool get hasLocalAdmissionAccess =>
+      connectionState == SessionTransportConnectionState.connected &&
+      participants.any((p) => p.isLocal && p.hasAdmissionAccess);
+}
+
 extension SessionTransportMessageTargets on SessionTransport {
   List<String> get messageDestinationIdentities => [
     for (final participant in participants)

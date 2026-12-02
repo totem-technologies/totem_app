@@ -1,5 +1,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -202,6 +204,30 @@ void main() {
         () => participant.publishAudioTrack(track),
       ]);
     });
+
+    test(
+      'permission loss while muting preview audio prevents publication',
+      () async {
+        final track = MockLocalAudioTrack();
+        final started = Completer<void>();
+        final muted = Completer<bool>();
+        when(() => track.mute(stopOnMute: false)).thenAnswer((_) {
+          started.complete();
+          return muted.future;
+        });
+        var allowed = true;
+        final published = media.publishJoinMicrophone(
+          track,
+          muted: true,
+          canPublish: () => allowed,
+        );
+        await started.future;
+        allowed = false;
+        muted.complete(true);
+        check(await published).isFalse();
+        verifyNever(() => participant.publishAudioTrack(track));
+      },
+    );
 
     test('a join publish after release reports it did not publish', () async {
       when(participant.unpublishAllTracks).thenAnswer((_) async {});

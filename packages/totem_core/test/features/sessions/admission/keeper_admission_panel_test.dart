@@ -14,6 +14,51 @@ AdmissionEntry _entry(String id, String name) => AdmissionEntry(
 );
 
 void main() {
+  testWidgets('Retry recovers an initially failed admission snapshot', (
+    tester,
+  ) async {
+    var retryCount = 0;
+    var requests = <AdmissionEntry>[];
+    Object? error = StateError('snapshot failed');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => KeeperAdmissionPanel(
+              requests: requests,
+              onDecision: (_, _) async {},
+              onAdmitAll: () async {},
+              onClose: () {},
+              busy: false,
+              desktop: true,
+              error: error,
+              onRetry: () {
+                retryCount++;
+                setState(() {
+                  requests = [_entry('recovered', 'Alice')];
+                  error = null;
+                });
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    check(find.text('Retry').evaluate()).isNotEmpty();
+    check(find.text('Alice').evaluate()).isEmpty();
+
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+
+    check(retryCount).equals(1);
+    check(find.text('Alice').evaluate()).isNotEmpty();
+    check(find.text('Retry').evaluate()).isEmpty();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Keeper can decide on a request or admit the full queue', (
     tester,
   ) async {

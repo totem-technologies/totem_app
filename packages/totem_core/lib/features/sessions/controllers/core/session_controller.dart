@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart' hide listEquals;
-import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
@@ -133,7 +132,7 @@ class SessionController extends _$SessionController {
 
   /// What made the latest join or activation fail, if it failed with an
   /// error. Cleared when a new attempt starts, so the pre-join screen can
-  /// explain a failure that [join] only reports as a [SessionJoinResult].
+  /// explain a failure that adoption only reports as a [SessionJoinResult].
   /// Falls back to what the runtime caught outside the join operation.
   Object? get lastJoinFailure => _lastJoinFailure ?? _runtime?.lastFailure;
   Object? _lastJoinFailure;
@@ -271,7 +270,6 @@ class SessionController extends _$SessionController {
     });
     late final SessionRuntime ownedRuntime;
     _runtime = ownedRuntime = SessionRuntime(
-      factory: _transportFactory,
       previousEntryCleanup: previousEntryCleanup,
       onEvent: _onTransportEvent,
       onCancel: () {
@@ -341,8 +339,18 @@ class SessionController extends _$SessionController {
       }
     });
 
+    ref.listen(authControllerProvider.select((auth) => auth.user?.slug.value), (
+      _,
+      _,
+    ) {
+      runtime.admission?.sync();
+    });
     ref.listen(sessionProvider(options.sessionSlug), (_, next) {
-      next.whenData((event) => session = event);
+      next.whenData((event) {
+        final changed = session?.ended != event.ended;
+        session = event;
+        if (changed) runtime.admission?.sync();
+      });
     }, fireImmediately: true);
 
     ref.onDispose(() {
@@ -458,10 +466,6 @@ class SessionController extends _$SessionController {
       ),
     );
     _cleanUpInBackground('Failed to clean up disconnected session');
-  }
-
-  void _onError(SessionTransportFailure error) {
-    _dispatch(SessionErrorChanged(compatibility.legacyCompatibleError(error)));
   }
 
   /// Mirrors the transport's reconnect attempts into state so the room can
@@ -601,9 +605,41 @@ class SessionController extends _$SessionController {
     }
   }
 
+  void _observeAdmission(
+    SessionAttempt attempt,
+    ParticipantAdmission admission,
+  ) {
+    runtime.participantAdmission = admission;
+    admission.onResume = () => runtime.admission?.sync();
+    admission.listenForAccessLoss((view) {
+      if (!ref.mounted ||
+          !attempt.isCurrent ||
+          !identical(_runtime?.participantAdmission, admission)) {
+        return;
+      }
+      if (view.state == AdmissionViewState.closed) {
+        unawaited(_onSessionEnd());
+        return;
+      }
+      if (!state.removed) {
+        markParticipantRemoved(
+          view.reason.value == 'banned'
+              ? RemoveReason.ban
+              : RemoveReason.remove,
+        );
+      }
+      // leave() already reports teardown failures.
+      unawaited(leave().catchError((Object _, StackTrace _) {}));
+    });
+  }
+
   bool get _canPublishInitialMedia =>
       ref.mounted &&
       state.roomState.status != RoomStatus.ended &&
+      switch (runtime.participantAdmission) {
+        final admission? => admission.status == AdmissionStatus.approved,
+        null => _transport?.hasLocalAdmissionAccess == true,
+      } &&
       switch (state.connectionState) {
         RoomConnectionState.connecting || RoomConnectionState.connected => true,
         _ => false,
@@ -637,18 +673,17 @@ class SessionController extends _$SessionController {
     return true;
   }
 
-  Future<SessionJoinResult> _publishInitialMedia(
-    SessionJoinMedia? joinMedia,
-    SessionAttempt attempt,
-  ) async {
+  Future<SessionJoinResult> _publishInitialMedia(SessionAttempt attempt) async {
     final connection = _transport!;
     final initialCameraTrack = compatibility.cameraTrack(_joinMediaOwner);
     final initialMicrophoneTrack = compatibility.microphoneTrack(
       _joinMediaOwner,
     );
 
+    bool canPublish() => attempt.isCurrent && _canPublishInitialMedia;
+
     try {
-      if (!attempt.isCurrent || !_canPublishInitialMedia) {
+      if (!canPublish()) {
         return SessionJoinResult.retryableFailure;
       }
       if (options.cameraEnabled) {
@@ -658,16 +693,17 @@ class SessionController extends _$SessionController {
             connection,
             initialCameraTrack,
             defaultVideoPublishOptions,
+            canPublish: canPublish,
           ),
         );
-        if (!accepted || !ref.mounted || !attempt.isCurrent) {
+        if (!accepted || !canPublish()) {
           return SessionJoinResult.retryableFailure;
         }
       } else if (initialCameraTrack != null) {
         await _joinMediaOwner.disposeTrack(initialCameraTrack);
       }
 
-      if (!attempt.isCurrent || !_canPublishInitialMedia) {
+      if (!canPublish()) {
         return SessionJoinResult.retryableFailure;
       }
       if (initialMicrophoneTrack != null || options.microphoneEnabled) {
@@ -677,18 +713,19 @@ class SessionController extends _$SessionController {
             connection,
             initialMicrophoneTrack,
             muted: !shouldEnableMicrophone(),
+            canPublish: canPublish,
           ),
         );
-        if (!accepted || !ref.mounted || !attempt.isCurrent) {
+        if (!accepted || !canPublish()) {
           return SessionJoinResult.retryableFailure;
         }
       }
 
-      if (!attempt.isCurrent || !_canPublishInitialMedia) {
+      if (!canPublish()) {
         return SessionJoinResult.retryableFailure;
       }
       await _applyJoinMediaState();
-      if (!ref.mounted || !attempt.isCurrent) {
+      if (!canPublish()) {
         return SessionJoinResult.retryableFailure;
       }
 
@@ -699,94 +736,6 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Error publishing initial session media',
-      );
-      return SessionJoinResult.retryableFailure;
-    }
-  }
-
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) {
-    _lastJoinFailure = null;
-    return runtime.join(
-      media: joinMedia,
-      operation: (attempt) => _join(attempt, joinMedia),
-    );
-  }
-
-  Future<SessionJoinResult> _join(
-    SessionAttempt attempt,
-    SessionJoinMedia? joinMedia,
-  ) async {
-    _dispatch(
-      const ConnectionChanged(
-        RoomConnectionState.connecting,
-        SessionPhase.connecting,
-      ),
-    );
-
-    try {
-      final repository = SessionRepository(ref);
-      final response = await ref.refresh(
-        sessionTokenProvider(options.sessionSlug).future,
-      );
-      attempt.requireCurrent();
-      await initializeConnection(
-        attempt: attempt,
-        roomOptions: sessionRoomOptions(
-          cameraOptions: options.cameraOptions,
-          speakerEnabled: options.speakerEnabled,
-        ),
-        url: AppConfig.instance.liveKitUrl,
-        token: response.token,
-      );
-      if (!ref.mounted ||
-          !attempt.isCurrent ||
-          !await _initializeSessionInfrastructure()) {
-        return SessionJoinResult.retryableFailure;
-      }
-
-      attempt.requireCurrent();
-      final connection = _transport!;
-      await connection.connect(AppConfig.instance.liveKitUrl, response.token);
-      if (!ref.mounted || !attempt.isCurrent) {
-        return SessionJoinResult.retryableFailure;
-      }
-
-      final admission = runtime.participantAdmission = ParticipantAdmission(
-        transport: connection,
-        view: response.admission,
-        load: () => repository.getMyAdmission(options.sessionSlug),
-        synchronize: () => repository.syncAdmission(options.sessionSlug),
-        onResume: () => runtime.admission?.sync(),
-      );
-      final status = await admission.start();
-      attempt.requireCurrent();
-      if (status != AdmissionStatus.approved) {
-        throw StateError('Admission ended: $status');
-      }
-      return await _activateConnected(attempt, joinMedia);
-    } on SessionTransportFailure catch (error, stackTrace) {
-      _lastJoinFailure = error;
-      ErrorHandler.logError(
-        error,
-        stackTrace: stackTrace,
-        message: 'Session transport connection failed',
-      );
-      if (error.connectionFailure ==
-              SessionTransportConnectionFailure.timeout ||
-          error.kind == SessionTransportFailureKind.mediaConnection) {
-        return SessionJoinResult.retryableFailure;
-      }
-      if (error.kind == SessionTransportFailureKind.unexpected) {
-        return SessionJoinResult.retryableFailure;
-      }
-      if (attempt.isCurrent) _onError(error);
-      return SessionJoinResult.fatalFailure;
-    } catch (error, stackTrace) {
-      _lastJoinFailure = error;
-      ErrorHandler.logError(
-        error,
-        stackTrace: stackTrace,
-        message: 'Unexpected error occurred',
       );
       return SessionJoinResult.retryableFailure;
     }
@@ -817,53 +766,6 @@ class SessionController extends _$SessionController {
       );
     }
     return applied;
-  }
-
-  /// Joins again from the room's error screen.
-  ///
-  /// [join] leaves a failed attempt in the connecting state, which the room
-  /// renders as an endless loading screen. A failed rejoin is torn down and
-  /// reported instead, so the error screen comes back with its cause.
-  Future<void> rejoin() async {
-    if (runtime.isLeaving) return;
-    // A fatal failure parks the runtime until it is reset.
-    if (runtime.phase == SessionRuntimePhase.terminalFailure ||
-        state.connectionState == RoomConnectionState.error) {
-      await resetAfterFailedJoin();
-      if (!ref.mounted || runtime.isLeaving) return;
-    }
-    final result = await join();
-    if (result == SessionJoinResult.success ||
-        !ref.mounted ||
-        runtime.isLeaving) {
-      return;
-    }
-    // Fatal failures already moved the session into its error state.
-    if (state.connectionState == RoomConnectionState.error) return;
-    // Only a failure of this attempt is reported; a leave or a newer join
-    // superseded it otherwise.
-    if (runtime.phase != SessionRuntimePhase.recoverableFailure &&
-        runtime.phase != SessionRuntimePhase.terminalFailure) {
-      return;
-    }
-
-    final cause = lastJoinFailure;
-    if (!await resetAfterFailedJoin()) return;
-    _dispatch(
-      const ConnectionChanged(
-        RoomConnectionState.disconnected,
-        SessionPhase.disconnected,
-      ),
-    );
-    _dispatch(
-      SessionErrorChanged(
-        cause is SessionTransportFailure
-            ? compatibility.legacyCompatibleError(cause)
-            : compatibility.legacyDisconnectError(
-                SessionTransportDisconnectReason.joinFailure,
-              ),
-      ),
-    );
   }
 
   Future<void> leave() {
@@ -931,20 +833,21 @@ class SessionController extends _$SessionController {
     }
   }
 
+  @visibleForTesting
   Future<SessionJoinResult> activateConnectedRoom({
     required compatibility.LegacySessionRoom room,
     SessionJoinMedia? joinMedia,
   }) {
     _lastJoinFailure = null;
-    if (identical(this.room, room) && runtime.isJoining) {
-      return join(joinMedia: joinMedia);
-    }
-    // A reconnecting room is still this session's live room; offering it
-    // again would disconnect it.
     if (identical(this.room, room) &&
-        (runtime.phase == SessionRuntimePhase.connected ||
+        (runtime.isJoining ||
+            runtime.phase == SessionRuntimePhase.connected ||
             runtime.phase == SessionRuntimePhase.reconnecting)) {
-      return join(joinMedia: joinMedia);
+      // A duplicate offer must not dispose or reconnect the owned room.
+      return runtime.join(
+        media: joinMedia,
+        operation: (_) async => SessionJoinResult.retryableFailure,
+      );
     }
     // The offer checks connectivity before ownership can be accepted.
     try {
@@ -974,50 +877,48 @@ class SessionController extends _$SessionController {
     ConnectedSessionLease lease, {
     SessionJoinMedia? joinMedia,
     ParticipantAdmission? participantAdmission,
-  }) => runtime
-      .join(
-        media: joinMedia,
-        offer: lease,
-        operation: (attempt) async {
-          if (participantAdmission != null) {
-            runtime.participantAdmission = participantAdmission;
-            participantAdmission.onResume = () => runtime.admission?.sync();
+  }) {
+    _lastJoinFailure = null;
+    return runtime
+        .join(
+          media: joinMedia,
+          offer: lease,
+          operation: (attempt) async {
+            if (participantAdmission != null) {
+              _observeAdmission(attempt, participantAdmission);
+              if (!attempt.isCurrent) return SessionJoinResult.retryableFailure;
+            }
+            _dispatch(
+              const ConnectionChanged(
+                RoomConnectionState.connecting,
+                SessionPhase.connecting,
+              ),
+            );
+            if (!await _initializeSessionInfrastructure()) {
+              return SessionJoinResult.retryableFailure;
+            }
+            return await _activateConnected(attempt);
+          },
+        )
+        .whenComplete(() {
+          if (!identical(
+            _runtime?.participantAdmission,
+            participantAdmission,
+          )) {
+            participantAdmission?.dispose();
           }
-          _dispatch(
-            const ConnectionChanged(
-              RoomConnectionState.connecting,
-              SessionPhase.connecting,
-            ),
-          );
-          if (!await _initializeSessionInfrastructure()) {
-            return SessionJoinResult.retryableFailure;
-          }
-          return await _activateConnected(attempt, joinMedia);
-        },
-      )
-      .whenComplete(() {
-        if (!identical(_runtime?.participantAdmission, participantAdmission)) {
-          participantAdmission?.dispose();
-        }
-      });
+        });
+  }
 
-  Future<SessionJoinResult> _activateConnected(
-    SessionAttempt attempt,
-    SessionJoinMedia? joinMedia,
-  ) async {
-    final admission = runtime.participantAdmission;
+  Future<SessionJoinResult> _activateConnected(SessionAttempt attempt) async {
     if (!attempt.isCurrent ||
-        (admission != null && admission.status != AdmissionStatus.approved) ||
-        _transport?.connectionState !=
-            SessionTransportConnectionState.connected ||
+        !_canPublishInitialMedia ||
         !localMedia.isAvailable) {
       return SessionJoinResult.retryableFailure;
     }
     _onConnected();
-    final result = await _publishInitialMedia(joinMedia, attempt);
-    if (!attempt.isCurrent ||
-        _transport?.connectionState !=
-            SessionTransportConnectionState.connected) {
+    final result = await _publishInitialMedia(attempt);
+    if (!attempt.isCurrent || !_canPublishInitialMedia) {
       return SessionJoinResult.retryableFailure;
     }
     return result;
@@ -1028,9 +929,7 @@ class SessionController extends _$SessionController {
     required compatibility.LegacyRoomOptions roomOptions,
     required String url,
     required String token,
-    SessionAttempt? attempt,
   }) async {
-    if (attempt != null) return await runtime.prepare(attempt, url, token);
     _transport ??= _transportFactory.create();
     runtime.observeCompatibilityTransport();
     await _transport!.prepare(url, token);

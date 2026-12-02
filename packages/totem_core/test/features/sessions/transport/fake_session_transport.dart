@@ -59,6 +59,7 @@ class FakeSessionTransport implements SessionTransport {
       isLocal: true,
       canPublish: true,
       canSubscribe: true,
+      canPublishData: true,
     ),
   ];
   @override

@@ -93,11 +93,17 @@ sdk.LocalAudioTrack? microphoneTrack(JoinMediaOwner owner) =>
 Future<bool> publishCamera(
   SessionTransport transport,
   sdk.LocalVideoTrack? track,
-  sdk.VideoPublishOptions options,
-) async {
+  sdk.VideoPublishOptions options, {
+  required bool Function() canPublish,
+}) async {
+  if (!canPublish()) return false;
   final media = transport.localMedia;
   if (media is LiveKitLocalMedia) {
-    return await media.publishJoinCamera(track, publishOptions: options);
+    return await media.publishJoinCamera(
+      track,
+      publishOptions: options,
+      canPublish: canPublish,
+    );
   }
   if (track != null) {
     throw StateError(
@@ -112,10 +118,16 @@ Future<bool> publishMicrophone(
   SessionTransport transport,
   sdk.LocalAudioTrack? track, {
   required bool muted,
+  required bool Function() canPublish,
 }) async {
+  if (!canPublish()) return false;
   final media = transport.localMedia;
   if (media is LiveKitLocalMedia) {
-    return await media.publishJoinMicrophone(track, muted: muted);
+    return await media.publishJoinMicrophone(
+      track,
+      muted: muted,
+      canPublish: canPublish,
+    );
   }
   if (track != null) {
     throw StateError(

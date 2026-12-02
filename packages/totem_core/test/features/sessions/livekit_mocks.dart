@@ -74,8 +74,11 @@ class MockLocalParticipant extends Mock implements LocalParticipant {
   String get sid => id;
 
   @override
-  ParticipantPermissions get permissions =>
-      const ParticipantPermissions(canPublish: true, canSubscribe: true);
+  ParticipantPermissions get permissions => const ParticipantPermissions(
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: true,
+  );
 
   @override
   List<LocalTrackPublication<LocalAudioTrack>> get audioTrackPublications => [];

@@ -15,6 +15,7 @@ class SessionAdmissionScope extends InheritedWidget {
     required this.onAdmitAll,
     required super.child,
     this.error,
+    this.onRetry,
     super.key,
   });
 
@@ -24,6 +25,7 @@ class SessionAdmissionScope extends InheritedWidget {
   final bool busy;
   final bool loading;
   final Object? error;
+  final VoidCallback? onRetry;
   final Future<void> Function(AdmissionEntry, bool) onDecision;
   final Future<void> Function(AdmissionEntry) onDeclinePermanently;
   final Future<void> Function(AdmissionEntry) onAllow;

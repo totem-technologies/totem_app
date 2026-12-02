@@ -559,6 +559,8 @@ class _PageExitRecordingRouter extends FakeTotemRouter {
   VoidCallback? pageExitHandler;
   Future<bool> Function()? activeSessionNotificationHandler;
   int popOrHomeCalls = 0;
+  String? rejoinedSessionSlug;
+  Completer<void>? rejoinCompleter;
 
   @override
   void setPageExitHandler(VoidCallback? onExit) => pageExitHandler = onExit;
@@ -586,6 +588,12 @@ class _PageExitRecordingRouter extends FakeTotemRouter {
 
   @override
   void popOrHome([BuildContext? context]) => popOrHomeCalls++;
+
+  @override
+  Future<void> rejoinSession(BuildContext context, String sessionSlug) {
+    rejoinedSessionSlug = sessionSlug;
+    return rejoinCompleter?.future ?? Future<void>.value();
+  }
 }
 
 void main() {
@@ -798,46 +806,26 @@ void main() {
     );
 
     testWidgets(
-      'retrying a connection error waits for joining before returning to the room',
+      'retrying a connection error requests a fresh entry and waits for navigation',
       (tester) async {
-        final response = Completer<SessionJoinResult>();
-        final screenProvider =
-            NotifierProvider<_RoomScreenOverrideNotifier, RoomScreen>(
-              () => _RoomScreenOverrideNotifier(RoomScreen.error),
-            );
-        late ProviderContainer container;
-        var joinCalls = 0;
-        when(() => session.rejoin()).thenAnswer((_) async {
-          joinCalls++;
-          final result = await response.future;
-          if (result == SessionJoinResult.success) {
-            container.read(screenProvider.notifier).set(RoomScreen.listening);
-          }
-        });
+        final router = _PageExitRecordingRouter()
+          ..rejoinCompleter = Completer<void>();
+        TotemRouter.instance = router;
+        addTearDown(() => TotemRouter.instance = FakeTotemRouter());
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
           event: _createSessionEventWithElapsed(_testNow(tester)),
           screen: RoomScreen.error,
-          roomScreenProvider: screenProvider,
-        );
-        container = ProviderScope.containerOf(
-          tester.element(find.byType(VideoSessionScreen)),
-          listen: false,
         );
         await tester.tap(find.text('Try Joining Again'));
         await tester.pump();
-        check(joinCalls).equals(1);
-        check(container.read(screenProvider)).equals(RoomScreen.error);
+        check(router.rejoinedSessionSlug).equals('test-session');
         // The retry action is unavailable until the active attempt completes.
         check(find.text('Try Joining Again').evaluate()).isEmpty();
-        response.complete(SessionJoinResult.success);
+        router.rejoinCompleter!.complete();
         await tester.pumpAndSettle();
-        check(find.text('Try Joining Again').evaluate()).isEmpty();
-        check(
-          find.bySemanticsLabel('Chat').hitTestable().evaluate(),
-        ).length.equals(1);
-        check(container.read(screenProvider)).equals(RoomScreen.listening);
+        check(find.text('Try Joining Again').evaluate()).isNotEmpty();
         await _unmountRoomScreen(tester);
       },
     );
@@ -1709,6 +1697,8 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
+        final admission = FakeSessionAdmissionService();
+        when(() => session.admission).thenReturn(admission);
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
@@ -1726,6 +1716,7 @@ void main() {
             .openPanel(SessionPanel.admission);
         await tester.pumpAndSettle();
 
+        check(admission.syncCalls).equals(1);
         check(
           tester.widgetList(find.byType(SessionAdmissionPanel)),
         ).length.equals(1);

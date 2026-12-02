@@ -22,6 +22,7 @@ class KeeperAdmissionPanel extends StatefulWidget {
     this.embedded = false,
     this.loading = false,
     this.error,
+    this.onRetry,
     super.key,
   });
 
@@ -36,6 +37,7 @@ class KeeperAdmissionPanel extends StatefulWidget {
   final bool embedded;
   final bool loading;
   final Object? error;
+  final VoidCallback? onRetry;
 
   @override
   State<KeeperAdmissionPanel> createState() => _KeeperAdmissionPanelState();
@@ -73,6 +75,13 @@ class _KeeperAdmissionPanelState extends State<KeeperAdmissionPanel> {
                 style: Theme.of(
                   context,
                 ).textTheme.bodySmall?.copyWith(color: AppTheme.slate),
+              ),
+            if (widget.error != null && widget.onRetry != null)
+              OutlinedButton(
+                onPressed: widget.loading || widget.busy
+                    ? null
+                    : widget.onRetry,
+                child: const Text('Retry'),
               ),
             SessionAdmissionList(
               guests: [

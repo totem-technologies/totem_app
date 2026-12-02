@@ -44,6 +44,7 @@ void main() {
           isLocal: true,
           canPublish: true,
           canSubscribe: true,
+          canPublishData: true,
         ),
       ];
       transport.emit(
@@ -85,6 +86,77 @@ void main() {
       check(loads).equals(1);
       admission.dispose();
       await transport.dispose();
+    },
+  );
+
+  testWidgets(
+    'a restricted reconnect repairs permissions after attendance succeeded',
+    (tester) async {
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.connected;
+      final admitted = transport.participants.single;
+      const view = AdmissionView(state: AdmissionViewState.admitted);
+      var syncs = 0;
+      var loads = 0;
+      var losses = 0;
+      final admission = ParticipantAdmission(
+        transport: transport,
+        view: view,
+        load: () async {
+          loads++;
+          if (loads == 1) {
+            throw StateError('Admission read temporarily unavailable');
+          }
+          return view;
+        },
+        synchronize: () async {
+          syncs++;
+          if (syncs == 2) throw StateError('LiveKit is still reconnecting');
+          if (syncs == 3) transport.emit(TransportParticipantUpdated(admitted));
+        },
+      )..listenForAccessLoss((_) => losses++);
+      addTearDown(transport.dispose);
+      addTearDown(admission.dispose);
+      check(await admission.start()).equals(AdmissionStatus.approved);
+      await tester.pump();
+      check(syncs).equals(1);
+
+      transport
+        ..emit(
+          const TransportConnectionChanged(
+            SessionTransportConnectionState.reconnecting,
+          ),
+        )
+        ..participants = const [
+          ParticipantInfo(
+            sid: 'local',
+            identity: 'local',
+            name: 'Guest',
+            isLocal: true,
+            canPublish: true,
+            canSubscribe: true,
+          ),
+        ]
+        ..emit(
+          const TransportConnectionChanged(
+            SessionTransportConnectionState.connected,
+            reconnected: true,
+          ),
+        );
+      await tester.pump();
+
+      check(admission.status).equals(AdmissionStatus.pending);
+      check(syncs).equals(2);
+      await tester.pump(const Duration(seconds: 4));
+      check(admission.status).equals(AdmissionStatus.approved);
+      check(syncs).equals(3);
+      final loadsAfterRecovery = loads;
+      check(loadsAfterRecovery >= 2).isTrue();
+      await tester.pump(const Duration(seconds: 16));
+      check(syncs).equals(3);
+      check(loads).equals(loadsAfterRecovery);
+      check(losses).equals(0);
+      check(transport.connectCalls).equals(0);
     },
   );
 }

@@ -11,6 +11,7 @@ class ParticipantInfo {
     this.isLocal = false,
     this.canPublish = false,
     this.canSubscribe = false,
+    this.canPublishData = false,
   });
 
   /// Server-assigned id for this connection. Changes when the participant
@@ -23,7 +24,9 @@ class ParticipantInfo {
   final bool isLocal;
   final bool canPublish;
   final bool canSubscribe;
+  final bool canPublishData;
   bool get canExchangeMedia => canPublish && canSubscribe;
+  bool get hasAdmissionAccess => canExchangeMedia && canPublishData;
 
   @override
   bool operator ==(Object other) {
@@ -34,12 +37,20 @@ class ParticipantInfo {
         other.name == name &&
         other.isLocal == isLocal &&
         other.canPublish == canPublish &&
-        other.canSubscribe == canSubscribe;
+        other.canSubscribe == canSubscribe &&
+        other.canPublishData == canPublishData;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(sid, identity, name, isLocal, canPublish, canSubscribe);
+  int get hashCode => Object.hash(
+    sid,
+    identity,
+    name,
+    isLocal,
+    canPublish,
+    canSubscribe,
+    canPublishData,
+  );
 
   @override
   String toString() => 'ParticipantInfo($identity, sid: $sid)';

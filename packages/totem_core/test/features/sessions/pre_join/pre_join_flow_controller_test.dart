@@ -166,6 +166,7 @@ const _waitingResponse = JoinResponse(
 
 class _AdmissionApi implements ApiClient {
   AdmissionView view = _admitted;
+  bool failCancellation = false;
   final requests = <ApiRequest>[];
 
   @override
@@ -173,6 +174,12 @@ class _AdmissionApi implements ApiClient {
   @override
   Future<ApiResponse> send(ApiRequest request) async {
     requests.add(request);
+    if (request.method == 'DELETE' && failCancellation) {
+      return ApiResponse(
+        statusCode: 500,
+        body: '{"code":"livekit_error","message":"Unavailable"}',
+      );
+    }
     return request.path.endsWith('/me')
         ? ApiResponse(statusCode: 200, body: jsonEncode(view.toJson()))
         : ApiResponse(statusCode: 204, body: '');
@@ -363,6 +370,7 @@ void main() {
             isLocal: true,
             canPublish: true,
             canSubscribe: true,
+            canPublishData: true,
           ),
         ),
       );
@@ -376,6 +384,97 @@ void main() {
       check(
         _SuccessfulSessionController.receivedMedia?.microphoneTrack,
       ).equals(factory.audioTracks.single);
+    },
+  );
+
+  test(
+    'explicit entry again gets a fresh token and waits for reapproval',
+    () async {
+      final api = _AdmissionApi()..view = _waitingResponse.admission;
+      final factory = FakeSessionTransportFactory();
+      var authorizations = 0;
+      final container = _container(
+        factory: _TrackFactory(),
+        response: _waitingResponse,
+        getToken: () async {
+          authorizations++;
+          return _waitingResponse.copyWith(
+            token: 'token-$authorizations',
+            admission: const AdmissionView(
+              state: AdmissionViewState.waiting,
+              requestId: Omittable('request-uuid'),
+              reason: Omittable('requires_reapproval'),
+            ),
+          );
+        },
+        sessionController: _SuccessfulSessionController.new,
+        transportFactory: factory,
+        api: api,
+      );
+      addTearDown(container.dispose);
+      final provider = preJoinFlowControllerProvider(_slug);
+      check(
+        await container.read(provider.notifier).requestJoin(),
+      ).equals(PreJoinJoinOutcome.pending);
+      // The router recreates the pre-join flow. Django may reuse the waiting UUID.
+      container.invalidate(provider);
+      final rejoin = container.read(provider.notifier);
+      check(await rejoin.requestJoin()).equals(PreJoinJoinOutcome.pending);
+      check(container.read(provider).phase).equals(PreJoinFlowPhase.pending);
+      check(
+        factory.created.map((transport) => transport.lastConnectedToken),
+      ).deepEquals(['token-1', 'token-2']);
+      check(factory.created.first.underlyingDisposals).equals(1);
+      check(_SuccessfulSessionController.receivedTransport).isNull();
+      check(
+        api.requests.where((request) => request.method == 'DELETE'),
+      ).isEmpty();
+
+      await rejoin.cancelAdmission();
+      check(
+        api.requests
+            .where((request) => request.method == 'DELETE')
+            .single
+            .path
+            .endsWith('/entries/request-uuid'),
+      ).isTrue();
+      check(factory.created.last.underlyingDisposals).equals(1);
+    },
+  );
+
+  test(
+    'failed cancellation leaves locally without claiming server cancellation',
+    () async {
+      final tracks = _TrackFactory();
+      final api = _AdmissionApi()
+        ..view = _waitingResponse.admission
+        ..failCancellation = true;
+      final factory = FakeSessionTransportFactory();
+      final container = _container(
+        factory: tracks,
+        response: _waitingResponse,
+        sessionController: _SuccessfulSessionController.new,
+        transportFactory: factory,
+        api: api,
+      );
+      addTearDown(container.dispose);
+      final provider = preJoinFlowControllerProvider(_slug);
+      final flow = container.read(provider.notifier);
+      check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
+
+      await flow.cancelAdmission();
+      check(container.read(provider).phase).equals(PreJoinFlowPhase.idle);
+      check(container.read(provider).admissionStatus).isNull();
+      check(
+        api.requests
+            .where((request) => request.method == 'DELETE')
+            .single
+            .path
+            .endsWith('/entries/request-uuid'),
+      ).isTrue();
+      check(factory.created.single.underlyingDisposals).equals(1);
+      verify(tracks.videoTracks.single.dispose).called(1);
+      verify(tracks.audioTracks.single.dispose).called(1);
     },
   );
 

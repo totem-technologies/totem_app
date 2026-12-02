@@ -34,6 +34,8 @@ const testSessionOptions = SessionOptions(
 
 class FakeSessionAdmissionService extends Fake
     implements SessionAdmissionService {
+  int syncCalls = 0;
+
   @override
   AdmissionSnapshot? get snapshot => null;
   @override
@@ -50,6 +52,8 @@ class FakeSessionAdmissionService extends Fake
   void addListener(void Function() listener) {}
   @override
   void removeListener(void Function() listener) {}
+  @override
+  void sync() => syncCalls++;
   @override
   Future<void> updateSettings(bool required) async {}
   @override

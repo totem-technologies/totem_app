@@ -35,7 +35,6 @@ class SessionAttempt {
 /// Owns connection operations and resources; feature state stays in services.
 class SessionRuntime {
   SessionRuntime({
-    required this.factory,
     required this.onEvent,
     required this.onCleanup,
     required this.onJoined,
@@ -46,7 +45,6 @@ class SessionRuntime {
     required this.deactivateInfrastructure,
     this.previousEntryCleanup,
   });
-  final SessionTransportFactory factory;
   final Future<void>? previousEntryCleanup;
   final void Function() onCancel;
   SessionAttempt? get activeAttempt => _attempt;
@@ -116,6 +114,7 @@ class SessionRuntime {
     polling.stop();
     participantAdmission?.dispose();
     participantAdmission = null;
+    admission?.disconnect();
     _deviceSetup?.cancel();
     _deviceSetup = null;
     try {
@@ -167,19 +166,6 @@ class SessionRuntime {
         }
       },
     );
-  }
-
-  Future<SessionTransport> prepare(
-    SessionAttempt attempt,
-    String url,
-    String token,
-  ) async {
-    attempt.requireCurrent();
-    final connection = _transport ??= factory.create();
-    _listen(connection);
-    await connection.prepare(url, token);
-    attempt.requireCurrent();
-    return connection;
   }
 
   /// Installs a transport for the legacy room compatibility bridge and tests.
@@ -405,9 +391,6 @@ class SessionRuntime {
         media.waitForPublications,
         onCleanup,
         () => deactivateInfrastructure(owner),
-        () async {
-          await admission?.disconnect();
-        },
         () async {
           try {
             await connection?.dispose();

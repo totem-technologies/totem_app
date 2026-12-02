@@ -22,7 +22,12 @@ part 'pre_join_flow_controller.g.dart';
 class PreJoinFlowController extends _$PreJoinFlowController {
   @override
   PreJoinFlowState build(String sessionSlug) {
-    ref.onDispose(() => unawaited(_cancel()));
+    ref.onDispose(() {
+      ++_generation;
+      // A remounted flow can reuse a server waiting request. Only an explicit
+      // Leave may cancel it; disposal releases the resources owned here.
+      unawaited(_release());
+    });
     return const PreJoinFlowState();
   }
 
@@ -63,15 +68,10 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       final response = await ref.refresh(
         sessionTokenProvider(sessionSlug).future,
       );
+      if (!_current(generation)) return PreJoinJoinOutcome.ignored;
       final waitingId = response.admission.state == AdmissionViewState.waiting
           ? response.admission.requestId.value
           : null;
-      if (!_current(generation)) {
-        if (waitingId != null) {
-          await repository.cancelAdmission(sessionSlug, waitingId);
-        }
-        return PreJoinJoinOutcome.ignored;
-      }
       if (response.isAlreadyPresent &&
           sessionSlug.isNotEmpty &&
           !replaceExistingSession) {
@@ -268,26 +268,43 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     if (state.phase != PreJoinFlowPhase.pending) return;
     final cancellation = _cancel();
     final generation = _generation;
-    await cancellation;
+    final confirmed = await cancellation;
     if (_current(generation)) {
       state = state.copyWith(
         phase: PreJoinFlowPhase.idle,
-        admissionStatus: AdmissionStatus.cancelled,
+        admissionStatus: confirmed ? AdmissionStatus.cancelled : null,
+        clearAdmissionStatus: !confirmed,
       );
     }
   }
 
-  Future<void> _cancel() async {
+  Future<bool> _cancel() async {
     ++_generation;
     final cancel = _cancelRequest;
+    final previewCleanup = _media.releaseForTerminalOutcome().catchError((
+      Object error,
+      StackTrace stack,
+    ) {
+      ErrorHandler.logError(
+        error,
+        stackTrace: stack,
+        message: 'Failed to release waiting-room preview',
+      );
+    });
     try {
-      await Future.wait([_release(), if (cancel != null) cancel()]);
+      await Future.wait([
+        _release(),
+        previewCleanup,
+        if (cancel != null) cancel(),
+      ]);
+      return cancel != null;
     } catch (error, stack) {
       ErrorHandler.logError(
         error,
         stackTrace: stack,
         message: 'Failed to cancel admission',
       );
+      return false;
     }
   }
 

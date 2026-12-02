@@ -14,7 +14,6 @@ import 'package:totem_core/features/sessions/repositories/session_repository.dar
 import 'package:totem_core/features/sessions/services/session_commands.dart';
 
 import '../../livekit_mocks.dart';
-import '../../transport/fake_session_transport.dart';
 import '../core/session_controller_mock.dart';
 import 'session_device_controller_mock.dart';
 
@@ -73,7 +72,6 @@ class _PresenceHarness {
 void main() {
   Future<void> attachAttempt(FakeSessionController session) async {
     final runtime = SessionRuntime(
-      factory: FakeSessionTransportFactory(),
       onEvent: (_) {},
       onCancel: () {},
       onCleanup: () async {},
@@ -318,7 +316,6 @@ void main() {
       'a late Keeper room-state response cannot update a replacement attempt',
       () async {
         final runtime = SessionRuntime(
-          factory: FakeSessionTransportFactory(),
           onEvent: (_) {},
           onCancel: () {},
           onCleanup: () async {},

@@ -11,6 +11,7 @@ extension LiveKitParticipantInfo on Participant {
     isLocal: this is LocalParticipant,
     canPublish: permissions.canPublish,
     canSubscribe: permissions.canSubscribe,
+    canPublishData: permissions.canPublishData,
   );
 }
 

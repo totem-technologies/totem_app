@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
@@ -40,19 +41,51 @@ class ParticipantAdmission {
   bool _refreshing = false;
   bool _refreshAgain = false;
   bool _syncing = false;
-  bool _synchronized = false;
+  bool _attendanceSynchronized = false;
+  bool _approvedForEntry = false;
+  bool _lossDelivered = false;
+  ValueChanged<AdmissionView>? _onAccessLost;
+  int _refreshFailures = 0;
+  int _syncFailures = 0;
   bool? _lastAccess;
 
   bool get _connected =>
       transport.connectionState == SessionTransportConnectionState.connected;
-  bool get _hasAccess =>
-      transport.participants.any((p) => p.isLocal && p.canExchangeMedia);
+  bool get _hasAccess => transport.hasLocalAdmissionAccess;
+  bool get _needsSync =>
+      _view.state == AdmissionViewState.admitted &&
+      (!_attendanceSynchronized || !_hasAccess);
+  bool get _needsRecovery =>
+      !_entry.isCompleted || _needsSync || _refreshFailures > 0;
+
+  /// Delivers authoritative loss of admission, including across the handoff.
+  void listenForAccessLoss(ValueChanged<AdmissionView> callback) {
+    if (_closed) return;
+    _onAccessLost = callback;
+    _deliverAccessLoss();
+  }
+
+  void _deliverAccessLoss() {
+    final callback = _onAccessLost;
+    if (_closed || !_approvedForEntry || _lossDelivered || callback == null) {
+      return;
+    }
+    switch (_view.state) {
+      case AdmissionViewState.closed ||
+          AdmissionViewState.blocked ||
+          AdmissionViewState.notWaiting ||
+          AdmissionViewState.waiting:
+        _lossDelivered = true;
+        callback(_view);
+      default:
+        break;
+    }
+  }
 
   AdmissionStatus get status => switch (_view.state) {
     AdmissionViewState.closed => AdmissionStatus.ended,
     AdmissionViewState.blocked => AdmissionStatus.denied,
-    AdmissionViewState.admitted when _connected && _hasAccess =>
-      AdmissionStatus.approved,
+    AdmissionViewState.admitted when _hasAccess => AdmissionStatus.approved,
     AdmissionViewState.waiting ||
     AdmissionViewState.admitted => AdmissionStatus.pending,
     _ => switch (_view.reason.value) {
@@ -89,12 +122,15 @@ class ParticipantAdmission {
           when packet.topic == sessionAdmissionV2Topic:
         refresh();
       case TransportConnectionChanged(reconnected: true):
+        _lastAccess = _hasAccess;
         _evaluate();
         refresh();
       case TransportConnectionChanged(
         state: SessionTransportConnectionState.disconnected,
       ):
         if (!_entry.isCompleted) _entry.complete(AdmissionStatus.failed);
+        _recovery?.cancel();
+        _recovery = null;
       case TransportMediaChanged() || TransportParticipantUpdated():
         final access = _hasAccess;
         if (access != _lastAccess) {
@@ -119,9 +155,12 @@ class ParticipantAdmission {
         _refreshAgain = false;
         try {
           final view = await load();
-          if (!_closed) _view = view;
-        } catch (_) {
-          // A missed invalidation or transient failure is recovered while waiting.
+          if (_closed) break;
+          _refreshFailures = 0;
+          _view = view;
+        } catch (error, stack) {
+          if (_closed) break;
+          _reportFailure('refresh', ++_refreshFailures, error, stack);
         }
         _evaluate();
       } while (!_closed && _connected && _refreshAgain);
@@ -133,45 +172,74 @@ class ParticipantAdmission {
     if (_closed) return;
     final current = status;
     if (!_entry.isCompleted && current != AdmissionStatus.pending) {
+      _approvedForEntry = current == AdmissionStatus.approved;
       _entry.complete(current);
     }
-    final needsSync =
-        _view.state == AdmissionViewState.admitted && !_synchronized;
-    if (needsSync && _connected && !_syncing) {
-      _syncing = true;
-      unawaited(() async {
-        try {
-          await synchronize();
-          if (!_closed) _synchronized = true;
-        } catch (_) {
-          // LiveKit may not yet report this participant as ACTIVE.
-        } finally {
-          _syncing = false;
-          if (_synchronized && _entry.isCompleted) {
-            _recovery?.cancel();
-            _recovery = null;
-          }
-        }
-      }());
-    }
-    if (!_entry.isCompleted || needsSync) {
-      _recovery ??= Timer(const Duration(seconds: 4), () {
-        _recovery = null;
-        _evaluate();
-        if (!_entry.isCompleted ||
-            (!_synchronized && _view.state == AdmissionViewState.admitted)) {
-          refresh();
-        }
-      });
-    } else {
+    _deliverAccessLoss();
+    if (_closed) return;
+    if (!_connected || !_needsRecovery) {
       _recovery?.cancel();
       _recovery = null;
+      return;
     }
+    if (_recovery != null) return;
+    if (_needsSync && !_syncing) unawaited(_sync());
+    var seconds = 4;
+    if (_refreshFailures >= 3 || _syncFailures >= 3) {
+      seconds = 16;
+    } else if (_refreshFailures >= 2 || _syncFailures >= 2) {
+      seconds = 8;
+    }
+    _recovery = Timer(Duration(seconds: seconds), () {
+      _recovery = null;
+      _evaluate();
+      if (_needsRecovery) refresh();
+    });
+  }
+
+  Future<void> _sync() async {
+    _syncing = true;
+    try {
+      await synchronize();
+      if (_closed) return;
+      _attendanceSynchronized = true;
+      _syncFailures = 0;
+    } catch (error, stack) {
+      if (!_closed) _reportFailure('sync', ++_syncFailures, error, stack);
+    } finally {
+      _syncing = false;
+      if (!_closed && !_needsRecovery) {
+        _recovery?.cancel();
+        _recovery = null;
+      }
+    }
+  }
+
+  void _reportFailure(
+    String operation,
+    int failures,
+    Object error,
+    StackTrace stack,
+  ) {
+    if (failures != 3) return;
+    ErrorHandler.report(
+      error,
+      stackTrace: stack,
+      message: 'Participant admission $operation repeatedly failed',
+      incidentKey: 'participant-admission:$operation:${error.runtimeType}',
+      diagnostics: {
+        'feature': 'admission',
+        'operation': operation,
+        'recovery': 'pending',
+      },
+    );
   }
 
   void dispose() {
     if (_closed) return;
     _closed = true;
+    _onAccessLost = null;
+    onResume = null;
     _lifecycle?.dispose();
     _recovery?.cancel();
     unawaited(_events?.cancel());

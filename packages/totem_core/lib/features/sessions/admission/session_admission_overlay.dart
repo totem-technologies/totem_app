@@ -51,6 +51,7 @@ class _SessionAdmissionOverlayState
       service?.addListener(_changed);
     }
     return SessionAdmissionScope(
+      onRetry: service?.sync,
       requests: service?.requests ?? const [],
       permanentlyDeclined: service?.snapshot?.permanentlyDeclined ?? const [],
       enabled: service?.approvalRequired ?? true,
@@ -164,6 +165,7 @@ class SessionAdmissionPanel extends ConsumerWidget {
           busy: admission.busy,
           loading: admission.loading,
           error: admission.error,
+          onRetry: admission.onRetry,
           embedded: true,
           desktop: docked,
           onDecision: admission.onDecision,
