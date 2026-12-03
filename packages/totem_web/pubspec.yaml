@@ -1,7 +1,7 @@
 name: totem_web
 description: "Guided introspection groups."
 publish_to: "none"
-version: 0.0.99+99
+version: 0.0.100+100
 resolution: workspace
 
 environment:
