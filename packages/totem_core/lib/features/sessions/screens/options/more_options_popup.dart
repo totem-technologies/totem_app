@@ -163,9 +163,7 @@ class MoreOptions extends ConsumerWidget {
               onTap: () async {
                 final navigator = Navigator.of(context)..pop();
                 final action = await showLeaveDialog(context);
-                if (action == SessionExitAction.leave) {
-                  await currentSession.leave();
-                }
+                if (action != null) await currentSession.leave();
                 if (action != null && navigator.mounted) {
                   TotemRouter.instance.popOrHome(navigator.context);
                 }
@@ -392,6 +390,9 @@ class MoreOptions extends ConsumerWidget {
     return showDialog<SessionExitAction>(
       context: sessionNavigatorContext(context),
       useRootNavigator: false,
+      routeSettings: const RouteSettings(
+        name: sessionExitConfirmationRouteName,
+      ),
       builder: (context) => const LeaveSessionConfirmationDialog(),
     );
   }

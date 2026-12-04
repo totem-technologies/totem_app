@@ -385,10 +385,36 @@ void main() {
       await tester.pump();
     });
 
+    testWidgets('ending through the leave tile disconnects before navigating', (
+      tester,
+    ) async {
+      final router = _ObservedRouter();
+      TotemRouter.instance = router;
+      when(() => keeper.endSession()).thenAnswer((_) async => true);
+      when(() => session.leave()).thenAnswer((_) async {});
+      await _pumpMoreOptions(
+        tester,
+        session: session,
+        state: state,
+        deviceController: deviceController,
+      );
+
+      await tester.tap(find.text('Leave session'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('End for everyone'));
+      await tester.pumpAndSettle();
+
+      verify(() => keeper.endSession()).called(1);
+      verify(() => session.leave()).called(1);
+      check(router.exits).equals(1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
     for (final (label, expectedResult, endsSession) in [
       ('Cancel', null, false),
       ('Leave without ending', SessionExitAction.leave, false),
-      ('End session for everyone', SessionExitAction.end, true),
+      ('End for everyone', SessionExitAction.end, true),
     ]) {
       testWidgets('leave dialog: $label', (tester) async {
         TotemRouter.instance = FakeTotemRouter();
@@ -408,6 +434,7 @@ void main() {
         await tester.pumpAndSettle();
 
         check(await result).equals(expectedResult);
+        check(tester.widgetList(find.byType(ConfirmationDialog))).isEmpty();
         if (endsSession) {
           verify(() => keeper.endSession()).called(1);
         } else {
@@ -418,31 +445,6 @@ void main() {
         await tester.pump();
       });
     }
-
-    testWidgets('confirming end session calls keeper and closes dialog', (
-      tester,
-    ) async {
-      when(() => keeper.endSession()).thenAnswer((_) async => true);
-      await _pumpMoreOptions(
-        tester,
-        session: session,
-        state: state,
-        deviceController: deviceController,
-      );
-
-      final result = MoreOptions.showLeaveDialog(
-        tester.element(find.byType(MoreOptions)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('End session for everyone'));
-      await tester.pumpAndSettle();
-      check(await result).equals(SessionExitAction.end);
-
-      verify(() => keeper.endSession()).called(1);
-      check(tester.widgetList(find.byType(ConfirmationDialog))).isEmpty();
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
   });
 
   group('_onForcePass', () {

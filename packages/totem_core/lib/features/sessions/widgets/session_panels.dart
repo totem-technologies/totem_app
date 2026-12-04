@@ -475,15 +475,22 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     }
   }
 
-  void _removePanelRoutes({required bool handover}) {
+  void _removePanelRoutes({
+    required bool handover,
+    bool preserveExitConfirmation = false,
+  }) {
     final navigator = _roomNavigatorKey.currentState;
     if (navigator == null) return;
 
-    final routes = List<Route<dynamic>>.of(
-      handover
-          ? _roomNavigatorObserver.panelRoutes
-          : _roomNavigatorObserver.transientRoutes,
-    );
+    final routes =
+        List<Route<dynamic>>.of(
+          handover
+              ? _roomNavigatorObserver.panelRoutes
+              : _roomNavigatorObserver.transientRoutes,
+        ).where((route) {
+          return !preserveExitConfirmation ||
+              route.settings.name != sessionExitConfirmationRouteName;
+        }).toList();
     if (routes.isEmpty) return;
 
     // Invalidate any in-flight showSessionChat before removing routes so a
@@ -511,12 +518,15 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     _presentationGeneration++;
     _overlayPresenting = false;
     ref.read(sessionPresentationProvider.notifier).closePanel();
-    _removePanelRoutes(handover: false);
+    _removePanelRoutes(handover: false, preserveExitConfirmation: true);
     final navigator = _roomNavigatorKey.currentState;
     for (final route in List<Route<dynamic>>.of(
       _roomNavigatorObserver.transientRoutes,
     ).reversed) {
-      if (route.isActive) navigator?.removeRoute(route);
+      if (route.isActive &&
+          route.settings.name != sessionExitConfirmationRouteName) {
+        navigator?.removeRoute(route);
+      }
     }
   }
 
@@ -535,7 +545,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           widget.sessionSlug != _registeredNotificationSessionSlug) {
         return false;
       }
-      if (action == SessionExitAction.leave) await session.leave();
+      await session.leave();
       return true;
     } finally {
       _handlingLeaveRequest = false;
@@ -575,7 +585,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       _roomNavigatorKey.currentContext ?? context,
     );
     if (mounted && action != null) {
-      if (action == SessionExitAction.leave) await session.leave();
+      await session.leave();
       if (!mounted) return;
       TotemRouter.instance.popOrHome(context);
     }

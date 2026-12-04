@@ -10,6 +10,8 @@ import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
 enum SessionExitAction { leave, end }
 
+const sessionExitConfirmationRouteName = 'sessionExitConfirmation';
+
 class LeaveSessionConfirmationDialog extends ConsumerWidget {
   const LeaveSessionConfirmationDialog({super.key});
 
@@ -21,18 +23,17 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
         (s) => s?.roomState.status == mobile_api.RoomStatus.ended,
       ),
     );
+    final canEnd = isKeeper && !isEnded;
     return ConfirmationDialog(
-      title: isKeeper && !isEnded ? 'End session?' : 'Are you sure?',
-      content: isKeeper && !isEnded
+      title: canEnd ? 'End session?' : 'Leave session?',
+      content: canEnd
           ? 'Would you like to end the session for everyone or leave without ending it?'
-          : 'Are you sure you want to leave the session?',
-      confirmButtonText: isKeeper && !isEnded
-          ? 'End session for everyone'
-          : 'Leave session',
+          : 'Are you sure you want to leave this session?',
+      confirmButtonText: canEnd ? 'End for everyone' : 'Leave session',
       // Ending owns its backend deadline; a dialog timeout would race it.
       actionTimeout: null,
       onConfirm: () async {
-        if (isKeeper && !isEnded) {
+        if (canEnd) {
           final currentSession = ref.read(currentSessionProvider);
           if (currentSession == null) return;
           final ended = await endSessionWithErrorHandling(
@@ -50,7 +51,7 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
         Navigator.of(context).pop(SessionExitAction.leave);
       },
       extraButtons: [
-        if (isKeeper && !isEnded)
+        if (canEnd)
           ConfirmationDialogButton.outlined(
             onConfirm: () async {
               TotemRouter.instance.setTabCloseConfirmationEnabled(false);
