@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,9 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
+import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 
@@ -27,6 +30,7 @@ import '../controllers/features/session_device_controller_mock.dart';
 import '../media/test_participants.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   _TestMessagesNotifier(this._initial);
@@ -315,6 +319,165 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    }
+
+    for (final input in ['mouse', 'keyboard', 'touch']) {
+      testWidgets(
+        'Keeper can unsend only their own private message using $input',
+        (tester) async {
+          debugDefaultTargetPlatformOverride = input == 'touch'
+              ? TargetPlatform.android
+              : TargetPlatform.macOS;
+          addTearDown(() => debugDefaultTargetPlatformOverride = null);
+          if (input == 'touch') {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = const Size(390, 844);
+            addTearDown(tester.view.reset);
+          }
+          final participants = groupParticipants.take(2).toList();
+          final peer = participants.last;
+          final transport = FakeSessionTransport()
+            ..localIdentity = 'keeper-1'
+            ..connectionState = SessionTransportConnectionState.connected
+            ..participants = participants;
+          addTearDown(transport.dispose);
+          final keeper = FakeSessionController()
+            ..mockState = _createSessionState(participants: participants)
+            ..mockTransport = transport
+            ..isCurrentUserKeeperValue = true;
+          void addHistory(int index) => keeper.chat.add(
+            SessionChatMessage(
+              id: 'peer-$index',
+              message: 'Other message $index',
+              timestamp: index,
+              sender: false,
+              participant: peer,
+              recipientIdentity: 'keeper-1',
+            ),
+          );
+          for (var i = 0; i < 4; i++) {
+            addHistory(i);
+          }
+          await keeper.chat.send(
+            'Keeper message',
+            recipientIdentity: peer.identity,
+          );
+          for (var i = 4; i < 24; i++) {
+            addHistory(i);
+          }
+          final controller = ScrollController();
+          addTearDown(controller.dispose);
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ..._sharedOverrides(
+                  isKeeper: true,
+                  messages: const [],
+                  session: keeper,
+                  authState: AuthState.unauthenticated(),
+                  overrideMessages: false,
+                  participants: participants,
+                ).cast(),
+              ],
+              child: MaterialApp(
+                home: Scaffold(
+                  body: input == 'touch'
+                      ? SessionChatPanel(scrollController: controller)
+                      : Stack(
+                          children: [
+                            DockedSessionSidePanel(
+                              open: true,
+                              child: SessionChatPanel(
+                                embedded: true,
+                                scrollController: controller,
+                              ),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          controller.jumpTo(110);
+          await tester.pumpAndSettle();
+          final action = find.byTooltip('More message actions');
+          final unsend = find.text('Unsend');
+          check(action.evaluate()).length.equals(1);
+          check(unsend.evaluate()).isEmpty();
+          await tester.enterText(find.byType(TextField), 'Unsent draft');
+          final inputField = tester.widget<EditableText>(
+            find.descendant(
+              of: find.byType(TextField),
+              matching: find.byType(EditableText),
+            ),
+          );
+          check(inputField.focusNode.hasFocus).isTrue();
+          double actionOpacity() => tester
+              .widget<Opacity>(
+                find.ancestor(of: action, matching: find.byType(Opacity)).first,
+              )
+              .opacity;
+          if (input == 'mouse') {
+            final mouse = await tester.createGesture(
+              kind: PointerDeviceKind.mouse,
+            );
+            await mouse.addPointer(
+              location: tester.getCenter(find.byType(TextField)),
+            );
+            check(actionOpacity()).equals(0);
+            await mouse.moveTo(tester.getCenter(find.text('Keeper message')));
+            await tester.pump();
+            check(actionOpacity()).equals(1);
+            await mouse.moveTo(tester.getCenter(action));
+            await mouse.down(tester.getCenter(action));
+            await mouse.up();
+            await mouse.removePointer();
+          } else if (input == 'keyboard') {
+            final focus = Focus.of(tester.element(action));
+            for (var i = 0; i < 12 && !focus.hasFocus; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pump();
+            }
+            check(focus.hasFocus).isTrue();
+            check(actionOpacity()).equals(1);
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          } else {
+            check(actionOpacity()).equals(1);
+            await tester.tap(action);
+          }
+          await tester.pumpAndSettle();
+          check(unsend.hitTestable().evaluate()).length.equals(1);
+          check(find.text('Keeper message').evaluate()).length.equals(1);
+          if (input == 'keyboard') {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+            await tester.pumpAndSettle();
+            check(unsend.evaluate()).isEmpty();
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pumpAndSettle();
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          } else {
+            if (input == 'touch') {
+              await tester.tap(find.byType(TextField));
+              await tester.pumpAndSettle();
+              check(unsend.evaluate()).isEmpty();
+              await tester.tap(action);
+              await tester.pumpAndSettle();
+            }
+            await tester.tap(unsend);
+          }
+          await tester.pumpAndSettle();
+          check(unsend.evaluate()).isEmpty();
+          check(find.text('Keeper message').evaluate()).isEmpty();
+          check(find.text('Other message 4').evaluate()).length.equals(1);
+          check(inputField.controller.text).equals('Unsent draft');
+          if (input != 'keyboard') {
+            check(inputField.focusNode.hasFocus).isTrue();
+          }
+          check(controller.offset).equals(110);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
     }
 
     for (final isKeeper in [true, false]) {

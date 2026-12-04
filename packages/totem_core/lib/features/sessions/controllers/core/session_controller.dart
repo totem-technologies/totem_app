@@ -248,9 +248,12 @@ class SessionController extends _$SessionController {
   SessionRoomState build(SessionOptions options) {
     _transportFactory = ref.read(sessionTransportFactoryProvider(options));
     _chat = SessionChatService(
+      sessionSlug: options.sessionSlug,
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
+      isActive: () =>
+          state.roomState.status == RoomStatus.active && !runtime.isLeaving,
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),

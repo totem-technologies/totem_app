@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
@@ -14,12 +15,14 @@ class MessageBubble extends StatefulWidget {
     required this.text,
     required this.timestamp,
     required this.isOwn,
+    this.action,
     super.key,
   });
 
   final String text;
   final String timestamp;
   final bool isOwn;
+  final Widget? action;
 
   static const double _ownMaxWidthFactor = 0.84;
   static const double _receivedMaxWidthFactor = 0.86;
@@ -37,6 +40,8 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   late List<_MessageAction> _actions;
   late List<TapGestureRecognizer> _recognizers;
+  bool _hovered = false;
+  bool _actionFocused = false;
 
   @override
   void initState() {
@@ -169,6 +174,18 @@ class _MessageBubbleState extends State<MessageBubble> {
         : spans;
   }
 
+  Widget _footer() {
+    return Text(
+      widget.timestamp,
+      textAlign: TextAlign.end,
+      style: TextStyle(
+        color: widget.isOwn ? AppTheme.messagePurple : AppTheme.textMuted,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w400,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Align(
@@ -183,7 +200,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ? MessageBubble._ownMaxWidthFactor
                   : MessageBubble._receivedMaxWidthFactor);
 
-          return ConstrainedBox(
+          final bubble = ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxBubbleWidth),
             child: IntrinsicWidth(
               child: DecoratedBox(
@@ -224,21 +241,41 @@ class _MessageBubbleState extends State<MessageBubble> {
                         textWidthBasis: TextWidthBasis.longestLine,
                       ),
                       SizedBox(height: widget.isOwn ? 11 : 5),
-                      Text(
-                        widget.timestamp,
-                        textAlign: TextAlign.end,
-                        style: TextStyle(
-                          color: widget.isOwn
-                              ? AppTheme.messagePurple
-                              : AppTheme.textMuted,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
+                      _footer(),
                     ],
                   ),
                 ),
               ),
+            ),
+          );
+          final action = widget.action;
+          if (action == null) return bubble;
+          final showAction =
+              _hovered ||
+              _actionFocused ||
+              defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS;
+          return MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Focus(
+                  canRequestFocus: false,
+                  onFocusChange: (focused) =>
+                      setState(() => _actionFocused = focused),
+                  child: IgnorePointer(
+                    ignoring: !showAction,
+                    child: Opacity(
+                      opacity: showAction ? 1 : 0,
+                      alwaysIncludeSemantics: true,
+                      child: action,
+                    ),
+                  ),
+                ),
+                Flexible(child: bubble),
+              ],
             ),
           );
         },
