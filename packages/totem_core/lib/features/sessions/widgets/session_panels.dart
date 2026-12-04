@@ -11,6 +11,7 @@ import 'package:totem_core/features/sessions/controllers/features/session_prompt
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
@@ -474,15 +475,22 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     }
   }
 
-  void _removePanelRoutes({required bool handover}) {
+  void _removePanelRoutes({
+    required bool handover,
+    bool preserveExitConfirmation = false,
+  }) {
     final navigator = _roomNavigatorKey.currentState;
     if (navigator == null) return;
 
-    final routes = List<Route<dynamic>>.of(
-      handover
-          ? _roomNavigatorObserver.panelRoutes
-          : _roomNavigatorObserver.transientRoutes,
-    );
+    final routes =
+        List<Route<dynamic>>.of(
+          handover
+              ? _roomNavigatorObserver.panelRoutes
+              : _roomNavigatorObserver.transientRoutes,
+        ).where((route) {
+          return !preserveExitConfirmation ||
+              route.settings.name != sessionExitConfirmationRouteName;
+        }).toList();
     if (routes.isEmpty) return;
 
     // Invalidate any in-flight showSessionChat before removing routes so a
@@ -510,12 +518,38 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     _presentationGeneration++;
     _overlayPresenting = false;
     ref.read(sessionPresentationProvider.notifier).closePanel();
-    _removePanelRoutes(handover: false);
+    _removePanelRoutes(handover: false, preserveExitConfirmation: true);
     final navigator = _roomNavigatorKey.currentState;
     for (final route in List<Route<dynamic>>.of(
       _roomNavigatorObserver.transientRoutes,
     ).reversed) {
-      if (route.isActive) navigator?.removeRoute(route);
+      if (route.isActive &&
+          route.settings.name != sessionExitConfirmationRouteName) {
+        navigator?.removeRoute(route);
+      }
+    }
+  }
+
+  Future<bool> _handleActiveSessionNotification() async {
+    if (_handlingLeaveRequest || !mounted) return false;
+    final session = widget.session;
+    if (session == null) return false;
+    _handlingLeaveRequest = true;
+    try {
+      final action = await MoreOptions.showLeaveDialog(
+        _roomNavigatorKey.currentContext ?? context,
+      );
+      if (!mounted ||
+          action == null ||
+          widget.session != session ||
+          widget.sessionSlug != _registeredNotificationSessionSlug) {
+        return false;
+      }
+      await session.leave();
+      return true;
+    } finally {
+      _handlingLeaveRequest = false;
+      if (mounted) _syncNotificationHandler();
     }
   }
 
@@ -572,12 +606,10 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     }
 
     // If the session is connected, show a dialog to confirm the action.
-    final shouldPop =
-        await MoreOptions.showLeaveDialog(
-          _roomNavigatorKey.currentContext ?? context,
-        ) ??
-        false;
-    if (mounted && shouldPop) {
+    final action = await MoreOptions.showLeaveDialog(
+      _roomNavigatorKey.currentContext ?? context,
+    );
+    if (mounted && action != null) {
       await session.leave();
       if (!mounted) return;
       TotemRouter.instance.popOrHome(context);

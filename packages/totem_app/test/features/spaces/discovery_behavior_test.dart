@@ -38,39 +38,43 @@ final class _FakeAuthController extends AuthController {
   UserSchema? get user => null;
 }
 
-MobileSpaceDetailSchema _space(String slug, String title, String category) =>
-    MobileSpaceDetailSchema(
-      slug: slug,
+MobileSpaceDetailSchema _space(
+  String slug,
+  String title,
+  String category, {
+  DateTime? start,
+}) => MobileSpaceDetailSchema(
+  slug: slug,
+  title: title,
+  imageLink: null,
+  shortDescription: 'Description',
+  content: '',
+  author: PublicUserSchema(
+    profileAvatarType: ProfileAvatarTypeEnum.td,
+    name: const Omittable('Keeper'),
+    dateCreated: DateTime.utc(2026),
+  ),
+  category: category,
+  subscribers: 1,
+  recurring: null,
+  price: 0,
+  nextEvents: [
+    NextSessionSchema(
+      slug: '$slug-session',
+      start: start ?? DateTime.utc(2099, 1, 1),
+      link: '',
       title: title,
-      imageLink: null,
-      shortDescription: 'Description',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        name: const Omittable('Keeper'),
-        dateCreated: DateTime.utc(2026),
-      ),
-      category: category,
-      subscribers: 1,
-      recurring: null,
-      price: 0,
-      nextEvents: [
-        NextSessionSchema(
-          slug: '$slug-session',
-          start: DateTime.utc(2099, 1, 1),
-          link: '',
-          title: title,
-          seatsLeft: 3,
-          duration: 60,
-          meetingProvider: MeetingProviderEnum.livekit,
-          calLink: '',
-          attending: false,
-          cancelled: false,
-          open: true,
-          joinable: false,
-        ),
-      ],
-    );
+      seatsLeft: 3,
+      duration: 60,
+      meetingProvider: MeetingProviderEnum.livekit,
+      calLink: '',
+      attending: false,
+      cancelled: false,
+      open: true,
+      joinable: false,
+    ),
+  ],
+);
 
 void main() {
   setUpAll(() {
@@ -138,6 +142,70 @@ void main() {
       tester.widgetList(find.text('Support session')),
     ).length.isGreaterThan(0);
     check(tester.widgetList(find.text('Creative session'))).length.equals(0);
+  });
+
+  testWidgets('discovery groups and orders sessions by local calendar date', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(600, 1400));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+      await const AssetImage(
+        TotemImageAssets.genericBackground,
+        package: 'totem_core',
+      ).evict();
+      await tester.binding.setSurfaceSize(null);
+    });
+    final laterUtc = _space(
+      'later',
+      'Later UTC session',
+      'Support',
+      start: DateTime(2098, 12, 31, 21).toUtc(),
+    );
+    final earlierUtc = _space(
+      'earlier',
+      'Earlier UTC session',
+      'Support',
+      start: DateTime(2098, 12, 31, 20).toUtc(),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_FakeAuthController.new),
+          spacesSummaryProvider.overrideWith(
+            (_) async => SummarySpacesSchema(
+              upcoming: const [],
+              forYou: const [],
+              explore: [laterUtc, earlierUtc],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(size: const Size(600, 1400)),
+            child: child!,
+          ),
+          home: const SpacesDiscoveryScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final cardTitles = tester
+        .widgetList<SessionCard>(find.byType(SessionCard))
+        .map((card) => card.data.sessionTitle);
+    check(
+      cardTitles.toList(),
+    ).deepEquals(['Earlier UTC session', 'Later UTC session']);
+    check(tester.widgetList(find.text('31'))).length.equals(1);
+    check(tester.widgetList(find.text('DEC'))).length.equals(1);
+    check(tester.widgetList(find.text('8:00 PM'))).length.equals(1);
   });
 
   testWidgets('discovery shows an error and retries successfully', (

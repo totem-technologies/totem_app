@@ -3,15 +3,15 @@ import 'package:material_ui/material_ui.dart' show DateUtils;
 
 /// Formats date as "Today", "Tomorrow", or short format like "5 Feb".
 /// Used for compact date displays in cards.
-String formatShortDate(DateTime dateTime) {
-  final now = DateTime.now();
+String formatShortDate(DateTime dateTime, {DateTime? now}) {
+  final today = (now ?? DateTime.now()).toLocal();
   final date = dateTime.toLocal();
 
-  if (DateUtils.isSameDay(now, date)) {
+  if (DateUtils.isSameDay(today, date)) {
     return 'Today';
   }
 
-  final tomorrow = now.add(const Duration(days: 1));
+  final tomorrow = DateTime(today.year, today.month, today.day + 1);
   if (DateUtils.isSameDay(tomorrow, date)) {
     return 'Tomorrow';
   }
@@ -29,14 +29,15 @@ String formatTimePeriod(DateTime dateTime) {
   return DateFormat('a').format(dateTime.toLocal());
 }
 
-String formatSessionDate(DateTime dateTime) {
+String formatSessionDate(DateTime dateTime, {DateTime? now}) {
   try {
     final date = dateTime.toLocal();
+    final today = (now ?? DateTime.now()).toLocal();
 
-    final isToday = DateUtils.isSameDay(DateTime.now(), date);
+    final isToday = DateUtils.isSameDay(today, date);
     if (isToday) return 'Today';
     final isTomorrow = DateUtils.isSameDay(
-      DateTime.now().add(const Duration(days: 1)),
+      DateTime(today.year, today.month, today.day + 1),
       date,
     );
     if (isTomorrow) return 'Tomorrow';
@@ -48,28 +49,28 @@ String formatSessionDate(DateTime dateTime) {
   }
 }
 
-String formatSessionTime(DateTime dateTime, [String? userTimezone]) {
+String formatSessionTime(DateTime dateTime) {
   try {
     final date = dateTime.toLocal();
     final timeFormat = DateFormat.jm(); // e.g., 2:30 PM
-    return '${timeFormat.format(date)} ${userTimezone ?? ''}'.trim();
+    return '${timeFormat.format(date)} ${date.timeZoneName}'.trim();
   } catch (error) {
     return 'Time TBA';
   }
 }
 
-String buildTimeLabel(DateTime start) {
+String buildTimeLabel(DateTime start, {DateTime? now}) {
   try {
-    final now = DateTime.now();
+    final today = (now ?? DateTime.now()).toLocal();
     final date = start.toLocal();
-    final isToday = DateUtils.isSameDay(now, date);
+    final isToday = DateUtils.isSameDay(today, date);
 
     final timeFormatter = DateFormat('hh:mm a');
 
     if (isToday) return 'Today, ${timeFormatter.format(date)}';
 
     final isTomorrow = DateUtils.isSameDay(
-      now.add(const Duration(days: 1)),
+      DateTime(today.year, today.month, today.day + 1),
       date,
     );
     if (isTomorrow) return 'Tomorrow, ${timeFormatter.format(date)}';

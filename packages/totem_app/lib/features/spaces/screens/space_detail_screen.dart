@@ -863,8 +863,8 @@ class _DateAttendRow extends StatelessWidget {
       SpaceJoinCardState.notJoined => formatSessionDate(session.start),
     };
     final timeLabel = switch (state) {
-      SpaceJoinCardState.attending || SpaceJoinCardState.notJoined =>
-        formatSessionTime(session.start, session.userTimezone),
+      SpaceJoinCardState.attending ||
+      SpaceJoinCardState.notJoined => formatSessionTime(session.start),
       SpaceJoinCardState.joinable => currentTimeago,
       _ => 'Explore upcoming sessions',
     };
