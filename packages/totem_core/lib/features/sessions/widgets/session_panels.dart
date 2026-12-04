@@ -11,6 +11,7 @@ import 'package:totem_core/features/sessions/controllers/features/session_prompt
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
@@ -525,18 +526,16 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     if (session == null) return false;
     _handlingLeaveRequest = true;
     try {
-      final shouldLeave =
-          await MoreOptions.showLeaveDialog(
-            _roomNavigatorKey.currentContext ?? context,
-          ) ??
-          false;
+      final action = await MoreOptions.showLeaveDialog(
+        _roomNavigatorKey.currentContext ?? context,
+      );
       if (!mounted ||
-          !shouldLeave ||
+          action == null ||
           widget.session != session ||
           widget.sessionSlug != _registeredNotificationSessionSlug) {
         return false;
       }
-      await session.leave();
+      if (action == SessionExitAction.leave) await session.leave();
       return true;
     } finally {
       _handlingLeaveRequest = false;
@@ -572,13 +571,11 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     }
 
     // If the session is connected, show a dialog to confirm the action.
-    final shouldPop =
-        await MoreOptions.showLeaveDialog(
-          _roomNavigatorKey.currentContext ?? context,
-        ) ??
-        false;
-    if (mounted && shouldPop) {
-      await session.leave();
+    final action = await MoreOptions.showLeaveDialog(
+      _roomNavigatorKey.currentContext ?? context,
+    );
+    if (mounted && action != null) {
+      if (action == SessionExitAction.leave) await session.leave();
       if (!mounted) return;
       TotemRouter.instance.popOrHome(context);
     }

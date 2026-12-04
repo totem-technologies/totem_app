@@ -97,7 +97,7 @@ class MoreOptions extends ConsumerWidget {
     );
     final isAdmissionEnabled = ref.watch(sessionAdmissionSettingsProvider);
 
-    final isKeeper = currentSession.isCurrentUserKeeper();
+    final isKeeper = ref.watch(isCurrentUserKeeperProvider);
     final declinedParticipants = isKeeper
         ? ref.watch(
             declinedSessionParticipantsProvider(
@@ -162,12 +162,12 @@ class MoreOptions extends ConsumerWidget {
               type: MoreOptionsTileType.destructive,
               onTap: () async {
                 final navigator = Navigator.of(context)..pop();
-                final shouldLeave = await showLeaveDialog(context) ?? false;
-                if (shouldLeave) {
+                final action = await showLeaveDialog(context);
+                if (action == SessionExitAction.leave) {
                   await currentSession.leave();
-                  if (navigator.mounted) {
-                    TotemRouter.instance.popOrHome(navigator.context);
-                  }
+                }
+                if (action != null && navigator.mounted) {
+                  TotemRouter.instance.popOrHome(navigator.context);
                 }
               },
             ),
@@ -388,8 +388,8 @@ class MoreOptions extends ConsumerWidget {
     }
   }
 
-  static Future<bool?> showLeaveDialog(BuildContext context) {
-    return showDialog<bool>(
+  static Future<SessionExitAction?> showLeaveDialog(BuildContext context) {
+    return showDialog<SessionExitAction>(
       context: sessionNavigatorContext(context),
       useRootNavigator: false,
       builder: (context) => const LeaveSessionConfirmationDialog(),

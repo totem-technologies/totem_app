@@ -19,6 +19,7 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
@@ -367,9 +368,9 @@ void main() {
         state: state,
         deviceController: deviceController,
       );
-      await tester.tap(find.text('Leave session'));
+      await tester.tap(find.text('End session').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Leave session').last);
+      await tester.tap(find.text('Leave without ending'));
       await tester.pumpAndSettle();
       check(started.isCompleted).isTrue();
       check(router.exits).equals(0);
@@ -383,8 +384,8 @@ void main() {
 
     for (final (label, expectedResult, endsSession) in [
       ('Cancel', null, false),
-      ('Leave session', true, false),
-      ('End session and Leave', true, true),
+      ('Leave without ending', SessionExitAction.leave, false),
+      ('End session for everyone', SessionExitAction.end, true),
     ]) {
       testWidgets('leave dialog: $label', (tester) async {
         TotemRouter.instance = FakeTotemRouter();
@@ -426,9 +427,11 @@ void main() {
         deviceController: deviceController,
       );
 
-      await tester.tap(find.text('End session'));
+      await tester.tap(find.text('End session').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ElevatedButton, 'End session'));
+      await tester.tap(
+        find.widgetWithText(ElevatedButton, 'End session for everyone'),
+      );
       await tester.pumpAndSettle();
 
       verify(() => keeper.endSession()).called(1);
