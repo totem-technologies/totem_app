@@ -161,6 +161,18 @@ void main() {
     check(starts).equals(1);
   });
 
+  test('a closed loop ignores later capture commands', () async {
+    final devices = _Devices()..loop.close();
+
+    await devices.loop.turnOn(MediaKind.camera);
+    await devices.loop.turnOff(MediaKind.microphone);
+    await devices.loop.run();
+
+    check(devices.starts).isEmpty();
+    check(devices.stops).isEmpty();
+    check(devices.loop.intentOf(MediaKind.camera).wanted).isFalse();
+  });
+
   test('isStarting reports a start in flight', () async {
     final devices = _Devices();
     final turnOn = devices.loop.turnOn(MediaKind.camera);

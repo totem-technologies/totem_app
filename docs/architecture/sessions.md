@@ -2,6 +2,32 @@
 
 This document describes the implemented ownership model through Phase 6 and records the remaining infrastructure compatibility boundaries. Historical phase notes below distinguish completed changes from remaining SDK migration work. Keep PR #190's `LocalMedia`/`RoomMedia` abstractions, client-side cooperative admission, Safari track reuse, and video rendering safeguards.
 
+## Android microphone waveform fallback
+
+Android avoids LiveKit's native audio visualizer because device-level visualization is unreliable. The shared microphone-level selector includes SDK `isSpeaking` state in its selected value, so `ActiveSpeakersChangedEvent` refreshes both remote and local participant activity even when no audio track is subscribed. The microphone-on state gates that activity, so a missing participant or muted microphone cannot appear active. Pre-join indicators without participant activity remain static. The direct `SoundWaveformWidget` skips visualizer attachment on Android both initially and when updated; web direct-widget behavior is unchanged. Web's microphone indicator keeps its browser analyser, and iOS/other native platforms keep the SDK visualizer.
+
+Tradeoff: Android loses per-microphone amplitude animation; participant indicators only reflect the SDK's speaking classification. Revisit when LiveKit's Android visualizer is reliable across supported devices, then remove the Android policy and direct-widget guards together.
+
+## Media lifecycle boundaries
+
+Local media commands are scoped to the room and attachment generation that submitted them. Terminal release invalidates new work immediately and drains that room's queued operations before unpublishing; an older transport cannot detach a newer room. Capture-ended handlers retain the SDK handler and check the room, publication, local track and underlying capture before reporting loss or scheduling recovery. Preview tracks remain with their owner until publication succeeds; release waits for pending handover.
+
+During a signal resume or full reconnect, new media mutations and subscription requests are fenced until LiveKit reports reconnection; device controls reconcile only the latest deferred enable intent. An explicit microphone or camera off during that interval initiates a controlled leave rather than reporting an unverified mute. Application-initiated leave starts admission closure and media shutdown together; the transport drains its room's media queue before disconnecting. If LiveKit reports a terminal network disconnect, the SDK has already begun room cleanup, so Totem invalidates its work without initiating another track release.
+
+These guards cannot cancel a LiveKit operation already in progress or change native WebRTC resource ownership. In particular, SDK callbacks run independently of Totem's guarded callback, and SDK-initiated track or sender operations can still race native disposal. The pinned SDK also applies the room's `stopLocalTrackOnUnpublish` policy rather than the `unpublishAllTracks` argument; changing that room policy requires revisiting capture cleanup. A stalled SDK operation can consequently delay the queued release and controlled disconnect; Totem cannot guarantee immediate hardware shutdown through these APIs. Page-exit cleanup is best effort if the platform terminates the process. Resolving SDK-internal races requires an upstream fix and device validation.
+
+## Media failure reporting
+
+Recognized disposed track, RTP sender, receiver and transceiver `PlatformException`s, and missing LiveKit visualizer channels, are identified narrowly for diagnostics; classification does not suppress reporting or prove recovery. Permission and hardware failures retain their existing classification. Unknown failures remain unexpected. A current disable failure is reported and triggers controlled session shutdown; an obsolete failure is reported without changing a replacement session. Cached track state and completion of a LiveKit future do not verify that the underlying native operation succeeded.
+
+Some SDK platform calls are fire-and-forget: their asynchronous errors can escape the future Totem awaits and cannot be attributed reliably to a room or operation here. Existing Sentry integrations remain responsible for unhandled Dart and framework failures; no global error suppression is installed. A native `SIGABRT` cannot be recovered in Dart. Reporting and cleanup are best effort if the process terminates.
+
+## Remote subscription and renderer boundaries
+
+After admission enables manual subscriptions, the transport deduplicates requests by publication identity, invalidates them on unpublication or participant departure, and reconciles current publications after reconnect without repeating tracked requests. Closing prevents new requests. LiveKit's `subscribe()` sends a signaling update; its future is not an acknowledgement that a remote track or native WebRTC callback has completed, and the SDK offers no cancellation for a request already sent. Room teardown and LiveKit remain responsible for that in-flight work.
+
+The pinned SDK updates its renderer when a video track object or its underlying media stream changes, so session video retains its existing SID-based renderer key rather than remounting for presentation changes. Remote track reception, renderer attachment and disposal, signaling, and SDK/native peer-connection callbacks remain unavoidable. There is no evidence that serializing signaling requests would serialize those native callbacks, so no Android-specific subscription queue is used. Device-level join latency and native behavior require measurement on Android.
+
 ## Ownership matrix
 
 | Concern | Authority / canonical owner | Current owner(s) and allowed mutation | Observers, lifetime, persistence |

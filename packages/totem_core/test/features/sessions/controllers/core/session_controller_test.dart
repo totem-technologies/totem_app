@@ -812,32 +812,40 @@ void main() {
         check(room.disposeCount).equals(1);
       });
 
-      test('leaving on page exit signals LiveKit before any await', () {
-        const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        const options = SessionOptions(
-          sessionSlug: eventSlug,
-          token: 'test-token',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-          speakerEnabled: true,
-        );
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final room = _CountingRoom(MockLocalParticipant());
-        container.read(sessionControllerProvider(options).notifier)
-          ..room = room
-          // An unloading page runs nothing after the first await.
-          ..leaveOnPageExit();
-
-        check(room.disconnectCount).equals(1);
-      });
+      test(
+        'page-exit disconnect is best-effort while media release completes',
+        () async {
+          const eventSlug = 'test-session';
+          final container = _createContainerWithEventOverride(eventSlug);
+          addTearDown(container.dispose);
+          const options = SessionOptions(
+            sessionSlug: eventSlug,
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: false,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+            speakerEnabled: true,
+          );
+          final sub = container.listen(
+            sessionControllerProvider(options),
+            (_, _) {},
+            fireImmediately: true,
+          );
+          addTearDown(sub.close);
+          final controller = container.read(
+            sessionControllerProvider(options).notifier,
+          );
+          final room = _CountingRoom(MockLocalParticipant());
+          // Page exit cannot await teardown; transport release drains media
+          // before issuing the SDK disconnect.
+          controller
+            ..room = room
+            ..leaveOnPageExit();
+          check(room.disconnectCount).equals(0);
+          await pumpEventQueue();
+          check(room.disconnectCount).equals(1);
+        },
+      );
 
       test('concurrent leave calls dispose the connection once', () async {
         const eventSlug = 'test-session';
@@ -1067,11 +1075,20 @@ void main() {
             roundNumber: 0,
           );
 
+          final publication = Completer<bool>();
+          final publishing = controller.runtime.media.publish(
+            null,
+            () => publication.future,
+          );
           controller
             ..applyRoomState(ended)
             ..applyRoomState(ended);
           await pumpEventQueue();
 
+          check(room.disconnectCount).equals(1);
+          publication.complete(true);
+          await publishing;
+          await pumpEventQueue();
           check(room.disconnectCount).equals(1);
           disconnectGate.complete();
           await pumpEventQueue();
@@ -2167,6 +2184,8 @@ void main() {
         );
         final existingPublication = MockRemoteTrackPublication<RemoteTrack>();
         final publishedPublication = MockRemoteTrackPublication<RemoteTrack>();
+        when(() => existingPublication.sid).thenReturn('existing-track');
+        when(() => publishedPublication.sid).thenReturn('published-track');
         when(existingPublication.subscribe).thenAnswer((_) async {});
         when(publishedPublication.subscribe).thenAnswer((_) async {});
         final participant = _RemoteParticipantWithPublications(
@@ -2196,6 +2215,7 @@ void main() {
           await controller.activateConnectedRoom(room: room),
         ).equals(SessionJoinResult.success);
         await pumpEventQueue();
+        participant.publications.add(publishedPublication);
         await room.listener.trigger(
           TrackPublishedEvent(
             participant: participant,
@@ -2213,12 +2233,14 @@ void main() {
         verify(existingPublication.subscribe).called(1);
         verify(publishedPublication.subscribe).called(1);
 
+        participant.publications.remove(publishedPublication);
         await room.listener.trigger(
           TrackUnpublishedEvent(
             participant: participant,
             publication: publishedPublication,
           ),
         );
+        participant.publications.add(publishedPublication);
         await room.listener.trigger(
           TrackPublishedEvent(
             participant: participant,

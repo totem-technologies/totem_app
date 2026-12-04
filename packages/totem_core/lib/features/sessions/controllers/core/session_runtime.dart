@@ -427,10 +427,48 @@ class SessionRuntime {
     final completion = Completer<void>();
     _leaving = completion.future;
     _phase(SessionRuntimePhase.leaving);
+
+    Object? admissionError;
+    StackTrace? admissionStack;
+    Object? disconnectError;
+    StackTrace? disconnectStack;
+    Future<void> capture(
+      Future<void> operation,
+      void Function(Object, StackTrace) onError,
+    ) => operation.then<void>((_) {}, onError: onError);
+
+    final admissionClosing = capture(
+      Future<void>.sync(() async {
+        await admission?.close();
+      }),
+      (error, stack) {
+        admissionError = error;
+        admissionStack = stack;
+      },
+    );
+    final disconnecting = capture(Future<void>.sync(disconnect), (
+      error,
+      stack,
+    ) {
+      disconnectError = error;
+      disconnectStack = stack;
+    });
+
     unawaited(
       _leave(
         pending,
-        disconnect,
+        admissionClosing,
+        disconnecting,
+        () {
+          if (admissionError case final error?) {
+            Error.throwWithStackTrace(error, admissionStack!);
+          }
+        },
+        () {
+          if (disconnectError case final error?) {
+            Error.throwWithStackTrace(error, disconnectStack!);
+          }
+        },
       ).then(completion.complete, onError: completion.completeError),
     );
     return completion.future;
@@ -438,7 +476,10 @@ class SessionRuntime {
 
   Future<void> _leave(
     ConnectedSessionLease? pending,
-    Future<void> Function() disconnect,
+    Future<void> admissionClosing,
+    Future<void> disconnecting,
+    void Function() checkAdmissionError,
+    void Function() checkDisconnectError,
   ) async {
     try {
       await _releaseResources([
@@ -446,10 +487,14 @@ class SessionRuntime {
           await pending?.dispose();
         },
         () async {
-          await admission?.close();
+          await admissionClosing;
+          checkAdmissionError();
         },
         media.waitForPublications,
-        disconnect,
+        () async {
+          await disconnecting;
+          checkDisconnectError();
+        },
         cleanup,
       ]);
     } finally {

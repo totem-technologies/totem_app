@@ -244,9 +244,11 @@ class PreJoinMediaController extends _$PreJoinMediaController {
       track = await ref
           .read(preJoinPreviewTrackFactoryProvider)
           .createAudioTrack();
-      await track?.enable();
+      if (!_isLive) {
+        await _disposeTrack(track, 'microphone');
+        return null;
+      }
       await track?.start();
-      await track?.unmute(stopOnMute: false);
     } catch (error, stackTrace) {
       await _disposeTrack(track, 'microphone');
       if (!_isLive) return null;
@@ -548,6 +550,7 @@ class PreJoinMediaController extends _$PreJoinMediaController {
       );
     }
     try {
+      // The SDK retries stop during disposal, then releases its event resources.
       await track.dispose();
     } catch (error, stackTrace) {
       ErrorHandler.logError(

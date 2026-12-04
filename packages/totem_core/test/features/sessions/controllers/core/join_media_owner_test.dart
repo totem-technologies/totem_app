@@ -62,6 +62,86 @@ void main() {
     );
   }
 
+  test('disposeAll allows retry tracks retained during cleanup', () async {
+    final owner = JoinMediaOwner();
+    final previousTrack = MockLocalVideoTrack();
+    owner.retain(SessionJoinMedia(cameraTrack: previousTrack));
+    final stopping = Completer<bool>();
+    when(previousTrack.stop).thenAnswer((_) => stopping.future);
+
+    final cleanup = owner.disposeAll();
+    await pumpEventQueue();
+    check(identical(cleanup, owner.disposeAll())).isTrue();
+
+    final retryTrack = MockLocalVideoTrack();
+    final retryReceipt = owner.retain(
+      SessionJoinMedia(cameraTrack: retryTrack),
+    );
+    stopping.complete(true);
+    await cleanup;
+
+    verify(previousTrack.stop).called(1);
+    verify(previousTrack.dispose).called(1);
+    verifyNever(retryTrack.stop);
+    verifyNever(retryTrack.dispose);
+    check(await owner.publish(retryTrack, () async => true)).isTrue();
+    await retryReceipt.dispose();
+    await owner.disposeAll();
+    verifyNever(retryTrack.stop);
+    verifyNever(retryTrack.dispose);
+  });
+
+  test('disposal still runs when explicit stop fails', () async {
+    final owner = JoinMediaOwner();
+    final track = MockLocalVideoTrack();
+    final receipt = owner.retain(SessionJoinMedia(cameraTrack: track));
+    var stopFailed = false;
+    when(track.stop).thenAnswer((_) async {
+      stopFailed = true;
+      throw StateError('stop failed');
+    });
+    when(track.dispose).thenAnswer((_) async {
+      check(stopFailed).isTrue();
+      return true;
+    });
+
+    await receipt.dispose();
+
+    verify(track.stop).called(1);
+    verify(track.dispose).called(1);
+  });
+
+  test(
+    'track release waits for publication and blocks later publishes',
+    () async {
+      final owner = JoinMediaOwner();
+      final track = MockLocalVideoTrack();
+      final receipt = owner.retain(SessionJoinMedia(cameraTrack: track));
+      final publication = Completer<bool>();
+      final publishing = owner.publish(track, () => publication.future);
+      var released = false;
+      final release = receipt.dispose().then((_) => released = true);
+
+      await Future<void>.value();
+      check(released).isFalse();
+      var laterActionCalled = false;
+      check(
+        await owner.publish(track, () async {
+          laterActionCalled = true;
+          return true;
+        }),
+      ).isFalse();
+      check(laterActionCalled).isFalse();
+
+      publication.complete(false);
+      check(await publishing).isFalse();
+      await release;
+      check(released).isTrue();
+      verify(track.stop).called(1);
+      verify(track.dispose).called(1);
+    },
+  );
+
   test(
     'publication exception preserves preview-detach and exactly-once release',
     () async {

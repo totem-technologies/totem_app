@@ -14,8 +14,8 @@ import 'package:totem_core/shared/totem_icons.dart';
 /// icon while it is muted or missing. An unmuted microphone always renders
 /// bars; silence settles to small dots.
 ///
-/// Native platforms use the SDK visualizer. Web uses samples from the track's
-/// browser audio analyser.
+/// iOS and other native platforms use the SDK visualizer. Android uses the
+/// SDK speaking state, while web uses the track's browser audio analyser.
 class LiveKitMicrophoneLevel extends StatelessWidget {
   const LiveKitMicrophoneLevel({
     required this.track,
@@ -23,6 +23,7 @@ class LiveKitMicrophoneLevel extends StatelessWidget {
     required this.color,
     required this.barCount,
     this.microphoneOn,
+    this.speaking,
     this.iconSize = 20,
     super.key,
   });
@@ -56,14 +57,18 @@ class LiveKitMicrophoneLevel extends StatelessWidget {
   /// been subscribed locally yet.
   final bool Function()? microphoneOn;
 
+  /// SDK participant activity for platforms without a usable track visualizer.
+  final bool Function()? speaking;
+
   final double iconSize;
 
-  ({bool microphoneOn, AudioTrack? track}) _read() {
+  ({bool microphoneOn, bool speaking, AudioTrack? track}) _read() {
     final track = this.track();
     final microphoneOn =
         this.microphoneOn?.call() ?? (track != null && !track.muted);
     return (
       microphoneOn: microphoneOn,
+      speaking: microphoneOn && (speaking?.call() ?? false),
       track: microphoneOn && track != null && !track.muted ? track : null,
     );
   }
@@ -82,14 +87,30 @@ class LiveKitMicrophoneLevel extends StatelessWidget {
           );
         }
         final track = reading.track;
+        if (kIsWeb) {
+          if (track == null) {
+            return LevelBars.fixed(
+              List.filled(barCount, 0, growable: false),
+              color: color,
+            );
+          }
+          return _WebWaveform(track: track, barCount: barCount, color: color);
+        }
+        if (!usesNativeAudioVisualizer()) {
+          return LevelBars.fixed(
+            List<double>.filled(
+              barCount,
+              reading.speaking ? 0.5 : 0,
+              growable: false,
+            ),
+            color: color,
+          );
+        }
         if (track == null) {
           return LevelBars.fixed(
             List.filled(barCount, 0, growable: false),
             color: color,
           );
-        }
-        if (kIsWeb) {
-          return _WebWaveform(track: track, barCount: barCount, color: color);
         }
         return SoundWaveformWidget(
           audioTrack: track,

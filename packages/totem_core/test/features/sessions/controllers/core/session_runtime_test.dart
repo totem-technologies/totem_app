@@ -235,6 +235,77 @@ void main() {
   );
 
   test(
+    'leave starts transport closing immediately and waits for its media drain',
+    () async {
+      final h = _Harness();
+      check(
+        await h.runtime.join(operation: h.connect),
+      ).equals(SessionJoinResult.success);
+      final publication = Completer<bool>();
+      final publishing = h.runtime.media.publish(
+        null,
+        () => publication.future,
+      );
+      await Future<void>.value();
+      final closeStarted = Completer<void>();
+      var sdkDisconnects = 0;
+      var closeCalls = 0;
+      Future<void> closeTransport() async {
+        closeCalls++;
+        closeStarted.complete();
+        await publication.future;
+        sdkDisconnects++;
+      }
+
+      final leaving = h.runtime.leave(disconnect: closeTransport);
+      check(closeStarted.isCompleted).isTrue();
+      final repeatedLeave = h.runtime.leave(disconnect: closeTransport);
+
+      await closeStarted.future;
+      check(closeCalls).equals(1);
+      check(sdkDisconnects).equals(0);
+      check(h.factory.created.single.underlyingDisposals).equals(0);
+      publication.complete(true);
+      await publishing;
+      await Future.wait([leaving, repeatedLeave]);
+
+      check(sdkDisconnects).equals(1);
+      check(h.factory.created.single.underlyingDisposals).equals(1);
+      await h.runtime.dispose();
+    },
+  );
+
+  test(
+    'leave captures a synchronous disconnect error until media drains',
+    () async {
+      final h = _Harness();
+      check(
+        await h.runtime.join(operation: h.connect),
+      ).equals(SessionJoinResult.success);
+      final publication = Completer<bool>();
+      final publishing = h.runtime.media.publish(
+        null,
+        () => publication.future,
+      );
+      await Future<void>.value();
+      final disconnectStarted = Completer<void>();
+      final leaving = h.runtime.leave(
+        disconnect: () {
+          disconnectStarted.complete();
+          throw StateError('close failed');
+        },
+      );
+
+      await disconnectStarted.future;
+      check(publication.isCompleted).isFalse();
+      publication.complete(true);
+      await publishing;
+      await check(leaving).throws<StateError>();
+      check(h.factory.created.single.underlyingDisposals).equals(1);
+    },
+  );
+
+  test(
     'reconnect keeps the connection and page exit initiates disconnect immediately',
     () async {
       final h = _Harness();
