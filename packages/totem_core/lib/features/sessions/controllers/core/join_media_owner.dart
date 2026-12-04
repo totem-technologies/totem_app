@@ -13,13 +13,19 @@ class JoinMediaOwner {
   final List<LocalTrack> _tracks = [];
   // Weak ownership history prevents a repeated command reclaiming room tracks.
   final Expando<bool> _claimed = Expando<bool>();
+  final Expando<bool> _releaseRequested = Expando<bool>();
   final Set<Future<void>> _publications = {};
   final Map<LocalTrack, void Function()> _detachPreview = Map.identity();
+  bool _closed = false;
+  Future<void>? _disposingAll;
 
   Future<bool> publish(
     LocalTrack? track,
     Future<bool> Function() action,
   ) async {
+    if (_closed || (track != null && (_releaseRequested[track] ?? false))) {
+      return false;
+    }
     final completed = Completer<void>();
     _publications.add(completed.future);
     try {
@@ -66,18 +72,33 @@ class JoinMediaOwner {
 
   Future<void> disposeTrack(LocalTrack track) => _dispose([track]);
 
-  Future<void> disposeAll() async {
-    await waitForPublications();
-    await _dispose(_tracks.toList());
+  Future<void> disposeAll() {
+    final disposing = _disposingAll;
+    if (disposing != null) return disposing;
+
+    _closed = true;
+    final tracks = _tracks.toList();
+    final completion = _dispose(tracks).whenComplete(() {
+      _closed = false;
+      _disposingAll = null;
+    });
+    _disposingAll = completion;
+    return completion;
   }
 
   bool _contains(LocalTrack track) =>
       _tracks.any((owned) => identical(owned, track));
 
   Future<void> _dispose(Iterable<LocalTrack> candidates) async {
+    final requested = candidates.where(_contains).toList();
+    for (final track in requested) {
+      _releaseRequested[track] = true;
+    }
+    await waitForPublications();
+
     final owned = <LocalTrack>[];
     final detachments = <void Function()>{};
-    for (final track in candidates) {
+    for (final track in requested) {
       if (!_contains(track)) continue;
       _tracks.removeWhere((item) => identical(item, track));
       owned.add(track);
@@ -110,6 +131,7 @@ class JoinMediaOwner {
       );
     }
     try {
+      // The SDK retries stop during disposal, then releases its event resources.
       await track.dispose();
     } catch (error, stackTrace) {
       ErrorHandler.logError(

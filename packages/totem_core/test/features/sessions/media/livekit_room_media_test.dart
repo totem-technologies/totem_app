@@ -44,6 +44,22 @@ void main() {
       media.attach(null);
     });
 
+    test('detaching an old room preserves the newer room binding', () {
+      final newerRoom = _MockRoom();
+      when(
+        newerRoom.createListener,
+      ).thenAnswer((_) => EventsListener(roomEvents));
+      when(
+        () => newerRoom.getParticipantByIdentity('remote'),
+      ).thenReturn(remote);
+
+      media
+        ..attach(newerRoom)
+        ..detach(room);
+
+      check(media.stateOf('remote').hasCamera).isTrue();
+    });
+
     test('a remote camera is on before its track finishes starting', () async {
       // LiveKit reports a subscribed track before starting it locally, and
       // sends no event once it has started.

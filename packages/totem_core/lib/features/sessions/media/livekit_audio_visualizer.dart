@@ -51,6 +51,11 @@ bool waveformIsActive(List<double> samples, {required bool wasActive}) {
   return samples.any((sample) => sample >= threshold);
 }
 
+/// Whether this widget should start the SDK visualizer. Android's native
+/// visualizer is unreliable; web remains enabled for direct-widget callers.
+bool usesNativeAudioVisualizer() =>
+    kIsWeb || defaultTargetPlatform != TargetPlatform.android;
+
 /// Applies hysteresis on the Web Audio meter's 0.05-step scale.
 bool webWaveformIsActive(List<double> levels, {required bool wasActive}) {
   const activationThreshold = 0.15;
@@ -238,6 +243,7 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
 
     _samples.value = List.filled(widget.barCount, 0, growable: false);
     _backgroundSamples = List.filled(widget.barCount, 0, growable: false);
+    if (!usesNativeAudioVisualizer()) return;
 
     if (widget.sampleLevels == null) {
       _visualizerWatchdogTimer = Timer.periodic(_watchdogInterval, (_) {
@@ -347,6 +353,7 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
   @override
   void didUpdateWidget(SoundWaveformWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!usesNativeAudioVisualizer()) return;
     if (!identical(oldWidget.audioTrack, widget.audioTrack) ||
         oldWidget.barCount != widget.barCount ||
         oldWidget.sampleLevels != widget.sampleLevels) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,9 +11,100 @@ import 'package:totem_core/features/sessions/widgets/level_bars.dart';
 import '../livekit_mocks.dart';
 
 void main() {
+  group('native visualizer platform policy', () {
+    test('uses SDK speaking fallback on Android only', () {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      check(usesNativeAudioVisualizer()).isFalse();
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      check(usesNativeAudioVisualizer()).isTrue();
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      check(usesNativeAudioVisualizer()).isTrue();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  testWidgets(
+    'Android skips visualizer channels and sample streams through replacement and disposal',
+    (tester) async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final channelCalls = <MethodCall>[];
+      const channel = MethodChannel('livekit_client');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            channelCalls.add(call);
+            return true;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final firstSamples = StreamController<List<double>>.broadcast(sync: true);
+      final replacementSamples = StreamController<List<double>>.broadcast(
+        sync: true,
+      );
+      addTearDown(firstSamples.close);
+      addTearDown(replacementSamples.close);
+      final firstTrack = MockLocalAudioTrack();
+      final replacementTrack = MockLocalAudioTrack();
+
+      Future<void> pumpTrack(
+        MockLocalAudioTrack track,
+        Stream<List<double>> samples,
+      ) => tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 50,
+            height: 20,
+            child: SoundWaveformWidget(
+              audioTrack: track,
+              barCount: 5,
+              color: Colors.white,
+              sampleLevels: samples,
+            ),
+          ),
+        ),
+      );
+
+      await pumpTrack(firstTrack, firstSamples.stream);
+      firstSamples.add(const [1, 1, 1, 1, 1]);
+      await tester.pump();
+      check(firstSamples.hasListener).isFalse();
+      check(channelCalls).isEmpty();
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0, 0, 0, 0, 0]);
+
+      await pumpTrack(replacementTrack, replacementSamples.stream);
+      replacementSamples.add(const [0.2, 0.4, 0.6, 0.8, 1]);
+      await tester.pump();
+      check(firstSamples.hasListener).isFalse();
+      check(replacementSamples.hasListener).isFalse();
+      check(channelCalls).isEmpty();
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0, 0, 0, 0, 0]);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      firstSamples.add(const [1, 1, 1, 1, 1]);
+      replacementSamples.add(const [1, 1, 1, 1, 1]);
+      await tester.pump();
+      check(firstSamples.hasListener).isFalse();
+      check(replacementSamples.hasListener).isFalse();
+      check(channelCalls).isEmpty();
+    },
+  );
+
   testWidgets('renders louder microphone samples with taller bars', (
     tester,
   ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final samples = StreamController<List<double>>(sync: true);
     final track = MockLocalAudioTrack();
     addTearDown(samples.close);

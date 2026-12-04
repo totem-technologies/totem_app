@@ -1,5 +1,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,6 +108,177 @@ void main() {
       });
     }
 
+    test(
+      'reconnect pause rejects media commands rather than reporting success',
+      () async {
+        media.pauseForReconnect(room);
+
+        await check(
+          media.setMicrophoneEnabled(false),
+        ).throws<MediaOperationInvalidated>();
+        await check(
+          media.setCameraEnabled(false),
+        ).throws<MediaOperationInvalidated>();
+        verifyNever(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        );
+        verifyNever(() => participant.setCameraEnabled(false));
+      },
+    );
+
+    test(
+      'a disable after room detachment reports terminal invalidation',
+      () async {
+        media.attach(null);
+
+        await check(
+          media.setMicrophoneEnabled(false),
+        ).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.terminal);
+        });
+      },
+    );
+
+    test('stale room reconnect cannot resume the replacement room', () async {
+      media.pauseForReconnect(room);
+      final replacement = _MockRoom();
+      final replacementEvents = EventsEmitter<RoomEvent>();
+      final replacementParticipant = MockLocalParticipant();
+      when(
+        () => replacement.localParticipant,
+      ).thenReturn(replacementParticipant);
+      when(() => replacement.roomOptions).thenReturn(const RoomOptions());
+      when(
+        replacement.createListener,
+      ).thenAnswer((_) => EventsListener(replacementEvents));
+      when(
+        () => replacementParticipant.setMicrophoneEnabled(
+          false,
+          audioCaptureOptions: any(named: 'audioCaptureOptions'),
+        ),
+      ).thenAnswer((_) async => null);
+      media
+        ..attach(replacement)
+        ..pauseForReconnect(replacement);
+
+      await media.resumeAfterReconnect(room);
+      await check(
+        media.setMicrophoneEnabled(false),
+      ).throws<MediaOperationInvalidated>();
+      await media.resumeAfterReconnect(replacement);
+      await media.setMicrophoneEnabled(false);
+      verify(
+        () => replacementParticipant.setMicrophoneEnabled(
+          false,
+          audioCaptureOptions: any(named: 'audioCaptureOptions'),
+        ),
+      ).called(1);
+      media.attach(room);
+      await replacementEvents.dispose();
+    });
+
+    test(
+      'reconnect invalidation survives resume before queued disable drains',
+      () async {
+        final firstCommand = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => firstCommand.future);
+        final inFlight = media.setMicrophoneEnabled(true);
+        await pumpEventQueue();
+        final historical = media.setMicrophoneEnabled(false);
+
+        media.pauseForReconnect(room);
+        await media.resumeAfterReconnect(room);
+        firstCommand.complete(null);
+        await inFlight;
+        await check(historical).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.reconnecting);
+        });
+
+        verifyNever(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        );
+        verify(
+          () => participant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).called(1);
+      },
+    );
+
+    test(
+      'a queued disable reports terminal release before it drains',
+      () async {
+        final firstCommand = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => firstCommand.future);
+        when(participant.unpublishAllTracks).thenAnswer((_) async {});
+        final inFlight = media.setMicrophoneEnabled(true);
+        await pumpEventQueue();
+        final disabling = media.setMicrophoneEnabled(false);
+        final release = media.release();
+
+        firstCommand.complete(null);
+        await inFlight;
+        await check(disabling).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.terminal);
+        });
+        await release;
+        verifyNever(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'an in-flight disable reports reconnect invalidation after await',
+      () async {
+        final disable = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => disable.future);
+        final disabling = media.setMicrophoneEnabled(false);
+        await pumpEventQueue();
+
+        media.pauseForReconnect(room);
+        await media.resumeAfterReconnect(room);
+        disable.complete(null);
+
+        await check(disabling).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.reconnecting);
+        });
+      },
+    );
+
     for (final enabled in [true, false]) {
       test('toggling the microphone to $enabled keeps capture open', () async {
         await media.setMicrophoneEnabled(enabled);
@@ -202,6 +375,60 @@ void main() {
         () => participant.publishAudioTrack(track),
       ]);
     });
+
+    test(
+      'a muted join skips publish if room generation changes during mute',
+      () async {
+        final track = MockLocalAudioTrack();
+        final muteStarted = Completer<void>();
+        final finishMute = Completer<bool>();
+        when(() => track.mute(stopOnMute: false)).thenAnswer((_) {
+          muteStarted.complete();
+          return finishMute.future;
+        });
+        when(participant.unpublishAllTracks).thenAnswer((_) async {});
+
+        final joining = media.publishJoinMicrophone(track, muted: true);
+        await muteStarted.future;
+        final releasing = media.release();
+        finishMute.complete(true);
+
+        check(await joining).isFalse();
+        await releasing;
+        verifyNever(() => participant.publishAudioTrack(track));
+      },
+    );
+
+    test(
+      'a completed join publish transfers ownership across room change',
+      () async {
+        final track = MockLocalAudioTrack();
+        final publishing = Completer<void>();
+        final reply = Completer<MockLocalAudioTrackPublication>();
+        when(() => participant.publishAudioTrack(track)).thenAnswer((_) {
+          publishing.complete();
+          return reply.future;
+        });
+        when(
+          () => participant.removePublishedTrack(any()),
+        ).thenAnswer((_) async {});
+        final nextRoom = _MockRoom();
+        final nextParticipant = MockLocalParticipant();
+        when(() => nextRoom.localParticipant).thenReturn(nextParticipant);
+        when(() => nextRoom.roomOptions).thenReturn(const RoomOptions());
+        when(
+          nextRoom.createListener,
+        ).thenAnswer((_) => EventsListener(EventsEmitter<RoomEvent>()));
+
+        final join = media.publishJoinMicrophone(track, muted: false);
+        await publishing.future;
+        media.attach(nextRoom);
+        reply.complete(MockLocalAudioTrackPublication());
+
+        check(await join).isTrue();
+        verifyNever(() => participant.removePublishedTrack(any()));
+      },
+    );
 
     test('a join publish after release reports it did not publish', () async {
       when(participant.unpublishAllTracks).thenAnswer((_) async {});
@@ -341,6 +568,74 @@ void main() {
 
       tearDown(() => cameraMedia.attach(null));
 
+      test('disposes capture that completes after room replacement', () async {
+        final capture = Completer<LocalVideoTrack>();
+        final deferredMedia = LiveKitLocalMedia(
+          cameraCaptureOptions: SessionController.defaultCameraCaptureOptions,
+          createCameraTrack: (_) => capture.future,
+        )..attach(room);
+        addTearDown(() => deferredMedia.attach(null));
+        final replacement = _MockRoom();
+        final replacementParticipant = MockLocalParticipant();
+        when(
+          () => replacement.localParticipant,
+        ).thenReturn(replacementParticipant);
+        when(() => replacement.roomOptions).thenReturn(const RoomOptions());
+        when(
+          replacement.createListener,
+        ).thenAnswer((_) => EventsListener(EventsEmitter<RoomEvent>()));
+
+        when(captured.stop).thenThrow(StateError('stop failed'));
+        final enabling = deferredMedia.setCameraEnabled(true);
+        await pumpEventQueue();
+        deferredMedia.attach(replacement);
+        capture.complete(captured);
+        await enabling;
+
+        verifyNever(() => participant.publishVideoTrack(captured));
+        verify(captured.stop).called(1);
+        verify(captured.dispose).called(1);
+      });
+
+      test('leaves successful publication ownership to the old room', () async {
+        final publicationStarted = Completer<void>();
+        final publishReply = Completer<MockLocalTrackPublication>();
+        final publication = MockLocalTrackPublication(videoTrack: captured);
+        when(() => publication.sid).thenReturn('camera-publication');
+        when(() => participant.publishVideoTrack(captured)).thenAnswer((_) {
+          publicationStarted.complete();
+          return publishReply.future;
+        });
+
+        when(
+          () => participant.getTrackPublicationBySource(TrackSource.camera),
+        ).thenReturn(null);
+        final replacement = _MockRoom();
+        final replacementParticipant = MockLocalParticipant();
+        when(
+          () => replacement.localParticipant,
+        ).thenReturn(replacementParticipant);
+        when(() => replacement.roomOptions).thenReturn(const RoomOptions());
+        when(
+          replacement.createListener,
+        ).thenAnswer((_) => EventsListener(EventsEmitter<RoomEvent>()));
+
+        final enabling = cameraMedia.setCameraEnabled(true);
+        await publicationStarted.future;
+        cameraMedia.attach(replacement);
+        when(
+          () => participant.getTrackPublicationBySource(TrackSource.camera),
+        ).thenReturn(publication);
+        publishReply.complete(publication);
+        await enabling;
+
+        verifyNever(
+          () => participant.removePublishedTrack('camera-publication'),
+        );
+        verifyNever(captured.stop);
+        verifyNever(captured.dispose);
+      });
+
       test('is captured, then published', () async {
         when(() => participant.publishVideoTrack(captured)).thenAnswer(
           (_) async => MockLocalTrackPublication(videoTrack: captured),
@@ -465,6 +760,21 @@ void main() {
         ).deepEquals([(MediaKind.camera, true)]);
       });
 
+      test(
+        'camera loss is still detected while reconnect commands are paused',
+        () async {
+          await media.setCameraEnabled(true);
+          media.pauseForReconnect(room);
+
+          camera.endCapture();
+          await pumpEventQueue();
+
+          check(
+            lost.map((l) => (l.kind, l.wasOn)),
+          ).deepEquals([(MediaKind.camera, true)]);
+        },
+      );
+
       test('turning the camera off is not a loss', () async {
         await media.setCameraEnabled(true);
         await media.setCameraEnabled(false);
@@ -514,6 +824,68 @@ void main() {
       });
 
       test(
+        'a republished capture uses its current publication observer',
+        () async {
+          var sdkEndCallbacks = 0;
+          microphone.mediaStreamTrack.onEnded = () => sdkEndCallbacks++;
+          await media.setMicrophoneEnabled(true);
+          final republished = _publicationOf(microphone);
+          when(
+            () =>
+                participant.getTrackPublicationBySource(TrackSource.microphone),
+          ).thenReturn(republished);
+          await media.setMicrophoneEnabled(true);
+
+          microphone.endCapture();
+          await pumpEventQueue();
+
+          check(
+            lost.map((loss) => loss.kind),
+          ).deepEquals([MediaKind.microphone]);
+          check(sdkEndCallbacks).equals(1);
+          verify(() => republished.mute(stopOnMute: true)).called(1);
+          verifyNever(() => microphonePublication.mute(stopOnMute: true));
+        },
+      );
+
+      test(
+        'capture loss is muted after a full reconnect generation change',
+        () async {
+          await media.setMicrophoneEnabled(true);
+          media.pauseForReconnect(room);
+          await media.resumeAfterReconnect(room);
+
+          microphone.endCapture();
+          await pumpEventQueue();
+
+          check(
+            lost.map((loss) => loss.kind),
+          ).deepEquals([MediaKind.microphone]);
+          verify(() => microphonePublication.mute(stopOnMute: true)).called(1);
+        },
+      );
+
+      test(
+        'an ended capture is ignored after its publication is replaced',
+        () async {
+          await media.setMicrophoneEnabled(true);
+          final oldEnded = microphone.mediaStreamTrack.onEnded!;
+          final replacement = _CaptureTrack(TrackSource.microphone);
+          final replacementPublication = _publicationOf(replacement);
+          when(
+            () =>
+                participant.getTrackPublicationBySource(TrackSource.microphone),
+          ).thenReturn(replacementPublication);
+
+          oldEnded();
+          await pumpEventQueue();
+
+          check(lost).isEmpty();
+          verifyNever(() => microphonePublication.mute(stopOnMute: true));
+        },
+      );
+
+      test(
         'X13: any media operation hooks the capture it leaves behind',
         () async {
           await media.setCameraEnabled(true);
@@ -528,15 +900,166 @@ void main() {
         },
       );
 
-      test('release is not a loss', () async {
+      test('queued loss mute skips a replaced publication', () async {
         await media.setMicrophoneEnabled(true);
-        await media.release();
+        final operationComplete = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => operationComplete.future);
+        final operation = media.setMicrophoneEnabled(true);
+        await pumpEventQueue();
 
         microphone.endCapture();
+        final replacement = _CaptureTrack(TrackSource.microphone);
+        final replacementPublication = _publicationOf(replacement);
+        when(
+          () => participant.getTrackPublicationBySource(TrackSource.microphone),
+        ).thenReturn(replacementPublication);
+        operationComplete.complete(null);
+        await operation;
         await pumpEventQueue();
+
+        verifyNever(() => microphonePublication.mute(stopOnMute: true));
+      });
+
+      test('release is not a loss, including while unpublishing', () async {
+        await media.setMicrophoneEnabled(true);
+        final unpublishing = Completer<void>();
+        final release = Completer<void>();
+        when(() => participant.unpublishAllTracks()).thenAnswer((_) {
+          unpublishing.complete();
+          return release.future;
+        });
+
+        final releasing = media.release();
+        await unpublishing.future;
+        microphone.endCapture();
+        await pumpEventQueue();
+        release.complete();
+        await releasing;
 
         check(lost).isEmpty();
       });
+
+      test(
+        'releaseRoom drains detached room without blocking current room',
+        () async {
+          final operationStarted = Completer<void>();
+          final finishOperation = Completer<LocalTrackPublication?>();
+          when(
+            () => participant.setMicrophoneEnabled(
+              true,
+              audioCaptureOptions: any(named: 'audioCaptureOptions'),
+            ),
+          ).thenAnswer((_) {
+            operationStarted.complete();
+            return finishOperation.future;
+          });
+          final oldOperation = media.setMicrophoneEnabled(true);
+          await operationStarted.future;
+
+          final nextRoom = _MockRoom();
+          final nextParticipant = MockLocalParticipant();
+          when(() => nextRoom.localParticipant).thenReturn(nextParticipant);
+          when(() => nextRoom.roomOptions).thenReturn(const RoomOptions());
+          when(
+            nextRoom.createListener,
+          ).thenAnswer((_) => EventsListener(EventsEmitter<RoomEvent>()));
+          when(
+            () => nextParticipant.setMicrophoneEnabled(
+              true,
+              audioCaptureOptions: any(named: 'audioCaptureOptions'),
+            ),
+          ).thenAnswer((_) async => null);
+          media.attach(nextRoom);
+
+          final releasingOldRoom = media.releaseRoom(room);
+          await media.setMicrophoneEnabled(true);
+          verify(
+            () => nextParticipant.setMicrophoneEnabled(
+              true,
+              audioCaptureOptions: any(named: 'audioCaptureOptions'),
+            ),
+          ).called(1);
+          verifyNever(() => participant.unpublishAllTracks());
+
+          finishOperation.complete(null);
+          await oldOperation;
+          await releasingOldRoom;
+          verify(() => participant.unpublishAllTracks()).called(1);
+          verifyNever(nextParticipant.unpublishAllTracks);
+
+          media.detachRoom(room);
+          check(media.isAvailable).isTrue();
+        },
+      );
+
+      test('room B work proceeds while room A release is pending', () async {
+        final unpublishing = Completer<void>();
+        final finishRelease = Completer<void>();
+        when(() => participant.unpublishAllTracks()).thenAnswer((_) {
+          unpublishing.complete();
+          return finishRelease.future;
+        });
+        final releasing = media.release();
+        await unpublishing.future;
+
+        final nextRoom = _MockRoom();
+        final nextParticipant = MockLocalParticipant();
+        final nextEvents = EventsEmitter<RoomEvent>();
+        when(() => nextRoom.localParticipant).thenReturn(nextParticipant);
+        when(() => nextRoom.roomOptions).thenReturn(const RoomOptions());
+        when(
+          nextRoom.createListener,
+        ).thenAnswer((_) => EventsListener(nextEvents));
+        when(
+          () => nextParticipant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) async => null);
+        media.attach(nextRoom);
+
+        await media.setMicrophoneEnabled(true);
+
+        verify(
+          () => nextParticipant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).called(1);
+        finishRelease.complete();
+        await releasing;
+      });
+
+      test(
+        'capture end from a detached room is ignored after reattach',
+        () async {
+          await media.setMicrophoneEnabled(true);
+          final oldEnded = microphone.mediaStreamTrack.onEnded!;
+          final nextRoom = _MockRoom();
+          final nextParticipant = MockLocalParticipant();
+          when(() => nextRoom.localParticipant).thenReturn(nextParticipant);
+          when(() => nextRoom.roomOptions).thenReturn(const RoomOptions());
+          when(
+            nextRoom.createListener,
+          ).thenAnswer((_) => EventsListener(EventsEmitter<RoomEvent>()));
+          media.attach(nextRoom);
+          clearInteractions(participant);
+
+          oldEnded();
+          await pumpEventQueue();
+
+          check(lost).isEmpty();
+          verifyNever(
+            () =>
+                participant.getTrackPublicationBySource(TrackSource.microphone),
+          );
+        },
+      );
 
       test("keeps LiveKit's own end handler", () async {
         var liveKitHandled = false;

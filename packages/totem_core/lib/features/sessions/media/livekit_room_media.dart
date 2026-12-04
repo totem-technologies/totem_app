@@ -1,5 +1,6 @@
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/features/sessions/media/livekit_audio_visualizer.dart';
 import 'package:totem_core/features/sessions/media/livekit_microphone_level.dart';
 import 'package:totem_core/features/sessions/media/livekit_participant_video.dart';
 import 'package:totem_core/features/sessions/media/livekit_speaker_level.dart';
@@ -12,7 +13,7 @@ import 'package:totem_core/features/sessions/media/room_media.dart';
 /// The session controller owns one instance for its lifetime and attaches
 /// each new [Room] to it.
 class LiveKitRoomMedia implements RoomMedia {
-  // The room re-emits every participant's track and mute events.
+  // The room re-emits participant track, mute, and active-speaker changes.
   late final _media = LiveKitRoomBinding(
     (listener, notify) => listener
       ..on<RoomConnectedEvent>((_) => notify())
@@ -26,11 +27,17 @@ class LiveKitRoomMedia implements RoomMedia {
       ..on<LocalTrackPublishedEvent>((_) => notify())
       ..on<LocalTrackUnpublishedEvent>((_) => notify())
       ..on<TrackMutedEvent>((_) => notify())
-      ..on<TrackUnmutedEvent>((_) => notify()),
+      ..on<TrackUnmutedEvent>((_) => notify())
+      ..on<ActiveSpeakersChangedEvent>((_) => notify()),
   );
 
   void attach(Room? room) {
     _media.attach(room);
+  }
+
+  /// Detaches only [room], preserving a newer transport's binding.
+  void detach(Room room) {
+    if (identical(_media.room, room)) _media.attach(null);
   }
 
   Participant? _participant(String identity) =>
@@ -108,6 +115,15 @@ class LiveKitRoomMedia implements RoomMedia {
       color: color,
       barCount: barCount,
       iconSize: iconSize,
+      microphoneOn: usesNativeAudioVisualizer()
+          ? null
+          : () {
+              final participant = _media.room?.localParticipant;
+              return participant != null && isMicrophoneOn(participant);
+            },
+      speaking: usesNativeAudioVisualizer()
+          ? null
+          : () => _media.room?.localParticipant?.isSpeaking ?? false,
     );
   }
 

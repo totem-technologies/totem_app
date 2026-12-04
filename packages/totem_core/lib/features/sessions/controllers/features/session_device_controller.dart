@@ -15,6 +15,7 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
+import 'package:totem_core/features/sessions/media/media_error_classifier.dart';
 import 'package:totem_core/shared/logger.dart';
 
 part 'session_device_controller.g.dart';
@@ -158,7 +159,17 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   /// Recomputes the controls after the session's state changes, since they
   /// follow it until each track is first published.
-  void syncWithSession() => _emitState();
+  void syncWithSession() {
+    _emitState();
+    if (session.state.connection.isReconnecting ||
+        session.state.connectionState != RoomConnectionState.connected) {
+      return;
+    }
+    for (final entry in _deferredTurnOns.entries.toList()) {
+      _deferredTurnOns.remove(entry.key);
+      unawaited(_enqueue(entry.key, () => _turnOn(entry.key, entry.value)));
+    }
+  }
 
   @override
   SessionDeviceState build(SessionController session) {
@@ -194,6 +205,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   final Map<MediaKind, int> _requests = {
     for (final kind in MediaKind.values) kind: 0,
   };
+  final Map<MediaKind, int> _deferredTurnOns = {};
 
   int _request(MediaKind kind) => _requests[kind] = _requests[kind]! + 1;
 
@@ -226,15 +238,28 @@ class SessionDeviceController extends _$SessionDeviceController {
     if (!_disposed) _emitState();
   }
 
-  bool _isOn(MediaKind kind) => switch (kind) {
-    MediaKind.camera => _media.isCameraEnabled,
-    MediaKind.microphone => _media.isMicrophoneEnabled,
-  };
+  Future<void> _setEnabled(LocalMedia media, MediaKind kind, bool enabled) =>
+      switch (kind) {
+        MediaKind.camera => media.setCameraEnabled(enabled),
+        MediaKind.microphone => media.setMicrophoneEnabled(enabled),
+      };
 
-  Future<void> _setEnabled(MediaKind kind, bool enabled) => switch (kind) {
-    MediaKind.camera => _media.setCameraEnabled(enabled),
-    MediaKind.microphone => _media.setMicrophoneEnabled(enabled),
-  };
+  bool _isSameRoom(LocalMedia media, Object? attempt) =>
+      identical(_media, media) && identical(session.activeAttempt, attempt);
+
+  Future<void> _disconnectIfCurrent(LocalMedia media, Object? attempt) async {
+    if (!_isSameRoom(media, attempt)) return;
+    try {
+      await session.disconnectFromRoom();
+    } catch (error, stackTrace) {
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Failed to disconnect after a media privacy failure',
+      );
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+  }
 
   /// The session's [kind], for the shared turn-on and recovery flow.
   MediaControl control(MediaKind kind) => MediaControl(
@@ -250,48 +275,138 @@ class SessionDeviceController extends _$SessionDeviceController {
   /// the way of is announced through [turnOnBlocked].
   Future<TurnOnOutcome> turnOn(MediaKind kind) {
     final request = _request(kind);
+    if (session.state.connection.isReconnecting) {
+      _deferredTurnOns[kind] = request;
+      return Future.value(const TurnOnSkipped());
+    }
+    _deferredTurnOns.remove(kind);
     return _enqueue(kind, () => _turnOn(kind, request));
   }
 
-  Future<TurnOnOutcome> _turnOn(MediaKind kind, int request) async {
+  Future<TurnOnOutcome> _turnOn(
+    MediaKind kind,
+    int request, {
+    bool retriedAfterReconnect = false,
+  }) async {
+    final media = _media;
+    final attempt = session.activeAttempt;
     if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
-    if (!_media.isAvailable) {
+    if (session.state.connection.isReconnecting) {
+      _deferredTurnOns[kind] = request;
+      return const TurnOnSkipped();
+    }
+    if (!media.isAvailable) {
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
       return const TurnOnSkipped();
     }
-    if (_isOn(kind)) {
+    final isOn = switch (kind) {
+      MediaKind.camera => media.isCameraEnabled,
+      MediaKind.microphone => media.isMicrophoneEnabled,
+    };
+    if (isOn) {
       // Already capturing, so any earlier problem no longer holds.
       _setProblem(kind, null);
       return const TurnedOn();
     }
 
     try {
-      await _setEnabled(kind, true);
-    } on MediaPublishException catch (error) {
-      if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
+      await _setEnabled(media, kind, true);
+    } on MediaOperationInvalidated catch (error) {
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        return const TurnOnSkipped();
+      }
+      if (error.reason == MediaOperationInvalidation.reconnecting) {
+        if (session.state.connection.isReconnecting) {
+          _deferredTurnOns[kind] = request;
+        } else if (!retriedAfterReconnect &&
+            session.state.connectionState == RoomConnectionState.connected) {
+          unawaited(
+            _enqueue(
+              kind,
+              () => _turnOn(kind, request, retriedAfterReconnect: true),
+            ),
+          );
+        }
+      }
+      return const TurnOnSkipped();
+    } on MediaPublishException catch (error, stackTrace) {
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        ErrorHandler.report(
+          error.cause,
+          stackTrace: stackTrace,
+          message: 'Stale ${kind.name} publish failed',
+        );
+        return const TurnOnSkipped();
+      }
       logger.w('The room could not take the ${kind.name}', error: error);
       // The device was captured, which proves its permission (WS1).
       _permissions.recordCaptureSuccess(kind);
-      // The user changed their mind while it started: the failure is moot.
-      if (!_isLatest(kind, request)) return const TurnOnSkipped();
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        return const TurnOnSkipped();
+      }
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
       _emitState();
       return const TurnOnSkipped();
     } catch (error, stackTrace) {
-      if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        ErrorHandler.report(
+          error,
+          stackTrace: stackTrace,
+          message: 'Stale ${kind.name} capture failed',
+        );
+        return const TurnOnSkipped();
+      }
+      final lifecycleError = classifyMediaError(error);
+      if (lifecycleError != null) {
+        ErrorHandler.report(
+          error,
+          stackTrace: stackTrace,
+          message: 'Failed to turn on the ${kind.name}',
+          diagnostics: {'media_error_kind': lifecycleError.name},
+        );
+        if (_disposed || !_isLatest(kind, request)) {
+          return const TurnOnSkipped();
+        }
+        const failure = DeviceFailed(DeviceProblem.failed);
+        _setProblem(kind, failure.problem);
+        return const TurnOnFailed(DeviceFailed(DeviceProblem.failed));
+      }
       final failure = await _permissions.recordCaptureFailure(
         kind,
         error,
         stackTrace,
+        isValid: () =>
+            !_disposed &&
+            _isLatest(kind, request) &&
+            _isSameRoom(media, attempt),
       );
-      // The user changed their mind while it started: the failure is moot.
-      if (!_isLatest(kind, request)) return const TurnOnSkipped();
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        return const TurnOnSkipped();
+      }
       _setProblem(kind, failure.problem);
       return TurnOnFailed(failure);
     }
-    if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
+    if (_disposed ||
+        !_isLatest(kind, request) ||
+        !_isSameRoom(media, attempt)) {
+      return const TurnOnSkipped();
+    }
     // The room went away meanwhile, so nothing was captured.
-    if (!_isOn(kind)) {
+    final enabled = switch (kind) {
+      MediaKind.camera => media.isCameraEnabled,
+      MediaKind.microphone => media.isMicrophoneEnabled,
+    };
+    if (!enabled) {
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
       return const TurnOnSkipped();
     }
@@ -302,25 +417,65 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> _turnOff(MediaKind kind) {
     final request = _request(kind);
-    return _enqueue(kind, () async {
-      if (_disposed || !_isLatest(kind, request)) return;
+    final media = _media;
+    final attempt = session.activeAttempt;
+    _deferredTurnOns.remove(kind);
+    if (_disposed) return Future.value();
+    if (session.state.connection.isReconnecting) {
       _problems[kind] = null;
+      return _disconnectIfCurrent(media, attempt);
+    }
+    return _enqueue(kind, () async {
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        return;
+      }
+      _problems[kind] = null;
+      if (session.state.connection.isReconnecting) {
+        await _disconnectIfCurrent(media, attempt);
+        return;
+      }
       // Sent even when the device reads off: the join publishes it on the
       // media's own queue, so it can read off while a publish is in flight.
       // The media runs this after that publish, and does nothing when
       // there's nothing published.
-      if (_media.isAvailable) {
+      if (media.isAvailable) {
         try {
-          await _setEnabled(kind, false);
+          await switch (kind) {
+            MediaKind.camera => media.setCameraEnabled(false),
+            MediaKind.microphone => media.setMicrophoneEnabled(false),
+          };
+        } on MediaOperationInvalidated catch (error) {
+          if (error.reason == MediaOperationInvalidation.reconnecting &&
+              !_disposed &&
+              _isSameRoom(media, attempt)) {
+            await _disconnectIfCurrent(media, attempt);
+          }
         } catch (error, stackTrace) {
-          ErrorHandler.logError(
+          final lifecycleError = classifyMediaError(error);
+          ErrorHandler.report(
             error,
             stackTrace: stackTrace,
             message: 'Failed to turn off the ${kind.name}',
+            diagnostics: lifecycleError == null
+                ? null
+                : {'media_error_kind': lifecycleError.name},
           );
+          if (!_disposed && _isSameRoom(media, attempt)) {
+            try {
+              await _disconnectIfCurrent(media, attempt);
+            } catch (_) {
+              Error.throwWithStackTrace(error, stackTrace);
+            }
+          }
         }
       }
-      if (!_disposed) _emitState();
+      if (!_disposed &&
+          _isLatest(kind, request) &&
+          _isSameRoom(media, attempt)) {
+        _emitState();
+      }
     });
   }
 
@@ -363,6 +518,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   Future<void>? _deviceListenerSetup;
   int _deviceListenerGeneration = 0;
   bool _disposed = false;
+  Future<void>? _disposal;
   bool _userSpeakerPreference = true;
   bool _hasExternalOutput = false;
   int _audioRouteRevision = 0;
@@ -491,10 +647,10 @@ class SessionDeviceController extends _$SessionDeviceController {
   String? get selectedCameraDeviceId => _media.cameraDeviceId;
 
   Future<void> setCameraFacing(CameraFacing facing) =>
-      _switchCamera(() => _media.setCameraFacing(facing));
+      _switchCamera((media) => media.setCameraFacing(facing));
 
   Future<void> switchCameraPosition() =>
-      _switchCamera(_media.switchCameraFacing);
+      _switchCamera((media) => media.switchCameraFacing());
 
   @visibleForTesting
   Future<void> handleExternalOutputChanged(bool hasExternalOutput) async {
@@ -566,14 +722,27 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> _autoSetSpeakerphone(bool enabled) {
     final request = ++_speakerphoneRequest;
+    final media = _media;
+    final attempt = session.activeAttempt;
     final result = _speakerphoneQueue.then((_) async {
-      if (_disposed || request != _speakerphoneRequest || !_media.isAvailable) {
+      if (_disposed ||
+          request != _speakerphoneRequest ||
+          !_isSameRoom(media, attempt) ||
+          !media.isAvailable) {
         return;
       }
-      await _media.setSpeakerOutputPreferred(enabled);
-      if (_disposed || request != _speakerphoneRequest) return;
+      await media.setSpeakerOutputPreferred(enabled);
+      if (_disposed ||
+          request != _speakerphoneRequest ||
+          !_isSameRoom(media, attempt)) {
+        return;
+      }
       await _refreshSpeakerphoneState(emit: false);
-      if (_disposed || request != _speakerphoneRequest) return;
+      if (_disposed ||
+          request != _speakerphoneRequest ||
+          !_isSameRoom(media, attempt)) {
+        return;
+      }
       _emitState();
     });
     _speakerphoneQueue = result.catchError((Object _) {});
@@ -584,8 +753,10 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> selectAudioOutputDevice(MediaDeviceInfo device) async {
     try {
-      await _media.selectAudioOutput(device);
-      _emitState();
+      final media = _media;
+      final attempt = session.activeAttempt;
+      await media.selectAudioOutput(device);
+      if (!_disposed && _isSameRoom(media, attempt)) _emitState();
     } catch (error, stackTrace) {
       logger.w(
         'Failed to select audio output.',
@@ -597,7 +768,10 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> requestAudioOutputDevice() async {
     try {
-      await _media.requestAudioOutput();
+      final media = _media;
+      final attempt = session.activeAttempt;
+      await media.requestAudioOutput();
+      if (_disposed || !_isSameRoom(media, attempt)) return;
       // selectAudioOutput() grants may expose devices without firing
       // navigator.mediaDevices.devicechange.
       ref.invalidate(mediaDevicesProvider);
@@ -621,34 +795,46 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> selectCameraDevice(MediaDeviceInfo device) async {
     if (!_media.isAvailable) return;
-    await _switchCamera(() => _media.selectCamera(device));
+    await _switchCamera((media) => media.selectCamera(device));
   }
 
   /// Switching cameras captures again, so it can fail like turning the
   /// camera on, and a failure is recorded and shown the same way (X9, X13).
-  Future<void> _switchCamera(Future<void> Function() change) {
+  Future<void> _switchCamera(Future<void> Function(LocalMedia media) change) {
     const kind = MediaKind.camera;
     final request = _requests[kind]!;
+    final media = _media;
+    final attempt = session.activeAttempt;
     return _enqueue(kind, () async {
-      if (_disposed) return;
-      final wasOn = _isOn(kind);
+      if (_disposed ||
+          !_isLatest(kind, request) ||
+          !_isSameRoom(media, attempt)) {
+        return;
+      }
+      final wasOn = media.isCameraEnabled;
       try {
-        await change();
+        await change(media);
       } catch (error, stackTrace) {
-        if (_disposed) return;
         final failure = await _permissions.recordCaptureFailure(
           kind,
           error,
           stackTrace,
+          isValid: () =>
+              !_disposed &&
+              _isLatest(kind, request) &&
+              _isSameRoom(media, attempt),
         );
-        if (_isLatest(kind, request)) {
-          _problems[kind] = failure.problem;
-          // The user was on camera and it dropped, so tell them (X13).
-          if (wasOn) flagNeedsAttention(kind);
+        if (_disposed ||
+            !_isLatest(kind, request) ||
+            !_isSameRoom(media, attempt)) {
+          return;
         }
+        _problems[kind] = failure.problem;
+        // The user was on camera and it dropped, so tell them (X13).
+        if (wasOn) flagNeedsAttention(kind);
         // The old capture is gone; show the camera off, with its problem.
         try {
-          await _media.setCameraEnabled(false);
+          await media.setCameraEnabled(false);
         } catch (error, stackTrace) {
           ErrorHandler.logError(
             error,
@@ -657,7 +843,7 @@ class SessionDeviceController extends _$SessionDeviceController {
           );
         }
       } finally {
-        if (!_disposed) _emitState();
+        if (!_disposed && _isSameRoom(media, attempt)) _emitState();
       }
     });
   }
@@ -665,6 +851,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   /// Invalidates queued device intents before a connection is released.
   void cancelPendingOperations() {
     MediaKind.values.forEach(_request);
+    _deferredTurnOns.clear();
     _speakerphoneRequest++;
   }
 
@@ -681,9 +868,13 @@ class SessionDeviceController extends _$SessionDeviceController {
     await devicesChangedSubscription?.cancel();
   }
 
-  Future<void> dispose() async {
-    if (_disposed) return;
+  Future<void> dispose() => _disposal ??= _dispose();
+
+  Future<void> _dispose() async {
     _disposed = true;
+    final pendingOperations = [..._queues.values, _speakerphoneQueue];
     await stopDeviceChangeListener();
+    await _deviceListenerSetup;
+    await Future.wait(pendingOperations);
   }
 }

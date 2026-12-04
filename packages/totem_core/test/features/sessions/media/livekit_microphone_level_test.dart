@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart'
@@ -55,6 +56,28 @@ void main() {
   }
 
   group('a preview track', () {
+    testWidgets('keeps an unmuted Android preview static without SDK state', (
+      tester,
+    ) async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await pumpLevel(
+        tester,
+        LiveKitMicrophoneLevel.preview(
+          _audioTrack(),
+          color: Colors.white,
+          barCount: 5,
+        ),
+      );
+
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0, 0, 0, 0, 0]);
+      check(find.byType(SoundWaveformWidget).evaluate()).isEmpty();
+      await unmount(tester);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('shows the muted icon while the track is muted', (
       tester,
     ) async {
@@ -103,12 +126,76 @@ void main() {
   group('a room microphone', () {
     late StreamController<void> changes;
 
-    setUp(() => changes = StreamController<void>.broadcast(sync: true));
-    tearDown(() => changes.close());
+    setUp(() {
+      changes = StreamController<void>.broadcast(sync: true);
+    });
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      return changes.close();
+    });
+
+    testWidgets('uses SDK speaking state for Android microphone bars', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final first = _audioTrack();
+      final replacement = _audioTrack();
+      AudioTrack? published = first;
+      var speaking = false;
+
+      await pumpLevel(
+        tester,
+        LiveKitMicrophoneLevel(
+          track: () => published,
+          changes: changes.stream,
+          speaking: () => speaking,
+          color: Colors.white,
+          barCount: 5,
+        ),
+      );
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0, 0, 0, 0, 0]);
+      check(find.byType(SoundWaveformWidget).evaluate()).isEmpty();
+
+      speaking = true;
+      changes.add(null);
+      await tester.pump();
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0.5, 0.5, 0.5, 0.5, 0.5]);
+
+      published = replacement;
+      changes.add(null);
+      await tester.pump();
+      check(find.byType(LevelBars).evaluate()).length.equals(1);
+      check(find.byType(SoundWaveformWidget).evaluate()).isEmpty();
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0.5, 0.5, 0.5, 0.5, 0.5]);
+
+      speaking = false;
+      changes.add(null);
+      await tester.pump();
+      check(
+        tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+      ).deepEquals(const [0, 0, 0, 0, 0]);
+
+      published = null;
+      changes.add(null);
+      await tester.pump();
+      check(find.byType(TotemIcon).evaluate()).length.equals(1);
+      check(find.byType(LevelBars).evaluate()).isEmpty();
+
+      await unmount(tester);
+      check(changes.hasListener).isFalse();
+      debugDefaultTargetPlatformOverride = null;
+    });
 
     testWidgets('shows the level once the microphone is published', (
       tester,
     ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       AudioTrack? published;
 
       await pumpLevel(
@@ -129,11 +216,13 @@ void main() {
       check(showsBars()).isTrue();
       check(find.byType(TotemIcon).evaluate()).isEmpty();
       await unmount(tester);
+      debugDefaultTargetPlatformOverride = null;
     });
 
     testWidgets('replaces the waveform track without retaining the old one', (
       tester,
     ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       final first = _audioTrack();
       final replacement = _audioTrack();
       AudioTrack? published = first;
@@ -158,6 +247,7 @@ void main() {
       check(waveform.audioTrack).equals(replacement);
       check(find.byType(SoundWaveformWidget).evaluate()).length.equals(1);
       await unmount(tester);
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 }

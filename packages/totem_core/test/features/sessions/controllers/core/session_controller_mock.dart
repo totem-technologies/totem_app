@@ -158,6 +158,7 @@ class FakeSessionController implements SessionController {
   SessionRoomState mockState = _createSessionState();
   SessionDeviceController mockDevices = FakeSessionDeviceController();
   bool disconnectFromRoomCalled = false;
+  Error? disconnectFromRoomError;
   List<SessionChatMessage> get addedChatMessages => chat.messages;
   bool isCurrentUserKeeperValue = false;
   SessionOptions mockOptions = testSessionOptions;
@@ -205,6 +206,7 @@ class FakeSessionController implements SessionController {
   @override
   Future<void> disconnectFromRoom() async {
     disconnectFromRoomCalled = true;
+    if (disconnectFromRoomError case final error?) throw error;
   }
 
   @override

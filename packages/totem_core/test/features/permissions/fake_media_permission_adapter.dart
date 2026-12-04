@@ -30,6 +30,8 @@ class FakeMediaPermissionAdapter implements MediaPermissionAdapter {
   bool devicesListed;
   final requested = <MediaKind>[];
   int settingsOpened = 0;
+  Completer<void>? hasDeviceGate;
+  Completer<void>? hasDeviceStarted;
 
   /// Holds queries until completed, to test what happens before they finish.
   Completer<void>? queryGate;
@@ -65,7 +67,11 @@ class FakeMediaPermissionAdapter implements MediaPermissionAdapter {
   }
 
   @override
-  Future<bool> hasDevice(MediaKind kind) async => devicesListed;
+  Future<bool> hasDevice(MediaKind kind) async {
+    hasDeviceStarted?.complete();
+    await hasDeviceGate?.future;
+    return devicesListed;
+  }
 
   @override
   Stream<void> get changes => _changes.stream;

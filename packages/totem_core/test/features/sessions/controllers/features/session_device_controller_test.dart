@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
@@ -47,6 +49,14 @@ void main() {
 
     SessionDeviceState deviceState() =>
         container.read(sessionDeviceControllerProvider(session));
+
+    void setReconnecting(bool value) {
+      session.mockState = SessionRoomState(
+        connection: session.state.connection.copyWith(isReconnecting: value),
+        participants: session.state.participants,
+        turn: session.state.turn,
+      );
+    }
 
     test('browser route notifications are enabled after setup', () async {
       final devices = controller();
@@ -119,6 +129,98 @@ void main() {
 
       check(media.microphoneCommands).deepEquals([false]);
       check(media.cameraCommands).deepEquals([false]);
+    });
+
+    test('turning off during reconnect disconnects the session', () async {
+      setReconnecting(true);
+
+      await controller().disableMicrophone();
+
+      check(session.disconnectFromRoomCalled).isTrue();
+      check(media.microphoneCommands).isEmpty();
+    });
+
+    test('queued off disconnects if reconnect begins before it runs', () async {
+      final started = Completer<void>();
+      final gate = Completer<void>();
+      media.onCameraCommand = (_) async {
+        started.complete();
+        await gate.future;
+      };
+      final devices = controller();
+      final turningOn = devices.turnOn(MediaKind.camera);
+      await started.future;
+      final turningOff = devices.disableCamera();
+      setReconnecting(true);
+      gate.complete();
+
+      check(await turningOn).isA<TurnOnSkipped>();
+      await turningOff;
+
+      check(session.disconnectFromRoomCalled).isTrue();
+      check(media.cameraCommands).deepEquals([true]);
+    });
+
+    test(
+      'reconnect off disconnects without waiting for a pending turn-on',
+      () async {
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onCameraCommand = (_) async {
+          started.complete();
+          await gate.future;
+        };
+        final devices = controller();
+        final turningOn = devices.turnOn(MediaKind.camera);
+        await started.future;
+        setReconnecting(true);
+
+        await devices.disableCamera();
+
+        check(session.disconnectFromRoomCalled).isTrue();
+        var disposed = false;
+        final disposal = devices.dispose().then((_) => disposed = true);
+        await pumpEventQueue();
+        check(disposed).isFalse();
+
+        gate.complete();
+        check(await turningOn).isA<TurnOnSkipped>();
+        await disposal;
+        check(disposed).isTrue();
+        check(media.cameraCommands).deepEquals([true]);
+      },
+    );
+
+    test(
+      'turning on during reconnect waits for successful reconnection',
+      () async {
+        final devices = controller();
+        setReconnecting(true);
+
+        check(await devices.turnOn(MediaKind.microphone)).isA<TurnOnSkipped>();
+        check(media.microphoneCommands).isEmpty();
+
+        setReconnecting(false);
+        devices.syncWithSession();
+        await pumpEventQueue();
+
+        check(media.microphoneCommands).deepEquals([true]);
+        check(deviceState().isMicrophoneEnabled).isTrue();
+      },
+    );
+
+    test('a later off cancels a deferred turn-on', () async {
+      final devices = controller();
+      setReconnecting(true);
+
+      await devices.turnOn(MediaKind.microphone);
+      await devices.disableMicrophone();
+      setReconnecting(false);
+      devices.syncWithSession();
+      await pumpEventQueue();
+
+      check(session.disconnectFromRoomCalled).isTrue();
+      check(media.microphoneCommands).isEmpty();
     });
 
     test('a turn-off with no room sends nothing', () async {
@@ -334,28 +436,171 @@ void main() {
       },
     );
 
-    test('recovers after a camera command fails', () async {
-      media.isCameraEnabled = true;
-      var shouldFail = true;
-      media.onCameraCommand = (_) async {
-        if (shouldFail) {
-          shouldFail = false;
-          throw StateError('camera unavailable');
+    test(
+      'dispose waits for in-flight device work and shares its completion',
+      () async {
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onCameraCommand = (_) async {
+          started.complete();
+          await gate.future;
+        };
+        final devices = controller();
+        final request = devices.turnOn(MediaKind.camera);
+        await started.future;
+
+        final disposal = devices.dispose();
+        check(identical(devices.dispose(), disposal)).isTrue();
+        var disposed = false;
+        unawaited(disposal.then((_) => disposed = true));
+        await pumpEventQueue();
+        check(disposed).isFalse();
+
+        gate.complete();
+        check(await request).isA<TurnOnSkipped>();
+        await disposal;
+        check(disposed).isTrue();
+      },
+    );
+
+    test(
+      'a shutdown failure does not replace the original disable error',
+      () async {
+        final original = StateError('microphone disable failed');
+        session.disconnectFromRoomError = StateError('disconnect failed');
+        media
+          ..isMicrophoneEnabled = true
+          ..onMicrophoneCommand = (_) async => throw original;
+
+        Object? caught;
+        try {
+          await controller().disableMicrophone();
+        } catch (error) {
+          caught = error;
         }
-      };
 
-      await controller().disableCamera();
-      await controller().disableCamera();
+        check(identical(caught, original)).isTrue();
+        check(ErrorHandler.wasReported(original)).isTrue();
+      },
+    );
 
-      check(media.cameraCommands).deepEquals([false, false]);
-      check(media.isCameraEnabled).isFalse();
-    });
+    test(
+      'a stale room disable completion does not emit device state',
+      () async {
+        media.isMicrophoneEnabled = true;
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onMicrophoneCommand = (_) async {
+          started.complete();
+          await gate.future;
+        };
+        var updates = 0;
+        final subscription = container.listen(
+          sessionDeviceControllerProvider(session),
+          (_, _) => updates++,
+        );
+        addTearDown(subscription.close);
+        final disabling = controller().disableMicrophone();
+        await started.future;
+        session.mockLocalMedia = FakeLocalMedia();
+        media.appliesCommands = false;
+        gate.complete();
+
+        await disabling;
+
+        check(updates).equals(0);
+      },
+    );
+
+    test(
+      'a stale room disable failure does not disconnect its replacement',
+      () async {
+        media.isMicrophoneEnabled = true;
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onMicrophoneCommand = (_) async {
+          started.complete();
+          await gate.future;
+          throw StateError('old room microphone failure');
+        };
+        final devices = controller();
+        final disabling = devices.disableMicrophone();
+        await started.future;
+        session.mockLocalMedia = FakeLocalMedia(isMicrophoneEnabled: true);
+        gate.complete();
+
+        await disabling;
+
+        check(session.disconnectFromRoomCalled).isFalse();
+        check(media.isMicrophoneEnabled).isTrue();
+      },
+    );
+
+    test(
+      'failed privacy disables keep state on and disconnect without retry',
+      () async {
+        media
+          ..isMicrophoneEnabled = true
+          ..isCameraEnabled = true
+          ..onMicrophoneCommand = (_) async {
+            throw StateError('mic failure');
+          }
+          ..onCameraCommand = (_) async {
+            throw StateError('camera failure');
+          };
+        final devices = controller();
+
+        await devices.disableMicrophone();
+        check(media.microphoneCommands).deepEquals([false]);
+        check(media.isMicrophoneEnabled).isTrue();
+        check(deviceState().isMicrophoneEnabled).isTrue();
+        check(session.disconnectFromRoomCalled).isTrue();
+
+        session.disconnectFromRoomCalled = false;
+        await devices.disableMicrophone();
+        check(media.microphoneCommands).deepEquals([false, false]);
+        check(session.disconnectFromRoomCalled).isTrue();
+
+        session.disconnectFromRoomCalled = false;
+        await devices.disableCamera();
+        check(media.cameraCommands).deepEquals([false]);
+        check(media.isCameraEnabled).isTrue();
+        check(deviceState().isCameraEnabled).isTrue();
+        check(session.disconnectFromRoomCalled).isTrue();
+      },
+    );
 
     test('selecting a camera updates the selected device', () async {
       await controller().selectCameraDevice(fakeCamera('camera-2', 'Rear'));
 
       check(deviceState().selectedCameraDeviceId).equals('camera-2');
     });
+
+    test(
+      'a late camera switch failure cannot affect a replacement room',
+      () async {
+        media.isCameraEnabled = true;
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onCameraSwitch = () async {
+          started.complete();
+          await gate.future;
+          throw StateError('old room camera switch failed');
+        };
+        final devices = controller();
+        final switching = devices.switchCameraPosition();
+        await started.future;
+        final replacement = FakeLocalMedia(isCameraEnabled: true);
+        session.mockLocalMedia = replacement;
+        gate.complete();
+
+        await switching;
+
+        check(replacement.cameraCommands).isEmpty();
+        check(replacement.isCameraEnabled).isTrue();
+        check(deviceState().cameraProblem).isNull();
+      },
+    );
 
     test('selecting a camera is ignored without a room', () async {
       media.isAvailable = false;
@@ -532,6 +777,73 @@ void main() {
       check(stopped).isEmpty();
     });
 
+    test(
+      'reconnect invalidation skips capture failure and retries current intent after resume',
+      () async {
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        var enabledCalls = 0;
+        media.onMicrophoneCommand = (enabled) async {
+          if (!enabled) return;
+          enabledCalls++;
+          if (enabledCalls == 1) {
+            started.complete();
+            await gate.future;
+            throw const MediaOperationInvalidated(
+              MediaOperationInvalidation.reconnecting,
+            );
+          }
+        };
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        final devicesController = controller();
+        final turningOn = devicesController.turnOn(MediaKind.microphone);
+        await started.future;
+        session.mockState = SessionRoomState(
+          connection: session.state.connection.copyWith(isReconnecting: true),
+          participants: session.state.participants,
+          turn: session.state.turn,
+        );
+        gate.complete();
+
+        check(await turningOn).isA<TurnOnSkipped>();
+        check(devices().microphoneProblem).isNull();
+        check(permission(MediaKind.microphone)).equals(MediaPermission.granted);
+
+        session.mockState = SessionRoomState(
+          connection: session.state.connection.copyWith(isReconnecting: false),
+          participants: session.state.participants,
+          turn: session.state.turn,
+        );
+        devicesController.syncWithSession();
+        await pumpEventQueue();
+
+        check(media.microphoneCommands).deepEquals([true, true]);
+        check(media.isMicrophoneEnabled).isTrue();
+        check(devices().microphoneProblem).isNull();
+      },
+    );
+
+    test(
+      'a connected-state reconnect invalidation retries at most once',
+      () async {
+        media.onMicrophoneCommand = (_) async {
+          throw const MediaOperationInvalidated(
+            MediaOperationInvalidation.reconnecting,
+          );
+        };
+        final turningOn = controller().turnOn(MediaKind.microphone);
+
+        check(await turningOn).isA<TurnOnSkipped>();
+        await pumpEventQueue();
+        await pumpEventQueue();
+
+        check(media.microphoneCommands).deepEquals([true, true]);
+        check(devices().microphoneProblem).isNull();
+      },
+    );
+
     test('X13: a refused unmute is recorded, not thrown', () async {
       media.onMicrophoneCommand = (enabled) async {
         if (enabled) throw Exception('NotAllowedError: Permission denied');
@@ -542,6 +854,192 @@ void main() {
       check(permission(MediaKind.microphone)).equals(MediaPermission.blocked);
       check(devices().isMicrophoneOn).isFalse();
     });
+
+    test(
+      'camera switch failure is reported but cannot update a replaced room',
+      () async {
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        adapter
+          ..hasDeviceGate = Completer<void>()
+          ..hasDeviceStarted = Completer<void>();
+        media.isCameraEnabled = true;
+        final failed = StateError('NotFoundError');
+        media.onCameraSwitch = () async => throw failed;
+        final switching = controller().switchCameraPosition();
+        await adapter.hasDeviceStarted!.future;
+        session.mockLocalMedia = FakeLocalMedia(isCameraEnabled: true);
+        adapter.hasDeviceGate!.complete();
+
+        await switching;
+
+        check(permission(MediaKind.camera)).equals(MediaPermission.granted);
+        check(media.cameraCommands).isEmpty();
+        check(session.mockLocalMedia.cameraCommands).isEmpty();
+        check(session.mockLocalMedia.isCameraEnabled).isTrue();
+      },
+    );
+
+    test(
+      'a newer camera request prevents failed-switch recovery from disabling it',
+      () async {
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        adapter
+          ..hasDeviceGate = Completer<void>()
+          ..hasDeviceStarted = Completer<void>();
+        media.isCameraEnabled = true;
+        final failed = StateError('NotFoundError');
+        media.onCameraSwitch = () async => throw failed;
+        final devices = controller();
+        final switching = devices.switchCameraPosition();
+        await adapter.hasDeviceStarted!.future;
+        final newerRequest = devices.turnOn(MediaKind.camera);
+        adapter.hasDeviceGate!.complete();
+
+        await switching;
+        check(await newerRequest).isA<TurnedOn>();
+
+        check(permission(MediaKind.camera)).equals(MediaPermission.granted);
+        check(media.cameraCommands).isEmpty();
+        check(media.isCameraEnabled).isTrue();
+      },
+    );
+
+    test(
+      'permission stays unchanged when a request expires during device enumeration',
+      () async {
+        adapter.queries[MediaKind.microphone] = MediaPermission.blocked;
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        adapter
+          ..hasDeviceGate = Completer<void>()
+          ..hasDeviceStarted = Completer<void>();
+        media.onMicrophoneCommand = (enabled) async {
+          if (enabled) throw StateError('NotFoundError');
+        };
+        final deviceController = controller();
+        final turningOn = deviceController.turnOn(MediaKind.microphone);
+        await adapter.hasDeviceStarted!.future;
+        final turningOff = deviceController.disableMicrophone();
+        adapter.hasDeviceGate!.complete();
+
+        check(await turningOn).isA<TurnOnSkipped>();
+        await turningOff;
+
+        check(permission(MediaKind.microphone)).equals(MediaPermission.blocked);
+      },
+    );
+
+    test(
+      'an obsolete turn-on failure does not update shared permission state',
+      () async {
+        adapter.queries[MediaKind.microphone] = MediaPermission.granted;
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        final failed = StateError('NotAllowedError from obsolete request');
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onMicrophoneCommand = (enabled) async {
+          if (!enabled) return;
+          started.complete();
+          await gate.future;
+          throw failed;
+        };
+        final deviceController = controller();
+        final turningOn = deviceController.turnOn(MediaKind.microphone);
+        await started.future;
+        final turningOff = deviceController.disableMicrophone();
+        gate.complete();
+
+        check(await turningOn).isA<TurnOnSkipped>();
+        await turningOff;
+
+        check(permission(MediaKind.microphone)).equals(MediaPermission.granted);
+        check(devices().microphoneProblem).isNull();
+        check(ErrorHandler.wasReported(failed)).isTrue();
+      },
+    );
+
+    test(
+      'an obsolete media publish failure reports its original cause',
+      () async {
+        final cause = StateError('room rejected publish');
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onMicrophoneCommand = (enabled) async {
+          if (!enabled) return;
+          started.complete();
+          await gate.future;
+          throw MediaPublishException(cause);
+        };
+        final deviceController = controller();
+        final turningOn = deviceController.turnOn(MediaKind.microphone);
+        await started.future;
+        final turningOff = deviceController.disableMicrophone();
+        gate.complete();
+
+        check(await turningOn).isA<TurnOnSkipped>();
+        await turningOff;
+
+        check(ErrorHandler.wasReported(cause)).isTrue();
+      },
+    );
+
+    test(
+      'a stale turn-on failure reports without changing permission state',
+      () async {
+        adapter.queries[MediaKind.microphone] = MediaPermission.granted;
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        final failed = StateError('NotAllowedError from old room');
+        final started = Completer<void>();
+        final gate = Completer<void>();
+        media.onMicrophoneCommand = (_) async {
+          started.complete();
+          await gate.future;
+          throw failed;
+        };
+        final deviceController = controller();
+        final turningOn = deviceController.turnOn(MediaKind.microphone);
+        await started.future;
+        session.mockLocalMedia = FakeLocalMedia();
+        gate.complete();
+
+        check(await turningOn).isA<TurnOnSkipped>();
+
+        check(permission(MediaKind.microphone)).equals(MediaPermission.granted);
+        check(devices().microphoneProblem).isNull();
+        check(ErrorHandler.wasReported(failed)).isTrue();
+      },
+    );
+
+    test(
+      'lifecycle turn-on errors become device failures without permission updates',
+      () async {
+        adapter.queries[MediaKind.microphone] = MediaPermission.granted;
+        await container
+            .read(mediaPermissionControllerProvider.notifier)
+            .refresh();
+        final error = PlatformException(
+          code: 'disposed',
+          message: 'MediaStreamTrack disposed',
+        );
+        media.onMicrophoneCommand = (_) async => throw error;
+
+        final outcome = await controller().turnOn(MediaKind.microphone);
+
+        check(outcome).isA<TurnOnFailed>();
+        check(permission(MediaKind.microphone)).equals(MediaPermission.granted);
+        check(devices().microphoneProblem).equals(DeviceProblem.failed);
+        check(ErrorHandler.wasReported(error)).isTrue();
+      },
+    );
 
     test('X13: turning a lost device on again clears its problem', () async {
       media.isMicrophoneEnabled = true;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
@@ -45,37 +46,81 @@ class LiveKitSessionTransport implements SessionTransport {
       ..on<sdk.RoomConnectedEvent>(
         (_) => _connection(SessionTransportConnectionState.connected),
       )
-      ..on<sdk.RoomReconnectingEvent>(
-        (_) => _connection(SessionTransportConnectionState.reconnecting),
-      )
-      // A signal resume doesn't emit RoomReconnectingEvent. Its first attempt
-      // is usually sub-second, so report reconnecting once LiveKit retries.
-      ..on<sdk.RoomAttemptReconnectEvent>((event) {
-        if (event.attempt > 1) {
+      ..on<sdk.RoomResumingEvent>((_) {
+        if (_pauseForReconnect()) {
           _connection(SessionTransportConnectionState.reconnecting);
         }
       })
-      ..on<sdk.RoomReconnectedEvent>(
-        (_) => _connection(
+      ..on<sdk.RoomReconnectingEvent>((_) {
+        if (_pauseForReconnect()) {
+          _connection(SessionTransportConnectionState.reconnecting);
+        }
+      })
+      // Signal resume can fail before RoomReconnectingEvent; the first attempt
+      // is the earliest signal that privacy-sensitive controls must pause.
+      ..on<sdk.RoomAttemptReconnectEvent>((_) {
+        if (_pauseForReconnect()) {
+          _connection(SessionTransportConnectionState.reconnecting);
+        }
+      })
+      ..on<sdk.RoomReconnectedEvent>((_) async {
+        if (_closing || _disposed || _roomDisconnected) return;
+        _reconnecting = false;
+        try {
+          await this.localMedia.resumeAfterReconnect(_room);
+        } catch (error, stackTrace) {
+          ErrorHandler.logError(
+            error,
+            stackTrace: stackTrace,
+            message: 'Failed to resume local media after reconnect',
+            diagnostics: {'operation': 'room_reconnected'},
+          );
+          return;
+        }
+        if (_closing || _disposed || _roomDisconnected) return;
+        _connection(
           SessionTransportConnectionState.connected,
           reconnected: true,
-        ),
-      )
-      ..on<sdk.RoomDisconnectedEvent>(
-        (event) => _connection(
+        );
+        if (_subscribeExisting) {
+          unawaited(
+            _resubscribeExisting().catchError((
+              Object error,
+              StackTrace stackTrace,
+            ) {
+              if (!_disposed && !_closing) _events.addError(error, stackTrace);
+            }),
+          );
+        }
+      })
+      ..on<sdk.RoomDisconnectedEvent>((event) {
+        _roomDisconnected = true;
+        _closing = true;
+        _subscriptions.clear();
+        _subscriptionParticipants.clear();
+        this.localMedia.markRoomDisconnected(_room);
+        _connection(
           SessionTransportConnectionState.disconnected,
           reason: event.reason?.name,
-        ),
-      )
+        );
+      })
       ..on<sdk.RoomMetadataChangedEvent>(
         (event) => _emit(TransportMetadataChanged(event.metadata)),
       )
       ..on<sdk.ParticipantConnectedEvent>(
         (event) => _participant(event.participant, true),
       )
-      ..on<sdk.ParticipantDisconnectedEvent>(
-        (event) => _participant(event.participant, false),
-      )
+      ..on<sdk.ParticipantDisconnectedEvent>((event) {
+        final departed = _subscriptionParticipants.entries
+            .where((entry) => identical(entry.value, event.participant))
+            .map((entry) => entry.key)
+            .toList();
+        for (final publication in departed) {
+          _subscriptions.remove(publication);
+          _subscriptionParticipants.remove(publication);
+        }
+        _participant(event.participant, false);
+      })
       ..on<sdk.ParticipantNameUpdatedEvent>(
         (event) => _emit(
           TransportParticipantUpdated(
@@ -105,23 +150,41 @@ class LiveKitSessionTransport implements SessionTransport {
         (_) => _emit(const TransportMediaChanged()),
       )
       ..on<sdk.TrackPublishedEvent>((event) {
+        if (!_isCurrentPublication(event.participant, event.publication)) {
+          return;
+        }
+        final replaced = _subscriptionParticipants.entries
+            .where(
+              (entry) =>
+                  identical(entry.value, event.participant) &&
+                  !identical(entry.key, event.publication) &&
+                  entry.key.sid == event.publication.sid,
+            )
+            .map((entry) => entry.key)
+            .toList();
+        for (final publication in replaced) {
+          _subscriptions.remove(publication);
+          _subscriptionParticipants.remove(publication);
+        }
         _emit(const TransportMediaChanged());
-        if (_subscribeExisting) {
+        if (_subscribeExisting && !_closing) {
           unawaited(
-            _subscribe(event.publication).catchError((
-              Object error,
-              StackTrace stackTrace,
-            ) {
-              if (!_disposed) _events.addError(error, stackTrace);
+            _subscribe(
+              event.publication,
+              participant: event.participant,
+            ).catchError((Object error, StackTrace stackTrace) {
+              if (!_disposed && !_closing) _events.addError(error, stackTrace);
             }),
           );
         }
       })
       ..on<sdk.TrackUnpublishedEvent>((event) {
         _subscriptions.remove(event.publication);
+        _subscriptionParticipants.remove(event.publication);
         _emit(const TransportMediaChanged());
       });
   }
+
   final sdk.Room _room;
 
   /// Infrastructure compatibility access only; remove with B2/C2 consumers.
@@ -129,9 +192,15 @@ class LiveKitSessionTransport implements SessionTransport {
   late final sdk.EventsListener<sdk.RoomEvent> _listener;
   final _events = StreamController<SessionTransportEvent>.broadcast(sync: true);
   final Map<sdk.RemoteTrackPublication, Object> _subscriptions = Map.identity();
+  final Map<sdk.RemoteTrackPublication, sdk.RemoteParticipant>
+  _subscriptionParticipants = Map.identity();
   bool _subscribeExisting = false;
+  bool _closing = false;
   bool _disposed = false;
+  bool _roomDisconnected = false;
+  bool _reconnecting = false;
   Future<void>? _disposal;
+  Future<void>? _disconnecting;
   @override
   final LiveKitLocalMedia localMedia;
   @override
@@ -159,6 +228,15 @@ class LiveKitSessionTransport implements SessionTransport {
     if (_room.localParticipant case final local?) local.toInfo(),
     ..._room.remoteParticipants.values.map((p) => p.toInfo()),
   ]);
+  bool _pauseForReconnect() {
+    if (_closing || _disposed || _roomDisconnected || _reconnecting) {
+      return false;
+    }
+    _reconnecting = true;
+    localMedia.pauseForReconnect(_room);
+    return true;
+  }
+
   void _emit(SessionTransportEvent event) {
     if (!_disposed) _events.add(event);
   }
@@ -182,6 +260,22 @@ class LiveKitSessionTransport implements SessionTransport {
   void _participant(sdk.Participant participant, bool present) => _emit(
     TransportParticipantChanged(participant.toInfo(), present: present),
   );
+
+  bool _isCurrentPublication(
+    sdk.RemoteParticipant participant,
+    sdk.RemoteTrackPublication publication,
+  ) {
+    if (!identical(
+      _room.remoteParticipants[participant.identity],
+      participant,
+    )) {
+      return false;
+    }
+    return participant.getTrackPublications().any(
+      (current) => identical(current, publication),
+    );
+  }
+
   void _requireActive() {
     if (_disposed) throw StateError('Transport disposed');
   }
@@ -303,16 +397,37 @@ class LiveKitSessionTransport implements SessionTransport {
     );
   }
 
-  Future<void> _subscribe(sdk.RemoteTrackPublication publication) async {
-    if (_disposed || _subscriptions.containsKey(publication)) return;
+  Future<void> _subscribe(
+    sdk.RemoteTrackPublication publication, {
+    sdk.RemoteParticipant? participant,
+  }) async {
+    if (_disposed ||
+        _closing ||
+        _reconnecting ||
+        _subscriptions.containsKey(publication)) {
+      return;
+    }
     final token = Object();
     _subscriptions[publication] = token;
+    if (participant != null) {
+      _subscriptionParticipants[publication] = participant;
+    }
     try {
       await publication.subscribe();
     } catch (error, stackTrace) {
-      if (identical(_subscriptions[publication], token)) {
-        _subscriptions.remove(publication);
+      if (!identical(_subscriptions[publication], token) ||
+          _disposed ||
+          _closing) {
+        ErrorHandler.logError(
+          error,
+          stackTrace: stackTrace,
+          message: 'Obsolete LiveKit track subscription failed',
+          diagnostics: {'operation': 'track_subscription', 'stale': true},
+        );
+        return;
       }
+      _subscriptions.remove(publication);
+      _subscriptionParticipants.remove(publication);
       throw failure(
         error,
         stackTrace,
@@ -325,32 +440,73 @@ class LiveKitSessionTransport implements SessionTransport {
   Future<void> subscribeToExistingMedia() async {
     _requireActive();
     _subscribeExisting = true;
+    await _resubscribeExisting();
+  }
+
+  Future<void> _resubscribeExisting() async {
+    if (_disposed || _closing || _reconnecting || !_subscribeExisting) return;
     await Future.wait(
-      _room.remoteParticipants.values
-          .expand((p) => p.getTrackPublications())
-          .map(_subscribe),
+      _room.remoteParticipants.values.expand(
+        (participant) => participant.getTrackPublications().map(
+          (publication) => _subscribe(publication, participant: participant),
+        ),
+      ),
     );
   }
 
   @override
-  Future<void> disconnect() async {
-    _requireActive();
-    await _room.disconnect();
+  Future<void> disconnect() => _disconnecting ??= _disconnect();
+
+  Future<void> _disconnect({bool disposing = false}) async {
+    if (!disposing) _requireActive();
+    _closing = true;
+    _subscriptions.clear();
+    _subscriptionParticipants.clear();
+    Object? releaseError;
+    StackTrace? releaseStackTrace;
+    try {
+      if (!_roomDisconnected) await localMedia.releaseRoom(_room);
+    } catch (error, stackTrace) {
+      releaseError = error;
+      releaseStackTrace = stackTrace;
+    }
+    if (!_roomDisconnected &&
+        _room.connectionState != sdk.ConnectionState.disconnected) {
+      try {
+        await _room.disconnect();
+      } catch (error, stackTrace) {
+        if (releaseError == null) rethrow;
+        ErrorHandler.logError(
+          error,
+          stackTrace: stackTrace,
+          message: 'Failed to disconnect room after local media release failed',
+        );
+      }
+    }
+    if (releaseError != null) {
+      Error.throwWithStackTrace(releaseError, releaseStackTrace!);
+    }
   }
 
   @override
   Future<void> dispose() => _disposal ??= _dispose();
   Future<void> _dispose() async {
+    _closing = true;
     _disposed = true;
+    _subscriptions.clear();
+    _subscriptionParticipants.clear();
     try {
       await _listener.dispose();
     } finally {
       try {
-        await localMedia.release();
+        if (!_roomDisconnected) {
+          await (_disconnecting ??= _disconnect(disposing: true));
+        }
       } finally {
-        localMedia.attach(null);
-        roomMedia.attach(null);
+        localMedia.detachRoom(_room);
+        roomMedia.detach(_room);
         _subscriptions.clear();
+        _subscriptionParticipants.clear();
         try {
           await _room.dispose();
         } finally {

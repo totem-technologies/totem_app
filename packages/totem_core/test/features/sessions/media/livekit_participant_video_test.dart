@@ -135,6 +135,42 @@ void main() {
     });
 
     testWidgets(
+      'updates the existing renderer when a track object is replaced',
+      (tester) async {
+        final participant = MockRemoteParticipant('user-2', 'John Doe');
+        final first = _camera('same');
+        final replacement = _camera('same');
+        RemoteTrackPublication<RemoteVideoTrack>? cameraPublication =
+            first.publication;
+        when(
+          () => participant.getTrackPublicationBySource(TrackSource.camera),
+        ).thenAnswer((_) => cameraPublication);
+        await pumpVideo(tester, () => participant);
+        await tester.pumpAndSettle();
+        final firstRenderer = tester.element(find.byType(VideoTrackRenderer));
+
+        cameraPublication = replacement.publication;
+        await change(tester);
+
+        check(
+          tester.widgetList(find.byType(VideoTrackRenderer)),
+        ).length.equals(1);
+        check(
+          tester.element(find.byType(VideoTrackRenderer)),
+        ).identicalTo(firstRenderer);
+        check(
+          tester
+              .widget<VideoTrackRenderer>(find.byType(VideoTrackRenderer))
+              .track,
+        ).identicalTo(replacement.track);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+      experimentalLeakTesting: ignoreRenderers,
+    );
+
+    testWidgets(
       'shows a camera that becomes available after the initial build',
       (tester) async {
         final participant = MockRemoteParticipant('user-2', 'John Doe');

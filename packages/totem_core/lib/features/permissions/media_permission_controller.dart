@@ -146,8 +146,9 @@ class MediaPermissionController extends _$MediaPermissionController {
   Future<CaptureFailure> recordCaptureFailure(
     MediaKind kind,
     Object error,
-    StackTrace stackTrace,
-  ) async {
+    StackTrace stackTrace, {
+    bool Function()? isValid,
+  }) async {
     final platform = this.platform;
     final needsDeviceList =
         platform is WebPlatform && captureErrorName(error) == 'NotFoundError';
@@ -165,6 +166,9 @@ class MediaPermissionController extends _$MediaPermissionController {
           ? ErrorDisposition.unexpected
           : ErrorDisposition.expected,
     );
+    if (isValid?.call() == false) {
+      return failure ?? const DeviceFailed(DeviceProblem.failed);
+    }
     switch (failure) {
       case PermissionRefused(:final permission):
         _set(kind, permission);

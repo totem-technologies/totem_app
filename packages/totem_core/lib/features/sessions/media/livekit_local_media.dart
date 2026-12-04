@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+
 import 'package:livekit_client/livekit_client.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -67,8 +68,12 @@ class LiveKitLocalMedia implements LocalMedia {
   );
 
   void attach(Room? room) {
-    // Drop the reference to a released room once a different one replaces it.
-    if (!identical(room, _releasedRoom)) _releasedRoom = null;
+    if (!identical(room, _room)) {
+      _generation++;
+      _operationGeneration++;
+      _cameraOn = false;
+    }
+
     _binding.attach(room);
     if (room == null) {
       unawaited(_webAudioOutputRouter.stop());
@@ -82,31 +87,105 @@ class LiveKitLocalMedia implements LocalMedia {
   /// Capture operations run one at a time, in call order, so [release] waits
   /// for a publication still in flight. LiveKit queues its own publishes but
   /// not unpublishing.
-  Future<void> _queue = Future.value();
+  final _roomQueues = Expando<Future<void>>();
+  int _generation = 0;
+  int _operationGeneration = 0;
 
   /// The room [release] ran for. Later capture operations on it do nothing,
   /// so a late toggle during shutdown cannot reopen capture.
-  Room? _releasedRoom;
+  final _releasedRooms = Expando<bool>();
+  final _roomReleases = Expando<Future<void>>();
+
+  /// Rooms released before their queued unpublish completes.
+  final _releasingRooms = Expando<bool>();
+  final _reconnectingRooms = Expando<bool>();
+  final _reconnectGenerations = Expando<int>();
 
   /// Audio route resets and applies must not overlap: a late reset from an
   /// earlier hardware event could otherwise undo the current route.
   Future<void> _speakerOutputQueue = Future.value();
 
   Future<void> _serialize(
-    Future<void> Function(Room room, LocalParticipant participant) operation,
-  ) {
-    final result = _queue.then((_) async {
-      final room = _room;
-      final participant = room?.localParticipant;
-      if (room == null ||
-          participant == null ||
-          identical(room, _releasedRoom)) {
+    Future<void> Function(
+      Room room,
+      LocalParticipant participant,
+      bool Function() isCurrent,
+    )
+    operation, {
+    bool failIfInvalidated = false,
+  }) {
+    final room = _room;
+    if (room == null) {
+      return failIfInvalidated
+          ? Future.error(
+              const MediaOperationInvalidated(
+                MediaOperationInvalidation.terminal,
+              ),
+            )
+          : Future.value();
+    }
+    return _serializeRoom(
+      room,
+      operation,
+      generation: _operationGeneration,
+      reconnectGeneration: _reconnectGenerations[room] ?? 0,
+      failIfInvalidated: failIfInvalidated,
+    );
+  }
+
+  Future<void> _serializeRoom(
+    Room room,
+    Future<void> Function(
+      Room room,
+      LocalParticipant participant,
+      bool Function() isCurrent,
+    )
+    operation, {
+    required int generation,
+    int? reconnectGeneration,
+    bool allowReleasing = false,
+    bool failIfInvalidated = false,
+  }) {
+    final participant = room.localParticipant;
+    final queue = _roomQueues[room] ?? Future<void>.value();
+    final result = queue.then((_) async {
+      MediaOperationInvalidation? invalidation() {
+        if (_releasedRooms[room] ?? false) {
+          return MediaOperationInvalidation.terminal;
+        }
+        if (!identical(room, _room)) {
+          return MediaOperationInvalidation.obsoleteRoom;
+        }
+        if ((_reconnectingRooms[room] ?? false) ||
+            (reconnectGeneration != null &&
+                reconnectGeneration != (_reconnectGenerations[room] ?? 0))) {
+          return MediaOperationInvalidation.reconnecting;
+        }
+        if ((_releasingRooms[room] ?? false) || participant == null) {
+          return MediaOperationInvalidation.terminal;
+        }
+        if (generation != _operationGeneration) {
+          return MediaOperationInvalidation.obsoleteRoom;
+        }
+        return null;
+      }
+
+      bool isCurrent() => allowReleasing || invalidation() == null;
+      if (participant == null || !isCurrent()) {
+        final reason = invalidation();
+        if (failIfInvalidated && reason != null) {
+          throw MediaOperationInvalidated(reason);
+        }
         return;
       }
-      await operation(room, participant);
-      _hookCaptureEnds();
+      await operation(room, participant, isCurrent);
+      final reason = invalidation();
+      if (failIfInvalidated && reason != null) {
+        throw MediaOperationInvalidated(reason);
+      }
+      if (reason == null) _hookCaptureEnds();
     });
-    _queue = result.catchError((Object _) {});
+    _roomQueues[room] = result.catchError((Object _) {});
     return result;
   }
 
@@ -118,7 +197,7 @@ class LiveKitLocalMedia implements LocalMedia {
   /// the first one a track captures: a restart (switching cameras, or
   /// restarting a stopped microphone) swaps in a new one without a handler,
   /// so every new one is hooked here.
-  final _hooked = Expando<bool>();
+  final _captureEndCallbacks = Expando<void Function()>();
 
   /// Whether the camera is on and capturing. Set only once turning it on
   /// succeeds, and cleared when it's turned off or its capture ends, since
@@ -139,22 +218,53 @@ class LiveKitLocalMedia implements LocalMedia {
     final participant = _participant;
     if (participant == null) return;
     for (final kind in MediaKind.values) {
-      final track = participant
-          .getTrackPublicationBySource(_sourceOf(kind))
-          ?.track;
-      if (track is! LocalTrack) continue;
+      final publication = participant.getTrackPublicationBySource(
+        _sourceOf(kind),
+      );
+      final track = publication?.track;
+      if (publication == null || track is! LocalTrack) continue;
       final mediaStreamTrack = track.mediaStreamTrack;
-      if (_hooked[mediaStreamTrack] ?? false) continue;
-      _hooked[mediaStreamTrack] = true;
-      observeCaptureEnd(track, () => _onCaptureEnded(kind, track));
+      final room = _room;
+      if (room == null) continue;
+      final generation = _generation;
+      void onCaptureEnded() =>
+          _onCaptureEnded(room, generation, kind, track, mediaStreamTrack);
+      final previousCallback = _captureEndCallbacks[mediaStreamTrack];
+      if (previousCallback != null) {
+        _captureEndCallbacks[mediaStreamTrack] = onCaptureEnded;
+        continue;
+      }
+      final previous = mediaStreamTrack.onEnded;
+      _captureEndCallbacks[mediaStreamTrack] = onCaptureEnded;
+      mediaStreamTrack.onEnded = () {
+        previous?.call();
+        _captureEndCallbacks[mediaStreamTrack]?.call();
+      };
     }
   }
 
   /// A capture ended without this class stopping it: its permission was
   /// revoked or its device went away (X13 in specs/permissions.md).
-  void _onCaptureEnded(MediaKind kind, LocalTrack track) {
-    final room = _room;
-    if (room == null || identical(room, _releasedRoom)) return;
+  void _onCaptureEnded(
+    Room room,
+    int generation,
+    MediaKind kind,
+    LocalTrack track,
+    Object mediaStreamTrack,
+  ) {
+    if (!identical(room, _room) ||
+        generation != _generation ||
+        (_releasedRooms[room] ?? false) ||
+        (_releasingRooms[room] ?? false) ||
+        !identical(
+          room.localParticipant
+              ?.getTrackPublicationBySource(_sourceOf(kind))
+              ?.track,
+          track,
+        ) ||
+        !identical(track.mediaStreamTrack, mediaStreamTrack)) {
+      return;
+    }
     if (kind == MediaKind.camera) {
       if (!_cameraOn) return;
       // Cleared here, not in the operation below: LiveKit may already have
@@ -166,16 +276,19 @@ class LiveKitLocalMedia implements LocalMedia {
     );
     // Mutes and stops the dead track, so the controls show the device off
     // and turning it on again restarts capture, which reports why it can't.
+    final operationGeneration = _operationGeneration;
     unawaited(
-      _serialize((_, participant) async {
+      _serializeRoom(room, (_, participant, isCurrent) async {
         final publication = participant.getTrackPublicationBySource(
           _sourceOf(kind),
         );
-        if (publication == null || !identical(publication.track, track)) {
+        if (!isCurrent() ||
+            !identical(publication?.track, track) ||
+            !identical(track.mediaStreamTrack, mediaStreamTrack)) {
           return;
         }
-        await publication.mute(stopOnMute: true);
-      }).catchError((Object _) {}),
+        await publication!.mute(stopOnMute: true);
+      }, generation: operationGeneration).catchError((Object _) {}),
     );
     _binding.notify();
   }
@@ -269,13 +382,26 @@ class LiveKitLocalMedia implements LocalMedia {
       AudioManager.instance.isSpeakerOutputPreferred;
 
   @override
-  Future<void> setMicrophoneEnabled(bool enabled) => _serialize(
-    (_, participant) => _setMicrophoneEnabled(participant, enabled),
-  );
+  Future<void> setMicrophoneEnabled(bool enabled) {
+    final room = _room;
+    if (room != null && (_reconnectingRooms[room] ?? false)) {
+      return Future.error(
+        const MediaOperationInvalidated(
+          MediaOperationInvalidation.reconnecting,
+        ),
+      );
+    }
+    return _serialize(
+      (_, participant, isCurrent) =>
+          _setMicrophoneEnabled(participant, enabled, isCurrent),
+      failIfInvalidated: !enabled,
+    );
+  }
 
   Future<void> _setMicrophoneEnabled(
     LocalParticipant participant,
     bool enabled,
+    bool Function() isCurrent,
   ) async {
     if (enabled) {
       // Something outside this class, such as the OS reclaiming the
@@ -286,8 +412,10 @@ class LiveKitLocalMedia implements LocalMedia {
           ?.track;
       if (track is LocalAudioTrack && !track.isActive) {
         await track.restartTrack();
+        if (!isCurrent()) return;
       }
     }
+    if (!isCurrent()) return;
     await _publishing(
       () => participant.setMicrophoneEnabled(
         enabled,
@@ -301,9 +429,9 @@ class LiveKitLocalMedia implements LocalMedia {
   /// [TrackCreateException] and [AudioSessionException], or passes the
   /// platform's error through; every other [LiveKitException] comes from the
   /// room, such as publishing while the connection is down.
-  static Future<void> _publishing(Future<void> Function() call) async {
+  static Future<T> _publishing<T>(Future<T> Function() call) async {
     try {
-      await call();
+      return await call();
     } on LiveKitException catch (error) {
       if (error is TrackCreateException || error is AudioSessionException) {
         rethrow;
@@ -323,7 +451,7 @@ class LiveKitLocalMedia implements LocalMedia {
     required VideoPublishOptions publishOptions,
   }) async {
     var published = false;
-    await _serialize((_, participant) async {
+    await _serialize((_, participant, isCurrent) async {
       if (track != null) {
         await participant.publishVideoTrack(
           track,
@@ -332,7 +460,7 @@ class LiveKitLocalMedia implements LocalMedia {
       } else {
         await participant.setCameraEnabled(true);
       }
-      _cameraOn = true;
+      if (isCurrent()) _cameraOn = true;
       published = true;
     });
     return published;
@@ -350,15 +478,17 @@ class LiveKitLocalMedia implements LocalMedia {
     required bool muted,
   }) async {
     var published = false;
-    await _serialize((_, participant) async {
+    await _serialize((_, participant, isCurrent) async {
       if (track == null) {
-        if (!muted) await _setMicrophoneEnabled(participant, true);
+        if (!muted) await _setMicrophoneEnabled(participant, true, isCurrent);
       } else {
         if (muted) {
           await track.mute(
             stopOnMute: _microphoneCaptureOptions.stopAudioCaptureOnMute,
           );
+          if (!isCurrent()) return;
         }
+        if (!isCurrent()) return;
         await participant.publishAudioTrack(track);
       }
       published = true;
@@ -367,46 +497,143 @@ class LiveKitLocalMedia implements LocalMedia {
   }
 
   @override
-  Future<void> release() => _serialize((room, participant) async {
-    _releasedRoom = room;
-    _cameraOn = false;
-    // Unpublishing stops each track, including a soft-muted microphone that
-    // a mute would leave captured.
-    await participant.unpublishAllTracks();
-  });
+  Future<void> release() {
+    final room = _room;
+    return room == null ? Future.value() : releaseRoom(room);
+  }
+
+  /// Invalidates queued media work while LiveKit is rebuilding a connection.
+  /// Initial join publishing is unaffected because this is only called after
+  /// LiveKit reports an established connection is reconnecting.
+  void pauseForReconnect(Room room) {
+    if (!(_reconnectingRooms[room] ?? false) && identical(room, _room)) {
+      _operationGeneration++;
+      _reconnectGenerations[room] = (_reconnectGenerations[room] ?? 0) + 1;
+    }
+    _reconnectingRooms[room] = true;
+  }
+
+  /// Prevents any further local-media SDK work after LiveKit has started
+  /// terminal network cleanup, which already unpublishes the local tracks.
+  void markRoomDisconnected(Room room) {
+    _reconnectingRooms[room] = false;
+    _releasingRooms[room] = true;
+    _releasedRooms[room] = true;
+    _roomReleases[room] = Future<void>.value();
+    if (identical(room, _room)) {
+      _generation++;
+      _operationGeneration++;
+    }
+  }
+
+  Future<void> resumeAfterReconnect(Room room) async {
+    if (!identical(room, _room) ||
+        (_releasedRooms[room] ?? false) ||
+        (_releasingRooms[room] ?? false)) {
+      return;
+    }
+    _operationGeneration++;
+    _reconnectingRooms[room] = false;
+    _hookCaptureEnds();
+  }
+
+  Future<void> releaseRoom(Room room) {
+    if (_releasedRooms[room] ?? false) {
+      return _roomReleases[room] ?? Future.value();
+    }
+    final pendingRelease = _roomReleases[room];
+    if (pendingRelease != null) return pendingRelease;
+
+    _releasingRooms[room] = true;
+    final generation = identical(room, _room)
+        ? ++_operationGeneration
+        : _operationGeneration;
+    if (identical(room, _room)) {
+      _generation++;
+      _cameraOn = false;
+    }
+
+    final release = _serializeRoom(
+      room,
+      (room, participant, _) async {
+        _releasedRooms[room] = true;
+        // Unpublishing stops each track, including a soft-muted microphone that
+        // a mute would leave captured.
+        await participant.unpublishAllTracks();
+      },
+      generation: generation,
+      allowReleasing: true,
+    );
+    _roomReleases[room] = release;
+    return release;
+  }
+
+  void detachRoom(Room room) {
+    if (identical(room, _room)) attach(null);
+  }
 
   @override
-  Future<void> setCameraEnabled(bool enabled) => _serialize((
-    room,
-    participant,
-  ) async {
-    if (enabled) {
-      final position = _nextCameraPosition;
-      _nextCameraPosition = null;
-      final options = cameraCaptureOptions.copyWith(
-        deviceId: room.selectedVideoInputDeviceId,
-        cameraPosition: position,
+  Future<void> setCameraEnabled(bool enabled) {
+    final currentRoom = _room;
+    if (currentRoom != null && (_reconnectingRooms[currentRoom] ?? false)) {
+      return Future.error(
+        const MediaOperationInvalidated(
+          MediaOperationInvalidation.reconnecting,
+        ),
       );
-      if (participant.getTrackPublicationBySource(TrackSource.camera) == null) {
-        await _publishNewCamera(participant, options);
+    }
+    return _serialize((room, participant, isCurrent) async {
+      if (enabled) {
+        final position = _nextCameraPosition;
+        _nextCameraPosition = null;
+        final options = cameraCaptureOptions.copyWith(
+          deviceId: room.selectedVideoInputDeviceId,
+          cameraPosition: position,
+        );
+        if (participant.getTrackPublicationBySource(TrackSource.camera) ==
+            null) {
+          await _publishNewCamera(participant, options, isCurrent);
+          if (!isCurrent()) return;
+        } else {
+          await _publishing(
+            () => participant.setCameraEnabled(
+              true,
+              cameraCaptureOptions: options,
+            ),
+          );
+          if (!isCurrent()) return;
+        }
+        // Unmuting an existing camera keeps the facing it was captured
+        // with, ignoring the options above.
+        final track = _activeCameraTrack;
+        if (position != null && track != null && _cameraPosition != position) {
+          await track.setCameraPosition(position);
+          if (!isCurrent()) return;
+        }
+        _cameraOn = true;
       } else {
-        await _publishing(
-          () =>
-              participant.setCameraEnabled(true, cameraCaptureOptions: options),
+        _cameraOn = false;
+        await participant.setCameraEnabled(false);
+      }
+    }, failIfInvalidated: !enabled);
+  }
+
+  Future<void> _stopAndDispose(LocalVideoTrack track) async {
+    for (final (step, cleanUp) in [
+      ('stop', track.stop),
+      ('dispose', track.dispose),
+    ]) {
+      try {
+        await cleanUp();
+      } catch (error, stackTrace) {
+        ErrorHandler.logError(
+          error,
+          stackTrace: stackTrace,
+          message: 'Failed to $step a stale camera capture',
         );
       }
-      // Unmuting an existing camera keeps the facing it was captured
-      // with, ignoring the options above.
-      final track = _activeCameraTrack;
-      if (position != null && track != null && _cameraPosition != position) {
-        await track.setCameraPosition(position);
-      }
-      _cameraOn = true;
-    } else {
-      _cameraOn = false;
-      await participant.setCameraEnabled(false);
     }
-  });
+  }
 
   /// Captures a camera, then publishes it. LiveKit's own `setCameraEnabled`
   /// leaves the capture running when publishing fails, so the camera stays
@@ -415,8 +642,13 @@ class LiveKitLocalMedia implements LocalMedia {
   Future<void> _publishNewCamera(
     LocalParticipant participant,
     CameraCaptureOptions options,
+    bool Function() isCurrent,
   ) async {
     final track = await createCameraTrack(options);
+    if (!isCurrent()) {
+      await _stopAndDispose(track);
+      return;
+    }
     try {
       await _publishing(() => participant.publishVideoTrack(track));
     } catch (_) {
@@ -441,23 +673,24 @@ class LiveKitLocalMedia implements LocalMedia {
   }
 
   @override
-  Future<void> setCameraFacing(CameraFacing facing) => _serialize((_, _) async {
-    final position = facing.toLiveKit();
-    final track = _activeCameraTrack;
-    if (track != null) {
-      final options = track.currentOptions as CameraCaptureOptions;
-      if (options.cameraPosition != position) {
-        await track.setCameraPosition(position);
-      }
-      return;
-    }
-    if (_nextCameraPosition == position) return;
-    _nextCameraPosition = position;
-    _binding.notify();
-  });
+  Future<void> setCameraFacing(CameraFacing facing) =>
+      _serialize((_, _, isCurrent) async {
+        final position = facing.toLiveKit();
+        final track = _activeCameraTrack;
+        if (track != null) {
+          final options = track.currentOptions as CameraCaptureOptions;
+          if (options.cameraPosition != position) {
+            await track.setCameraPosition(position);
+          }
+          return;
+        }
+        if (_nextCameraPosition == position) return;
+        _nextCameraPosition = position;
+        _binding.notify();
+      });
 
   @override
-  Future<void> switchCameraFacing() => _serialize((_, _) async {
+  Future<void> switchCameraFacing() => _serialize((_, _, isCurrent) async {
     final track = _activeCameraTrack;
     if (track != null) {
       final options = track.currentOptions as CameraCaptureOptions;
@@ -474,7 +707,10 @@ class LiveKitLocalMedia implements LocalMedia {
 
   @override
   Future<void> selectCamera(MediaDeviceInfo device) =>
-      _serialize((room, _) => room.setVideoInputDevice(device.toLiveKit()));
+      _serialize((room, _, isCurrent) async {
+        await room.setVideoInputDevice(device.toLiveKit());
+        if (!isCurrent()) return;
+      });
 
   @override
   Future<void> selectAudioOutput(MediaDeviceInfo device) async {

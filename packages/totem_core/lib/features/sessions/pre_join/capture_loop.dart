@@ -49,7 +49,7 @@ class CaptureLoop {
   bool isStarting(MediaKind kind) => _starting.contains(kind);
 
   void setIntent(MediaKind kind, DeviceIntent intent) {
-    if (_intents[kind] == intent) return;
+    if (_closed || _intents[kind] == intent) return;
     _intents[kind] = intent;
     onChanged?.call();
   }
@@ -57,12 +57,14 @@ class CaptureLoop {
   /// Wants [kind] on and resolves with its intent once every step has run:
   /// its problem says whether it works.
   Future<DeviceIntent> turnOn(MediaKind kind) async {
+    if (_closed) return intentOf(kind);
     setIntent(kind, wantOn(intentOf(kind)));
     await run();
     return intentOf(kind);
   }
 
   Future<void> turnOff(MediaKind kind) {
+    if (_closed) return Future<void>.value();
     setIntent(kind, wantOff(intentOf(kind)));
     return run();
   }
@@ -73,6 +75,7 @@ class CaptureLoop {
   /// Runs every step that's due. A call made while steps run schedules
   /// another pass, so the result reflects the latest inputs.
   Future<void> run() {
+    if (_closed) return Future<void>.value();
     final running = _running;
     if (running != null) {
       _again = true;

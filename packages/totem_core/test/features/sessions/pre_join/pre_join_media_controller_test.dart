@@ -645,6 +645,28 @@ void main() {
   });
 
   test(
+    'late microphone creation is disposed without starting after release',
+    () async {
+      final factory = _DelayedMicrophoneFactory();
+      final container = _createContainer(factory);
+      addTearDown(container.dispose);
+      await pumpEventQueue();
+
+      final controller = container.read(
+        preJoinMediaControllerProvider(_sessionSlug).notifier,
+      );
+      final releasing = controller.releaseForTerminalOutcome();
+      factory.gate.complete();
+      await releasing;
+
+      final track = factory.audioTracks.single;
+      verifyNever(track.start);
+      verify(track.stop).called(1);
+      verify(track.dispose).called(1);
+    },
+  );
+
+  test(
     'X3: an unanswered camera prompt never holds up the microphone',
     () async {
       // On web each capture is a browser prompt, so the order decides which
@@ -797,7 +819,7 @@ void main() {
     },
   );
 
-  test('provider disposal stops tracks that were not transferred', () async {
+  test('provider disposal releases tracks that were not transferred', () async {
     final factory = _PreviewTrackFactory();
     final container = _createContainer(factory);
     await _waitUntilInitialized(container);

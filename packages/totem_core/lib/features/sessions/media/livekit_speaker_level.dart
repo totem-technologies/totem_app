@@ -1,5 +1,6 @@
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/features/sessions/media/livekit_audio_visualizer.dart';
 import 'package:totem_core/features/sessions/media/livekit_microphone_level.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
 
@@ -49,6 +50,9 @@ class LiveKitSpeakerLevel extends StatelessWidget {
     color: color,
     barCount: 5,
     microphoneOn: _microphoneOn,
+    speaking: usesNativeAudioVisualizer()
+        ? null
+        : () => participant()?.isSpeaking ?? false,
     iconSize: iconSize,
   );
 }
