@@ -44,12 +44,12 @@ const _activeState = SessionRoomState(
   ),
 );
 
-Future<Completer<bool?>> _pumpConfirmation(
+Future<Completer<SessionExitAction?>> _pumpConfirmation(
   WidgetTester tester, {
   required SessionController session,
-  required bool leaveAfterEnd,
+  required bool fromLeaveDialog,
 }) async {
-  final dialogCompleted = Completer<bool?>();
+  final dialogCompleted = Completer<SessionExitAction?>();
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -63,17 +63,15 @@ Future<Completer<bool?>> _pumpConfirmation(
             builder: (context) => Scaffold(
               body: TextButton(
                 onPressed: () async {
-                  final result = await showDialog<bool>(
+                  final result = await showDialog<SessionExitAction>(
                     context: context,
                     useRootNavigator: false,
-                    builder: (_) => leaveAfterEnd
+                    builder: (_) => fromLeaveDialog
                         ? const LeaveSessionConfirmationDialog()
                         : EndSessionConfirmationDialog(session: session),
                   );
                   dialogCompleted.complete(result);
-                  // Mirrors the caller's leave contract: the dialog must
-                  // return true before connection cleanup is requested.
-                  if (leaveAfterEnd && result == true) {
+                  if (fromLeaveDialog && result != null) {
                     await session.leave();
                   }
                 },
@@ -95,9 +93,9 @@ void main() {
     TotemRouter.instance = FakeTotemRouter();
   });
 
-  for (final leaveAfterEnd in [false, true]) {
+  for (final fromLeaveDialog in [false, true]) {
     testWidgets(
-      '${leaveAfterEnd ? 'end and leave' : 'end'} keeps confirmation open after failure and closes only on success',
+      '${fromLeaveDialog ? 'leave confirmation' : 'end confirmation'} stays open after end failure and closes on success',
       (tester) async {
         final session = _Session();
         final keeper = _Keeper();
@@ -108,11 +106,11 @@ void main() {
         final dialogCompleted = await _pumpConfirmation(
           tester,
           session: session,
-          leaveAfterEnd: leaveAfterEnd,
+          fromLeaveDialog: fromLeaveDialog,
         );
         await tester.tap(find.text('Open confirmation'));
         await tester.pumpAndSettle();
-        final action = leaveAfterEnd ? 'End session and Leave' : 'End session';
+        final action = fromLeaveDialog ? 'End for everyone' : 'End session';
         await tester.tap(find.text(action).last);
         await tester.pump();
         // Ending owns its deadline, so a slow end is not shown as a failure.
@@ -137,8 +135,10 @@ void main() {
         await tester.tap(find.text(action).last);
         await tester.pumpAndSettle();
         check(dialogCompleted.isCompleted).isTrue();
-        check(await dialogCompleted.future).equals(leaveAfterEnd ? true : null);
-        if (leaveAfterEnd) {
+        check(
+          await dialogCompleted.future,
+        ).equals(fromLeaveDialog ? SessionExitAction.end : null);
+        if (fromLeaveDialog) {
           verify(session.leave).called(1);
         } else {
           verifyNever(session.leave);
