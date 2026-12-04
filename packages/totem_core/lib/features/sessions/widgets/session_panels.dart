@@ -553,31 +553,6 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     }
   }
 
-  Future<bool> _handleActiveSessionNotification() async {
-    if (_handlingLeaveRequest || !mounted) return false;
-    final session = widget.session;
-    if (session == null) return false;
-    _handlingLeaveRequest = true;
-    try {
-      final shouldLeave =
-          await MoreOptions.showLeaveDialog(
-            _roomNavigatorKey.currentContext ?? context,
-          ) ??
-          false;
-      if (!mounted ||
-          !shouldLeave ||
-          widget.session != session ||
-          widget.sessionSlug != _registeredNotificationSessionSlug) {
-        return false;
-      }
-      await session.leave();
-      return true;
-    } finally {
-      _handlingLeaveRequest = false;
-      if (mounted) _syncNotificationHandler();
-    }
-  }
-
   Future<void> _handleBackNavigation(
     SessionController session,
     RoomConnectionState connectionState,

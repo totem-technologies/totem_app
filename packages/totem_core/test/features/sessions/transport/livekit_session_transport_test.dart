@@ -22,6 +22,8 @@ class _Room extends FakeRoom {
   Map<String, sdk.RemoteParticipant> remoteParticipantMap = {};
   sdk.ConnectOptions? connectedOptions;
   sdk.LiveKitException? failure;
+  Object? disconnectFailure;
+  StackTrace? disconnectFailureStack;
   @override
   UnmodifiableMapView<String, sdk.RemoteParticipant> get remoteParticipants =>
       UnmodifiableMapView(remoteParticipantMap);
@@ -51,6 +53,12 @@ class _Room extends FakeRoom {
   @override
   Future<void> disconnect() async {
     disconnections++;
+    if (disconnectFailure case final error?) {
+      Error.throwWithStackTrace(
+        error,
+        disconnectFailureStack ?? StackTrace.current,
+      );
+    }
     connectionState = sdk.ConnectionState.disconnected;
     transportEvents.emit(
       sdk.RoomDisconnectedEvent(reason: sdk.DisconnectReason.clientInitiated),
@@ -250,19 +258,24 @@ void main() {
     );
 
     test(
-      'network disconnect suppresses local release and SDK disconnect',
+      'network disconnect during local release suppresses SDK disconnect',
       () async {
-        final value = publication();
-        final remote = _RemoteWithPublications('remote', 'Remote', []);
-        setCurrent(remote, [value]);
+        final release = Completer<void>();
+        when(participant.unpublishAllTracks).thenAnswer((_) => release.future);
+        room.connectionState = sdk.ConnectionState.connected;
+
+        final disconnect = transport.disconnect();
+        await pumpEventQueue();
+        verify(participant.unpublishAllTracks).called(1);
+
         room.transportEvents.emit(
           sdk.RoomDisconnectedEvent(reason: sdk.DisconnectReason.disconnected),
         );
-
-        await transport.disconnect();
+        await pumpEventQueue();
+        release.complete();
+        await disconnect;
         await transport.dispose();
 
-        verifyNever(participant.unpublishAllTracks);
         check(room.disconnections).equals(0);
       },
     );
@@ -583,6 +596,82 @@ void main() {
     await transport.dispose();
     await room.transportEvents.dispose();
   });
+
+  test('release failure still allows SDK disconnect and disposal', () async {
+    final participant = MockLocalParticipant('local');
+    final failure = StateError('release failed');
+    final stackTrace = StackTrace.current;
+    when(
+      participant.unpublishAllTracks,
+    ).thenAnswer((_) async => Error.throwWithStackTrace(failure, stackTrace));
+    final room = _Room(participant)
+      ..connectionState = sdk.ConnectionState.connected;
+    final transport = LiveKitSessionTransport(
+      room: room,
+      cameraOptions: const sdk.CameraCaptureOptions(),
+    );
+
+    StackTrace? caughtStackTrace;
+    try {
+      await transport.disconnect();
+    } catch (error, stack) {
+      check(error).equals(failure);
+      caughtStackTrace = stack;
+    }
+    check(caughtStackTrace).equals(stackTrace);
+    check(room.disconnections).equals(1);
+
+    await transport.dispose();
+    check(room.disconnections).equals(1);
+    check(room.disposals).equals(1);
+    verify(participant.unpublishAllTracks).called(1);
+    await room.transportEvents.dispose();
+  });
+
+  test(
+    'release failure still disconnects and disposal is idempotent',
+    () async {
+      final participant = MockLocalParticipant('local');
+      final failure = StateError('release failed');
+      final stackTrace = StackTrace.current;
+      when(
+        participant.unpublishAllTracks,
+      ).thenAnswer((_) async => Error.throwWithStackTrace(failure, stackTrace));
+      final disconnectFailure = StateError('disconnect failed');
+      final disconnectStackTrace = StackTrace.current;
+      final room = _Room(participant)
+        ..connectionState = sdk.ConnectionState.connected
+        ..disconnectFailure = disconnectFailure
+        ..disconnectFailureStack = disconnectStackTrace;
+      final transport = LiveKitSessionTransport(
+        room: room,
+        cameraOptions: const sdk.CameraCaptureOptions(),
+      );
+
+      StackTrace? caughtStackTrace;
+      try {
+        await transport.disconnect();
+      } catch (error, stack) {
+        check(error).equals(failure);
+        caughtStackTrace = stack;
+      }
+      check(caughtStackTrace).equals(stackTrace);
+      check(room.disconnections).equals(1);
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          await transport.dispose();
+        } catch (error, stack) {
+          check(error).equals(failure);
+          check(stack).equals(stackTrace);
+        }
+      }
+      check(room.disconnections).equals(1);
+      check(room.disposals).equals(1);
+      verify(participant.unpublishAllTracks).called(1);
+      await room.transportEvents.dispose();
+    },
+  );
 
   test(
     'disconnecting a never-connected room releases media without SDK disconnect',

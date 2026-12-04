@@ -462,10 +462,29 @@ class LiveKitSessionTransport implements SessionTransport {
     _closing = true;
     _subscriptions.clear();
     _subscriptionParticipants.clear();
-    if (!_roomDisconnected) await localMedia.releaseRoom(_room);
+    Object? releaseError;
+    StackTrace? releaseStackTrace;
+    try {
+      if (!_roomDisconnected) await localMedia.releaseRoom(_room);
+    } catch (error, stackTrace) {
+      releaseError = error;
+      releaseStackTrace = stackTrace;
+    }
     if (!_roomDisconnected &&
         _room.connectionState != sdk.ConnectionState.disconnected) {
-      await _room.disconnect();
+      try {
+        await _room.disconnect();
+      } catch (error, stackTrace) {
+        if (releaseError == null) rethrow;
+        ErrorHandler.logError(
+          error,
+          stackTrace: stackTrace,
+          message: 'Failed to disconnect room after local media release failed',
+        );
+      }
+    }
+    if (releaseError != null) {
+      Error.throwWithStackTrace(releaseError, releaseStackTrace!);
     }
   }
 
@@ -481,7 +500,6 @@ class LiveKitSessionTransport implements SessionTransport {
     } finally {
       try {
         if (!_roomDisconnected) {
-          await localMedia.releaseRoom(_room);
           await (_disconnecting ??= _disconnect(disposing: true));
         }
       } finally {

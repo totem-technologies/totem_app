@@ -785,6 +785,18 @@ void main() {
     },
   );
 
+  test('automatic turn-end muting reports a failed privacy action', () async {
+    final h = _Harness()..room = _room(speaker: 'other', next: 'participant');
+    addTearDown(h.service.dispose);
+    h.mute = () async => throw StateError('microphone mute failed');
+
+    await h.service.silenceIfNoLongerSpeaking();
+
+    check(h.microphoneOn).isTrue();
+    check(h.attention).equals(1);
+    check(h.effects).deepEquals(['disable', 'attention']);
+  });
+
   test(
     'Keeper-only commands reject participants without a backend mutation',
     () async {

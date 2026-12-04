@@ -83,7 +83,18 @@ class CaptureLost {
   final bool wasOn;
 }
 
-/// Turning a device on captured it, but the room couldn't take the track,
+enum MediaOperationInvalidation { obsoleteRoom, reconnecting, terminal }
+
+class MediaOperationInvalidated implements Exception {
+  const MediaOperationInvalidated(this.reason);
+
+  final MediaOperationInvalidation reason;
+
+  @override
+  String toString() => 'Media operation invalidated: ${reason.name}';
+}
+
+/// Turning a device on captured it, but the room couldn't take its track,
 /// such as while its connection is down. The device and its permission are
 /// fine, so this isn't a capture failure.
 class MediaPublishException implements Exception {

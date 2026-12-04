@@ -90,7 +90,10 @@ class SessionTurnService {
     if (state().amSpeaking(localIdentity())) return;
     try {
       await disableMicrophone();
-    } catch (_) {}
+    } catch (_) {
+      if (state().amSpeaking(localIdentity())) return;
+      flagMicrophoneProblem();
+    }
   }
 
   void _requireKeeper() {

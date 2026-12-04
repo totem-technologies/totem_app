@@ -113,8 +113,12 @@ void main() {
       () async {
         media.pauseForReconnect(room);
 
-        await check(media.setMicrophoneEnabled(false)).throws<StateError>();
-        await check(media.setCameraEnabled(false)).throws<StateError>();
+        await check(
+          media.setMicrophoneEnabled(false),
+        ).throws<MediaOperationInvalidated>();
+        await check(
+          media.setCameraEnabled(false),
+        ).throws<MediaOperationInvalidated>();
         verifyNever(
           () => participant.setMicrophoneEnabled(
             false,
@@ -122,6 +126,21 @@ void main() {
           ),
         );
         verifyNever(() => participant.setCameraEnabled(false));
+      },
+    );
+
+    test(
+      'a disable after room detachment reports terminal invalidation',
+      () async {
+        media.attach(null);
+
+        await check(
+          media.setMicrophoneEnabled(false),
+        ).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.terminal);
+        });
       },
     );
 
@@ -148,7 +167,9 @@ void main() {
         ..pauseForReconnect(replacement);
 
       await media.resumeAfterReconnect(room);
-      await check(media.setMicrophoneEnabled(false)).throws<StateError>();
+      await check(
+        media.setMicrophoneEnabled(false),
+      ).throws<MediaOperationInvalidated>();
       await media.resumeAfterReconnect(replacement);
       await media.setMicrophoneEnabled(false);
       verify(
@@ -162,7 +183,7 @@ void main() {
     });
 
     test(
-      'reconnect invalidates queued commands without replaying stale intent',
+      'reconnect invalidation survives resume before queued disable drains',
       () async {
         final firstCommand = Completer<LocalTrackPublication?>();
         when(
@@ -176,9 +197,14 @@ void main() {
         final historical = media.setMicrophoneEnabled(false);
 
         media.pauseForReconnect(room);
-        firstCommand.complete(null);
-        await Future.wait([inFlight, historical]);
         await media.resumeAfterReconnect(room);
+        firstCommand.complete(null);
+        await inFlight;
+        await check(historical).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.reconnecting);
+        });
 
         verifyNever(
           () => participant.setMicrophoneEnabled(
@@ -192,6 +218,64 @@ void main() {
             audioCaptureOptions: any(named: 'audioCaptureOptions'),
           ),
         ).called(1);
+      },
+    );
+
+    test(
+      'a queued disable reports terminal release before it drains',
+      () async {
+        final firstCommand = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            true,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => firstCommand.future);
+        when(participant.unpublishAllTracks).thenAnswer((_) async {});
+        final inFlight = media.setMicrophoneEnabled(true);
+        await pumpEventQueue();
+        final disabling = media.setMicrophoneEnabled(false);
+        final release = media.release();
+
+        firstCommand.complete(null);
+        await inFlight;
+        await check(disabling).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.terminal);
+        });
+        await release;
+        verifyNever(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'an in-flight disable reports reconnect invalidation after await',
+      () async {
+        final disable = Completer<LocalTrackPublication?>();
+        when(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) => disable.future);
+        final disabling = media.setMicrophoneEnabled(false);
+        await pumpEventQueue();
+
+        media.pauseForReconnect(room);
+        await media.resumeAfterReconnect(room);
+        disable.complete(null);
+
+        await check(disabling).throws<MediaOperationInvalidated>((error) {
+          error
+              .has((value) => value.reason, 'reason')
+              .equals(MediaOperationInvalidation.reconnecting);
+        });
       },
     );
 
@@ -738,6 +822,48 @@ void main() {
 
         check(lost.map((l) => l.kind)).deepEquals([MediaKind.camera]);
       });
+
+      test(
+        'a republished capture uses its current publication observer',
+        () async {
+          var sdkEndCallbacks = 0;
+          microphone.mediaStreamTrack.onEnded = () => sdkEndCallbacks++;
+          await media.setMicrophoneEnabled(true);
+          final republished = _publicationOf(microphone);
+          when(
+            () =>
+                participant.getTrackPublicationBySource(TrackSource.microphone),
+          ).thenReturn(republished);
+          await media.setMicrophoneEnabled(true);
+
+          microphone.endCapture();
+          await pumpEventQueue();
+
+          check(
+            lost.map((loss) => loss.kind),
+          ).deepEquals([MediaKind.microphone]);
+          check(sdkEndCallbacks).equals(1);
+          verify(() => republished.mute(stopOnMute: true)).called(1);
+          verifyNever(() => microphonePublication.mute(stopOnMute: true));
+        },
+      );
+
+      test(
+        'capture loss is muted after a full reconnect generation change',
+        () async {
+          await media.setMicrophoneEnabled(true);
+          media.pauseForReconnect(room);
+          await media.resumeAfterReconnect(room);
+
+          microphone.endCapture();
+          await pumpEventQueue();
+
+          check(
+            lost.map((loss) => loss.kind),
+          ).deepEquals([MediaKind.microphone]);
+          verify(() => microphonePublication.mute(stopOnMute: true)).called(1);
+        },
+      );
 
       test(
         'an ended capture is ignored after its publication is replaced',
