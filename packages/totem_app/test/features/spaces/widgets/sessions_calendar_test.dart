@@ -72,6 +72,27 @@ void main() {
     },
   );
 
+  testWidgets(
+    'uses the local date when a UTC session crosses a month boundary',
+    (tester) async {
+      final localSessionDate = DateTime(2024, 12, 31, 23, 30);
+      final session = _session(localSessionDate.toUtc());
+      final taps = <(DateTime, List<NextSessionSchema>)>[];
+
+      await _pumpCalendar(tester, [
+        session,
+      ], onDayTap: (day, events) => taps.add((day, events)));
+
+      check(tester.widgetList(find.text('December 2024'))).length.equals(1);
+      await tester.tap(find.text('31'));
+      await tester.pump();
+
+      check(taps).length.equals(1);
+      check(taps.single.$1).equals(DateTime(2024, 12, 31));
+      check(taps.single.$2).deepEquals([session]);
+    },
+  );
+
   testWidgets('taps return only sessions on that date, ignoring their times', (
     tester,
   ) async {

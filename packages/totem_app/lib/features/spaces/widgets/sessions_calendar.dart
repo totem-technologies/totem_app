@@ -36,10 +36,8 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
     super.initState();
     final firstSession = widget.nextSessions.firstOrNull;
     if (firstSession != null) {
-      _currentMonth = DateTime(
-        firstSession.start.year,
-        firstSession.start.month,
-      );
+      final start = firstSession.start.toLocal();
+      _currentMonth = DateTime(start.year, start.month);
     } else {
       _currentMonth = DateTime.now();
     }
@@ -118,7 +116,8 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   }
 
   DateTime _normalizeDate(DateTime date) {
-    return DateTime(date.year, date.month, date.day);
+    final local = date.toLocal();
+    return DateTime(local.year, local.month, local.day);
   }
 
   bool _isSessionDay(DateTime? day) {

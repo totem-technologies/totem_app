@@ -225,7 +225,7 @@ class _SessionCard extends StatelessWidget {
                     ),
                     Text(
                       '${formatSessionDate(session.start)} · '
-                      '${formatSessionTime(session.start, session.userTimezone)}',
+                      '${formatSessionTime(session.start)}',
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.fade,

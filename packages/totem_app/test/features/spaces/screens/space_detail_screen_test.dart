@@ -11,6 +11,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/assets.dart';
+
 import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/router.dart';
@@ -74,6 +75,7 @@ SessionDetailSchema _session({
   required String title,
   required MobileSpaceDetailSchema space,
   required bool attending,
+  DateTime? start,
 }) {
   return SessionDetailSchema(
     slug: slug,
@@ -82,7 +84,7 @@ SessionDetailSchema _session({
     content: '',
     seatsLeft: 5,
     duration: 60,
-    start: DateTime.now().add(const Duration(days: 7)),
+    start: start ?? DateTime.now().add(const Duration(days: 7)),
     attending: attending,
     open: true,
     started: false,
@@ -106,6 +108,53 @@ const _emptySummary = SummarySpacesSchema(
 );
 
 void main() {
+  testWidgets('presents the session time in the local timezone', (
+    tester,
+  ) async {
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+
+    final start = DateTime(2098, 12, 31, 20).toUtc();
+    final space = _space('local-time-space', 'Local Time Space');
+    final session = _session(
+      slug: 'local-time-session',
+      title: 'Local Time Session',
+      space: space,
+      attending: true,
+      start: start,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_FakeAuthController.new),
+          spaceProvider(space.slug).overrideWith((_) async => space),
+          sessionProvider(session.slug).overrideWith((_) async => session),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: SpaceDetailScreen(slug: space.slug, sessionSlug: session.slug),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    check(tester.widgetList(find.text('Wednesday, Dec 31'))).length.equals(1);
+    check(
+      tester.widgetList(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data?.replaceAll('\u202f', ' ') ==
+                  '8:00 PM ${start.toLocal().timeZoneName}',
+        ),
+      ),
+    ).length.equals(1);
+  });
   setUpAll(() {
     setupAppConfig();
     silenceLogger();
