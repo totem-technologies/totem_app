@@ -109,16 +109,12 @@ final _filteredSessionsProvider = Provider<List<UpcomingSessionData>>((ref) {
   return filtered;
 });
 
-final _groupedSessionsProvider = Provider<List<SessionDateGroup>>((ref) {
-  final sessions = ref.watch(_filteredSessionsProvider);
+List<SessionDateGroup> _groupSessions(List<UpcomingSessionData> sessions) {
   final grouped = <DateTime, List<UpcomingSessionData>>{};
 
   for (final session in sessions) {
-    final dateKey = DateTime(
-      session.start.year,
-      session.start.month,
-      session.start.day,
-    );
+    final start = session.start.toLocal();
+    final dateKey = DateTime(start.year, start.month, start.day);
     grouped.putIfAbsent(dateKey, () => []).add(session);
   }
 
@@ -126,7 +122,7 @@ final _groupedSessionsProvider = Provider<List<SessionDateGroup>>((ref) {
       .map((e) => SessionDateGroup(date: e.key, sessions: e.value))
       .toList()
     ..sort((a, b) => a.date.compareTo(b.date));
-});
+}
 
 /// Threshold in pixels of scroll before the header collapses.
 const _collapseScrollThreshold = 30.0;
@@ -180,7 +176,7 @@ class _SpacesDiscoveryScreenState extends ConsumerState<SpacesDiscoveryScreen> {
     final allSessions = ref.watch(_allSessionsProvider);
     final categories = ref.watch(_sessionCategoriesProvider);
     final filteredSessions = ref.watch(_filteredSessionsProvider);
-    final groupedSessions = ref.watch(_groupedSessionsProvider);
+    final groupedSessions = _groupSessions(filteredSessions);
     final selectedCategory = ref.watch(selectedCategoryProvider);
     final isMySessionsSelected = ref.watch(mySessionsFilterProvider);
 

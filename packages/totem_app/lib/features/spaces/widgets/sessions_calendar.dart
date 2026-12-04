@@ -30,29 +30,41 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   static const List<String> days = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
   late DateTime _currentMonth;
+  bool _followingFirstSession = true;
 
   @override
   void initState() {
     super.initState();
     final firstSession = widget.nextSessions.firstOrNull;
-    if (firstSession != null) {
-      _currentMonth = DateTime(
-        firstSession.start.year,
-        firstSession.start.month,
-      );
-    } else {
-      _currentMonth = DateTime.now();
+    _currentMonth = firstSession == null
+        ? DateTime.now()
+        : _monthOf(firstSession.start);
+  }
+
+  DateTime _monthOf(DateTime date) {
+    final local = date.toLocal();
+    return DateTime(local.year, local.month);
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionsCalendar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final firstSession = widget.nextSessions.firstOrNull;
+    if (_followingFirstSession && firstSession != null) {
+      _currentMonth = _monthOf(firstSession.start);
     }
   }
 
   void _previousMonth() {
     setState(() {
+      _followingFirstSession = false;
       _currentMonth = DateTime(_currentMonth.year, _currentMonth.month - 1);
     });
   }
 
   void _nextMonth() {
     setState(() {
+      _followingFirstSession = false;
       _currentMonth = DateTime(_currentMonth.year, _currentMonth.month + 1);
     });
   }
@@ -117,17 +129,18 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
     return day.year == _currentMonth.year && day.month == _currentMonth.month;
   }
 
-  DateTime _normalizeDate(DateTime date) {
-    return DateTime(date.year, date.month, date.day);
+  DateTime _localDay(DateTime date) {
+    final local = date.toLocal();
+    return DateTime(local.year, local.month, local.day);
   }
 
   bool _isSessionDay(DateTime? day) {
     if (day == null) return false;
 
-    final dayDate = _normalizeDate(day);
+    final dayDate = _localDay(day);
 
     return widget.nextSessions.any((session) {
-      final sessionDate = _normalizeDate(session.start);
+      final sessionDate = _localDay(session.start);
       return dayDate == sessionDate;
     });
   }
@@ -135,10 +148,10 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   bool _isSessionOpen(DateTime? day) {
     if (day == null) return false;
 
-    final dayDate = _normalizeDate(day);
+    final dayDate = _localDay(day);
 
     return widget.nextSessions.any((session) {
-      final sessionDate = _normalizeDate(session.start);
+      final sessionDate = _localDay(session.start);
       return dayDate == sessionDate && session.open;
     });
   }
@@ -146,10 +159,10 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   bool _isUserAttending(DateTime? day) {
     if (day == null) return false;
 
-    final dayDate = _normalizeDate(day);
+    final dayDate = _localDay(day);
 
     return widget.nextSessions.any((session) {
-      final sessionDate = _normalizeDate(session.start);
+      final sessionDate = _localDay(session.start);
       return dayDate == sessionDate && session.attending;
     });
   }
@@ -157,10 +170,10 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   List<NextSessionSchema> _getSessionsForDay(DateTime? day) {
     if (day == null) return [];
 
-    final dayDate = _normalizeDate(day);
+    final dayDate = _localDay(day);
 
     return widget.nextSessions.where((session) {
-      final sessionDate = _normalizeDate(session.start);
+      final sessionDate = _localDay(session.start);
       return dayDate == sessionDate;
     }).toList();
   }
