@@ -19,7 +19,6 @@ import 'package:totem_core/features/sessions/controllers/features/session_device
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
-import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/shared/router.dart';
@@ -109,8 +108,8 @@ Future<void> _pumpMoreOptions(
         session: session,
         state: state,
         authState: AuthState.unauthenticated(),
+        isKeeper: isKeeper,
       ),
-      isCurrentUserKeeperProvider.overrideWithValue(isKeeper),
       sessionAdmissionPreferencesProvider.overrideWith(
         (ref) async => _FakeSessionAdmissionPreferences(),
       ),
