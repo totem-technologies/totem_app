@@ -46,6 +46,15 @@ SessionTransportPacket _packet({
   ),
 );
 
+SessionTransportPacket _delivered(
+  SessionTransportPacket packet, {
+  ParticipantInfo sender = _keeper,
+}) => SessionTransportPacket(
+  topic: packet.topic,
+  bytes: packet.bytes,
+  senderIdentity: sender.identity,
+);
+
 class _GatedTransport extends FakeSessionTransport {
   final started = Completer<void>();
   final completion = Completer<void>();
@@ -59,22 +68,30 @@ class _GatedTransport extends FakeSessionTransport {
 }
 
 class _Harness {
-  _Harness({this.keeper = false, FakeSessionTransport? transport}) {
+  _Harness({
+    bool keeper = false,
+    String? identity,
+    String sessionSlug = 'session',
+    FakeSessionTransport? transport,
+  }) {
     connection = transport ?? FakeSessionTransport();
     connection!
-      ..localIdentity = keeper ? 'keeper' : 'participant'
+      ..localIdentity = identity ?? (keeper ? 'keeper' : 'participant')
       ..connectionState = SessionTransportConnectionState.connected
       ..participants = [_keeper, _participant, _other];
     service = SessionChatService(
+      sessionSlug: sessionSlug,
       transport: () => connection,
-      keeperIdentity: () => 'keeper',
-      isKeeper: () => keeper,
+      keeperIdentity: () => keeperIdentity,
+      isKeeper: () => connection?.localIdentity == keeperIdentity,
+      isChatOpen: () => isChatOpen,
       now: () => DateTime.fromMillisecondsSinceEpoch(1234),
       createId: () => 'outgoing-${_ids++}',
     );
   }
 
-  final bool keeper;
+  String keeperIdentity = 'keeper';
+  bool isChatOpen = true;
   int _ids = 0;
   FakeSessionTransport? connection;
   late final SessionChatService service;
@@ -320,6 +337,221 @@ void main() {
       );
       check(h.service.messages).isEmpty();
       check(h.service.lastError).isNull();
+    },
+  );
+
+  for (final recipient in [null, 'participant']) {
+    test(
+      'Unsend preserves the original ${recipient == null ? 'public' : 'private'} audience and prevents replay',
+      () async {
+        final sender = _Harness(keeper: true);
+        // Local transport identity is known even when the roster omits self.
+        sender.connection!.participants = [_participant, _other];
+        final participant = _Harness();
+        final other = _Harness(identity: 'other');
+        final anotherSession = _Harness(sessionSlug: 'another-session');
+        for (final client in [sender, participant, other, anotherSession]) {
+          addTearDown(client.dispose);
+        }
+        for (var i = 0; i < 2; i++) {
+          check(
+            await sender.service.send(
+              'Same text',
+              recipientIdentity: recipient,
+            ),
+          ).equals(ChatSendOutcome.sent);
+        }
+        final publications = sender.connection!.publications;
+        final first = _delivered(publications.first);
+        final second = _delivered(publications.last);
+        participant.service
+          ..receive(first)
+          ..receive(second)
+          ..receive(second);
+        anotherSession.service.receive(first);
+        check(sender.service.messages.first.participant).isNull();
+        check(participant.service.messages.first.participant).isNull();
+        check(
+          await sender.service.unsend(sender.service.messages.first),
+        ).equals(ChatSendOutcome.sent);
+        final removal = publications.last;
+        check(removal.reliable).isTrue();
+        check(removal.recipients).deepEquals([?recipient]);
+        final delivered = _delivered(removal);
+        participant.service
+          ..receive(delivered)
+          ..receive(delivered);
+        // Simulate a resume that replays the original packet.
+        participant.connection!.connectionState =
+            SessionTransportConnectionState.reconnecting;
+        participant.connection!.connectionState =
+            SessionTransportConnectionState.connected;
+        participant.service.receive(first);
+        // The other client sees the event before the original in a public thread.
+        if (recipient == null) {
+          other.service
+            ..receive(delivered)
+            ..receive(first)
+            ..receive(second);
+        }
+        anotherSession.service.receive(delivered);
+        check(
+          sender.service.messages.map((message) => message.id),
+        ).deepEquals(['outgoing-1']);
+        check(
+          participant.service.messages.map((message) => message.id),
+        ).deepEquals(['outgoing-1']);
+        check(
+          other.service.messages.map((message) => message.id),
+        ).deepEquals([if (recipient == null) 'outgoing-1']);
+        check(anotherSession.service.messages.single.id).equals('outgoing-0');
+        // Older routers don't dispatch this topic to their message decoder.
+        check(removal.topic).not((it) => it.equals(first.topic));
+      },
+    );
+  }
+
+  test(
+    'ownership and Keeper reassignment apply to both requests and incoming events',
+    () async {
+      final old = _Harness(keeper: true);
+      final next = _Harness();
+      for (final client in [old, next]) {
+        addTearDown(client.dispose);
+      }
+      await old.service.send('Old Keeper');
+      final oldPacket = old.connection!.publications.single;
+      next.service.receive(_delivered(oldPacket));
+      await next.service.send('Before promotion', recipientIdentity: 'keeper');
+      final own = next.service.messages.last;
+      old.service.receive(
+        _delivered(next.connection!.publications.single, sender: _participant),
+      );
+      check(
+        await old.service.unsend(old.service.messages.last),
+      ).equals(ChatSendOutcome.unauthorized);
+      check(
+        await next.service.unsend(own),
+      ).equals(ChatSendOutcome.unauthorized);
+
+      SessionTransportPacket event(
+        ParticipantInfo? sender, {
+        String topic = 'lk-chat-unsend-v1',
+        String? recipient,
+      }) => SessionTransportPacket(
+        topic: topic,
+        sender: sender,
+        bytes: utf8.encode(
+          jsonEncode({
+            'sessionSlug': 'session',
+            'id': own.id,
+            'recipientIdentity': ?recipient,
+            'sender': 'keeper',
+            'isKeeper': true,
+            'message': 'Must not render',
+            'timestamp': 1,
+          }),
+        ),
+      );
+      next.service
+        ..receive(event(_participant))
+        ..receive(event(null))
+        ..receive(event(_keeper, topic: 'future-event'));
+      old.service.receive(event(_keeper, recipient: 'keeper'));
+      check(next.service.messages).length.equals(2);
+      check(old.service.messages).length.equals(2);
+      for (final client in [old, next]) {
+        client.keeperIdentity = 'participant';
+      }
+      next.service.receive(event(_keeper));
+      old.service.receive(event(_participant));
+      check(next.service.messages).length.equals(2);
+      check(old.service.messages).length.equals(2);
+      check(
+        await old.service.unsend(old.service.messages.first),
+      ).equals(ChatSendOutcome.unauthorized);
+      check(
+        await next.service.unsend(next.service.messages.first),
+      ).equals(ChatSendOutcome.unauthorized);
+      check(await next.service.unsend(own)).equals(ChatSendOutcome.sent);
+      old.service.receive(
+        _delivered(next.connection!.publications.last, sender: _participant),
+      );
+      check(old.service.messages.single.message).equals('Old Keeper');
+      check(next.service.messages.single.message).equals('Old Keeper');
+    },
+  );
+
+  test(
+    'failed or disconnected unsend preserves the original and can be retried',
+    () async {
+      final h = _Harness(keeper: true);
+      addTearDown(h.dispose);
+      await h.service.send('Keep until successful');
+      final message = h.service.messages.single;
+      final connection = h.connection!
+        ..publishFailure = Exception('Transport unavailable');
+      check(await h.service.unsend(message)).equals(ChatSendOutcome.failed);
+      connection.connectionState = SessionTransportConnectionState.reconnecting;
+      check(
+        await h.service.unsend(message),
+      ).equals(ChatSendOutcome.disconnected);
+      check(h.service.messages.single).identicalTo(message);
+      connection
+        ..publishFailure = null
+        ..connectionState = SessionTransportConnectionState.connected;
+      check(await h.service.unsend(message)).equals(ChatSendOutcome.sent);
+      check(h.service.messages).isEmpty();
+    },
+  );
+
+  test(
+    'sending a new message while unsending one preserves the new message',
+    () async {
+      final h = _Harness(keeper: true);
+      addTearDown(h.dispose);
+      await h.service.send('Remove');
+      final results = await Future.wait([
+        h.service.unsend(h.service.messages.single),
+        h.service.send('Keep'),
+      ]);
+      check(results).every((outcome) => outcome.equals(ChatSendOutcome.sent));
+      check(h.service.messages.single.message).equals('Keep');
+    },
+  );
+
+  test(
+    'pending unsend is coalesced and does not mutate history after the session ends',
+    () async {
+      final h = _Harness(keeper: true);
+      addTearDown(h.dispose);
+      await h.service.send('In flight');
+      final initial = h.connection!;
+      addTearDown(initial.dispose);
+      final transport = _GatedTransport()
+        ..localIdentity = initial.localIdentity
+        ..connectionState = initial.connectionState;
+      h.connection = transport;
+      final message = h.service.messages.single;
+      final recipient = _Harness();
+      addTearDown(recipient.dispose);
+      recipient.service.receive(_delivered(initial.publications.single));
+      final first = h.service.unsend(message);
+      final duplicate = h.service.unsend(message);
+      await transport.started.future;
+      h.isChatOpen = false;
+      h.service.cancelPending();
+      transport.completion.complete();
+      check(await first).equals(ChatSendOutcome.disconnected);
+      check(await duplicate).equals(ChatSendOutcome.disconnected);
+      check(transport.publications).length.equals(1);
+      recipient.isChatOpen = false;
+      recipient.service.receive(_delivered(transport.publications.single));
+      check(recipient.service.messages.single.id).equals(message.id);
+      check(h.service.messages.single).identicalTo(message);
+      check(
+        await h.service.unsend(message),
+      ).equals(ChatSendOutcome.unauthorized);
     },
   );
 

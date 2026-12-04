@@ -30,6 +30,7 @@ void main() {
       final topicNames = <SessionCommunicationTopics, String>{
         SessionCommunicationTopics.emoji: 'lk-emoji-topic',
         SessionCommunicationTopics.chat: 'lk-chat-topic',
+        SessionCommunicationTopics.chatUnsend: 'lk-chat-unsend-v1',
         SessionCommunicationTopics.participantRemoved:
             'lk-participant-removed-topic',
       };

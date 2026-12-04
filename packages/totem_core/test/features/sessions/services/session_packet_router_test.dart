@@ -23,6 +23,7 @@ void main() {
         SessionCommunicationTopics.emoji.topic,
         SessionCommunicationTopics.participantRemoved.topic,
         AdmissionProtocol.topic,
+        SessionCommunicationTopics.chatUnsend.topic,
       ])
         SessionTransportPacket(bytes: [1, 2], topic: topic),
     ];
@@ -31,8 +32,7 @@ void main() {
       router.handle(TransportPacketReceived(packet));
     }
 
-    check(chat).length.equals(1);
-    check(chat.single).identicalTo(packets[0]);
+    check(chat).deepEquals([packets[0], packets[4]]);
     check(reactions).length.equals(1);
     check(reactions.single).identicalTo(packets[1]);
     check(removals).length.equals(1);

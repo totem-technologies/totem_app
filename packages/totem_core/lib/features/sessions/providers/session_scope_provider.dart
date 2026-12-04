@@ -151,7 +151,7 @@ TurnState turnState(Ref ref) {
 @Riverpod(dependencies: [currentSession, connectionState])
 String? localParticipantIdentity(Ref ref) {
   ref.watch(connectionStateProvider);
-  return ref.watch(currentSessionProvider)?.room?.localParticipant?.identity;
+  return ref.watch(currentSessionProvider)?.transport?.localIdentity;
 }
 
 @Riverpod(dependencies: [currentSessionState, localParticipantIdentity])
@@ -555,9 +555,12 @@ class SessionChatThreadTarget extends _$SessionChatThreadTarget {
 /// Threads with messages the user has not viewed in a mounted chat panel.
 @Riverpod(keepAlive: true, dependencies: [sessionScope])
 class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
+  final _messages = <String?, Set<SessionChatMessage>>{};
+
   @override
   Set<String?> build() {
     ref.watch(sessionScopeProvider);
+    _messages.clear();
     return <String?>{};
   }
 
@@ -566,13 +569,22 @@ class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
   ({String? thread})? get latestUnreadThread =>
       state.isEmpty ? null : (thread: state.last);
 
-  void markUnread(String? thread) {
+  void markUnread(String? thread, {SessionChatMessage? message}) {
+    if (message != null) (_messages[thread] ??= {}).add(message);
     state = {...state}
       ..remove(thread)
       ..add(thread);
   }
 
+  void removeMessage(String? thread, SessionChatMessage message) {
+    final messages = _messages[thread];
+    if (messages != null && messages.remove(message) && messages.isEmpty) {
+      markRead(thread);
+    }
+  }
+
   void markRead(String? thread) {
+    _messages.remove(thread);
     if (!state.contains(thread)) return;
     state = {...state}..remove(thread);
   }

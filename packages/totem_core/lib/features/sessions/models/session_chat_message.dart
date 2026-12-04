@@ -8,14 +8,16 @@ class SessionChatMessage {
     required this.timestamp,
     required this.id,
     required this.sender,
+    this.senderIdentity,
     this.participant,
     this.recipientIdentity,
   });
 
   factory SessionChatMessage.fromMap(
     Map<String, dynamic> map,
-    ParticipantInfo? participant,
-  ) {
+    ParticipantInfo? participant, {
+    String? senderIdentity,
+  }) {
     final recipient = map['recipientIdentity'] as String?;
     return SessionChatMessage(
       message: map['message'] as String,
@@ -23,6 +25,7 @@ class SessionChatMessage {
       id: map['id'] as String,
       participant: participant,
       sender: false,
+      senderIdentity: senderIdentity,
       // Older clients omit this key — treat that as the Everyone thread.
       recipientIdentity: (recipient == null || recipient.isEmpty)
           ? null
@@ -34,7 +37,13 @@ class SessionChatMessage {
   final int timestamp;
   final String id;
   final bool sender;
+
+  /// Trusted LiveKit identity, set by the chat service and never serialized.
+  final String? senderIdentity;
   final ParticipantInfo? participant;
+
+  bool isOwnedBy(String? identity) =>
+      sender && identity != null && senderIdentity == identity;
 
   /// LiveKit identity of the private recipient. Null means Everyone.
   final String? recipientIdentity;
@@ -47,7 +56,7 @@ class SessionChatMessage {
     if (isEveryoneThread) return null;
     if (sender) return recipientIdentity;
 
-    final senderId = participant?.identity;
+    final senderId = senderIdentity ?? participant?.identity;
     if (localIdentity != null &&
         senderId != null &&
         senderId == localIdentity) {
@@ -78,7 +87,7 @@ class SessionChatMessage {
       return recipientIdentity == threadTarget;
     }
 
-    final senderId = participant?.identity;
+    final senderId = senderIdentity ?? participant?.identity;
     final recipientId = recipientIdentity;
     return (senderId == localIdentity && recipientId == threadTarget) ||
         (senderId == threadTarget && recipientId == localIdentity);

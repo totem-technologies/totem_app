@@ -42,13 +42,18 @@ class SessionTransportPacket {
     required Iterable<int> bytes,
     required this.topic,
     this.sender,
+    String? senderIdentity,
     this.reliable = false,
     Iterable<String> recipients = const [],
-  }) : bytes = List.unmodifiable(bytes),
+  }) : senderIdentity = senderIdentity ?? sender?.identity,
+       bytes = List.unmodifiable(bytes),
        recipients = List.unmodifiable(recipients);
   final List<int> bytes;
   final String topic;
   final ParticipantInfo? sender;
+
+  /// Sender asserted by the transport, not by the application payload.
+  final String? senderIdentity;
   final bool reliable;
   final List<String> recipients;
 }
