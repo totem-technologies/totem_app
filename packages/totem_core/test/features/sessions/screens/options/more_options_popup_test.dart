@@ -130,6 +130,7 @@ Future<void> _pumpMoreOptions(
   required _TestSessionDeviceController deviceController,
   List<MediaDeviceInfo> audioOutputs = const [],
   bool openAsPopup = false,
+  bool isKeeper = true,
 }) async {
   await tester.binding.setSurfaceSize(const Size(800, 800));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -141,6 +142,7 @@ Future<void> _pumpMoreOptions(
         ),
         currentSessionProvider.overrideWith((ref) => session),
         currentSessionStateProvider.overrideWithValue(state),
+        isCurrentUserKeeperProvider.overrideWithValue(isKeeper),
         sessionAdmissionPreferencesProvider.overrideWith(
           (ref) async => _FakeSessionAdmissionPreferences(),
         ),
@@ -325,6 +327,7 @@ void main() {
         session: session,
         state: state,
         deviceController: deviceController,
+        isKeeper: false,
       );
 
       check(tester.widgetList(find.text('Require approval to join'))).isEmpty();
@@ -368,7 +371,7 @@ void main() {
         state: state,
         deviceController: deviceController,
       );
-      await tester.tap(find.text('End session').first);
+      await tester.tap(find.text('Leave session'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Leave without ending'));
       await tester.pumpAndSettle();
@@ -427,12 +430,13 @@ void main() {
         deviceController: deviceController,
       );
 
-      await tester.tap(find.text('End session').first);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(ElevatedButton, 'End session for everyone'),
+      final result = MoreOptions.showLeaveDialog(
+        tester.element(find.byType(MoreOptions)),
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('End session for everyone'));
+      await tester.pumpAndSettle();
+      check(await result).equals(SessionExitAction.end);
 
       verify(() => keeper.endSession()).called(1);
       check(tester.widgetList(find.byType(ConfirmationDialog))).isEmpty();
@@ -505,6 +509,7 @@ void main() {
         session: session,
         state: state,
         deviceController: deviceController,
+        isKeeper: false,
       );
 
       check(
