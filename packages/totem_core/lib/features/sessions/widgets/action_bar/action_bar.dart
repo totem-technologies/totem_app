@@ -15,6 +15,7 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
+import 'package:totem_core/features/sessions/media/media_platform.dart';
 import 'package:totem_core/features/sessions/media/room_media_providers.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
@@ -493,6 +494,7 @@ class PrejoinActionBar extends ConsumerWidget {
     return PrejoinActionBarView(
       locked: locked,
       microphoneLevel: microphoneLevel,
+      isDesktopPicker: usesMediaDevicePicker(platform),
       microphoneNeedsAttention: needsAttention(
         permissions?.microphone,
         microphoneProblem,
@@ -530,6 +532,7 @@ class PrejoinActionBarView extends StatelessWidget {
     required this.onToggleSpeaker,
     required this.isCameraOn,
     required this.onToggleCamera,
+    required this.isDesktopPicker,
     required this.cameraFacing,
     required this.availableCameraDevices,
     required this.selectedCameraDeviceId,
@@ -548,6 +551,7 @@ class PrejoinActionBarView extends StatelessWidget {
   final VoidCallback onToggleSpeaker;
   final bool isCameraOn;
   final VoidCallback onToggleCamera;
+  final bool isDesktopPicker;
   final CameraFacing cameraFacing;
   final List<MediaDeviceInfo> availableCameraDevices;
   final String? selectedCameraDeviceId;
@@ -570,6 +574,7 @@ class PrejoinActionBarView extends StatelessWidget {
       shortcut: ActionBarShortcut.camera,
       child: ActionBarCameraSwitcherButton(
         isCameraOn: isCameraOn,
+        isDesktopPicker: isDesktopPicker,
         onToggle: locked ? null : onToggleCamera,
         cameraFacing: cameraFacing,
         availableCameraDevices: availableCameraDevices,

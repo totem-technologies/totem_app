@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/session_deep_link_screen.dart';
 import 'package:totem_app/features/spaces/screens/session_history.dart';
-import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
+
 import 'package:totem_app/features/spaces/screens/subcribed_spaces.dart';
 import 'package:totem_app/features/spaces/widgets/attending_dialog.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -99,34 +99,6 @@ void main() {
       communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
     );
   });
-
-  testWidgets(
-    'discovery shows its empty state when no sessions are available',
-    (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            spacesSummaryProvider.overrideWith(
-              (_) async => const SummarySpacesSchema(
-                upcoming: [],
-                forYou: [],
-                explore: [],
-              ),
-            ),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const SpacesDiscoveryScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      check(
-        tester.widgetList(find.text('No sessions available yet.')),
-      ).length.equals(1);
-    },
-  );
 
   testWidgets('history and subscribed screens expose empty-state actions', (
     tester,

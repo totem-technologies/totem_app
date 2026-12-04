@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -29,11 +28,11 @@ import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
-import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
 class _TestSessionCuesService extends SessionCuesService {
   int swipePulseCount = 0;
@@ -91,8 +90,6 @@ void main() {
   late MockSessionController session;
   late MockSessionDeviceController devices;
   late MockSessionKeeperController keeper;
-  late MockLocalParticipant localParticipant;
-  late FakeRoom room;
 
   setUp(() {
     LeakTesting.settings = LeakTesting.settings.withIgnored(
@@ -100,21 +97,15 @@ void main() {
     );
   });
 
-  setUpAll(() {
-    setupAppConfig();
-    registerFallbackValue(TrackSource.camera);
-  });
+  setUpAll(setupAppConfig);
 
   setUp(() {
     session = MockSessionController();
     devices = MockSessionDeviceController();
     keeper = MockSessionKeeperController();
-    localParticipant = MockLocalParticipant('user-1');
-    room = FakeRoom(localParticipant);
-
-    when(() => session.room).thenReturn(room);
+    session.mockTransport = FakeSessionTransport()..localIdentity = 'user-1';
     when(() => session.devices).thenReturn(devices);
-    when(() => session.options).thenReturn(testSessionOptions);
+    when(() => session.options).thenReturn(testSessionOptions());
     when(() => session.keeper).thenReturn(keeper);
     when(() => session.isCurrentUserKeeper()).thenReturn(false);
     when(() => devices.isCameraEnabled).thenReturn(false);
@@ -132,15 +123,6 @@ void main() {
     ).thenAnswer((_) async => const TurnedOn());
     when(() => devices.disableCamera()).thenAnswer((_) async {});
     when(() => keeper.acceptTotem()).thenAnswer((_) async {});
-
-    when(
-      () =>
-          localParticipant.getTrackPublicationBySource(TrackSource.microphone),
-    ).thenReturn(null);
-    when(
-      () => localParticipant.getTrackPublicationBySource(TrackSource.camera),
-    ).thenReturn(null);
-    when(() => localParticipant.isCameraEnabled()).thenReturn(false);
   });
 
   Future<void> pumpReceiveTotem(

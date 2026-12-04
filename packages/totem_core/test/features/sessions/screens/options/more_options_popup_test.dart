@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
@@ -18,13 +19,13 @@ import 'package:totem_core/features/sessions/controllers/features/session_device
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
-import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../../../setup.dart';
+import '../../../../support/widget_test_support.dart';
 import '../../controllers/core/session_controller_mock.dart';
 import '../../controllers/features/session_device_controller_mock.dart';
 import '../../media/fake_local_media.dart';
@@ -72,55 +73,9 @@ class _TestSessionDeviceController extends SessionDeviceController {
 SessionRoomState _sessionState({
   required RoomState roomState,
   List<ParticipantInfo> participants = const [],
-}) {
-  return SessionRoomState(
-    connection: const ConnectionState(
-      phase: SessionPhase.connected,
-      state: RoomConnectionState.connected,
-    ),
-    participants: ParticipantsState(participants: participants),
+}) => testSessionRoomState(roomState: roomState, participants: participants);
 
-    turn: SessionTurnState(roomState: roomState),
-  );
-}
-
-final _sessionDetail = SessionDetailSchema(
-  slug: 'test-session',
-  title: 'Test session',
-  space: MobileSpaceDetailSchema(
-    slug: 'test-space',
-    title: 'Test Space',
-    imageLink: null,
-    shortDescription: '',
-    content: '',
-    author: PublicUserSchema(
-      profileAvatarType: ProfileAvatarTypeEnum.td,
-      dateCreated: DateTime(2024),
-    ),
-    category: null,
-    subscribers: 0,
-    recurring: null,
-    price: 0,
-    nextEvents: const [],
-  ),
-  content: '',
-  seatsLeft: 10,
-  duration: 60,
-  start: DateTime(2024),
-  attending: true,
-  open: true,
-  started: true,
-  cancelled: false,
-  joinable: true,
-  ended: false,
-  rsvpUrl: '',
-  joinUrl: null,
-  subscribeUrl: '',
-  calLink: '',
-  subscribed: false,
-  userTimezone: null,
-  meetingProvider: MeetingProviderEnum.livekit,
-);
+final SessionDetailSchema _sessionDetail = testSessionEvent();
 
 Future<void> _pumpMoreOptions(
   WidgetTester tester, {
@@ -129,60 +84,50 @@ Future<void> _pumpMoreOptions(
   required _TestSessionDeviceController deviceController,
   List<MediaDeviceInfo> audioOutputs = const [],
   bool openAsPopup = false,
+  TargetPlatform? platform,
 }) async {
-  await tester.binding.setSurfaceSize(const Size(800, 800));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(AuthState.unauthenticated()),
-        ),
-        currentSessionProvider.overrideWith((ref) => session),
-        currentSessionStateProvider.overrideWithValue(state),
-        sessionAdmissionPreferencesProvider.overrideWith(
-          (ref) async => _FakeSessionAdmissionPreferences(),
-        ),
-        admittedSessionParticipantIdentitiesProvider.overrideWith(
-          () => TestAdmittedSessionParticipantIdentities({
-            state.roomState.keeper,
-            ...state.participantsList.map(
-              (participant) => participant.identity,
-            ),
-          }),
-        ),
-        sessionDeviceControllerProvider(
-          session,
-        ).overrideWith(() => deviceController),
-        mediaDeviceCatalogProvider.overrideWithValue(
-          FakeMediaDeviceCatalog(audioOutputs),
-        ),
-        userProfileProvider.overrideWith(
-          (ref, slug) => Future.value(
-            PublicUserSchema(
-              slug: Omittable(slug),
-              name: Omittable('User $slug'),
-              profileAvatarType: ProfileAvatarTypeEnum.td,
-              circleCount: const Omittable(0),
-              dateCreated: DateTime(2024),
-            ),
+  await tester.pumpTotemWidget(
+    screenSize: const Size(800, 800),
+    platform: platform,
+    overrides: [
+      ...sessionTestOverrides(
+        session: session,
+        state: state,
+        authState: AuthState.unauthenticated(),
+      ),
+      sessionAdmissionPreferencesProvider.overrideWith(
+        (ref) async => _FakeSessionAdmissionPreferences(),
+      ),
+
+      sessionDeviceControllerProvider(
+        session,
+      ).overrideWith(() => deviceController),
+      mediaDeviceCatalogProvider.overrideWithValue(
+        FakeMediaDeviceCatalog(audioOutputs),
+      ),
+      userProfileProvider.overrideWith(
+        (ref, slug) => Future.value(
+          PublicUserSchema(
+            slug: Omittable(slug),
+            name: Omittable('User $slug'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            circleCount: const Omittable(0),
+            dateCreated: DateTime(2024),
           ),
         ),
-      ],
-      child: MaterialApp(
-        home: ActionFeedbackHost(
-          child: Scaffold(
-            body: openAsPopup
-                ? Builder(
-                    builder: (context) => TextButton(
-                      onPressed: () =>
-                          showOptionsSheet(context, state, _sessionDetail),
-                      child: const Text('Open options'),
-                    ),
-                  )
-                : MoreOptions(session: _sessionDetail, isDialog: true),
-          ),
-        ),
+      ),
+    ],
+    home: ActionFeedbackHost(
+      child: Scaffold(
+        body: openAsPopup
+            ? Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      showOptionsSheet(context, state, _sessionDetail),
+                  child: const Text('Open options'),
+                ),
+              )
+            : MoreOptions(session: _sessionDetail, isDialog: true),
       ),
     ),
   );
@@ -426,8 +371,12 @@ void main() {
         deviceController: deviceController,
       );
 
+      await tester.ensureVisible(find.text('End session'));
       await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.widgetWithText(ElevatedButton, 'End session'),
+      );
       await tester.tap(find.widgetWithText(ElevatedButton, 'End session'));
       await tester.pumpAndSettle();
 
@@ -619,8 +568,12 @@ void main() {
         await tester.tap(find.text('Open options'));
         await tester.pumpAndSettle();
 
+        await tester.ensureVisible(find.textContaining('Force pass'));
         await tester.tap(find.textContaining('Force pass'));
         await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.widgetWithText(ElevatedButton, 'Force pass'),
+        );
         await tester.tap(find.widgetWithText(ElevatedButton, 'Force pass'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
@@ -779,6 +732,7 @@ void main() {
           fakeAudioOutput('default', 'Default'),
           fakeAudioOutput('earpiece', 'Earpiece'),
         ],
+        platform: TargetPlatform.macOS,
       );
       await tester.pump();
 
@@ -805,6 +759,7 @@ void main() {
           fakeAudioOutput('default', ''),
           fakeAudioOutput('headphones', ''),
         ],
+        platform: TargetPlatform.macOS,
       );
       await tester.pump();
 
@@ -822,6 +777,7 @@ void main() {
           deviceState(supportsSelection: true, supportsChooser: true),
         ),
         audioOutputs: [fakeAudioOutput('default', 'Default')],
+        platform: TargetPlatform.macOS,
       );
       await tester.pump();
 
@@ -843,6 +799,7 @@ void main() {
           deviceState(supportsSelection: true, supportsChooser: false),
         ),
         audioOutputs: [fakeAudioOutput('default', 'Default')],
+        platform: TargetPlatform.macOS,
       );
       await tester.pump();
 
@@ -867,6 +824,7 @@ void main() {
           fakeAudioOutput('default', 'Default'),
           fakeAudioOutput('headphones', 'Headphones'),
         ],
+        platform: TargetPlatform.macOS,
       );
       await tester.pump();
 

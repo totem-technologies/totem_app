@@ -37,6 +37,10 @@ class FakeSessionTransport implements SessionTransport {
   Completer<void>? connectStarted;
   Exception? connectFailure;
   Exception? publishFailure;
+  Future<void> Function(SessionTransportPacket packet)? onPublish;
+  Completer<void>? disconnectCompletion;
+  Exception? disconnectFailure;
+  SessionTransportDisconnectReason? disconnectReason;
   int connectCalls = 0;
   int disconnectCalls = 0;
   int underlyingDisposals = 0;
@@ -136,6 +140,7 @@ class FakeSessionTransport implements SessionTransport {
     }
     if (publishFailure case final failure?) throw failure;
     publications.add(packet);
+    await onPublish?.call(packet);
   }
 
   @override
@@ -160,10 +165,13 @@ class FakeSessionTransport implements SessionTransport {
     _active();
     disconnectCalls++;
     emit(
-      const TransportConnectionChanged(
+      TransportConnectionChanged(
         SessionTransportConnectionState.disconnected,
+        reason: disconnectReason,
       ),
     );
+    await disconnectCompletion?.future;
+    if (disconnectFailure case final failure?) throw failure;
   }
 
   @override

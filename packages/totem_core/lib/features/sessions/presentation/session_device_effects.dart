@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/permissions/model.dart';
+import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
 import 'package:totem_core/features/permissions/ui/recovery_content.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
@@ -155,7 +155,7 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
       },
     );
 
-    if (kIsWeb) {
+    if (ref.watch(platformInfoProvider) is WebPlatform) {
       ref.listen(mediaDevicesProvider, (previous, next) {
         if (!mounted ||
             !audioRouteNotifier.audioRouteNotificationsEnabled ||

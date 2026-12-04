@@ -8,66 +8,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 
-import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/config/app_config.dart';
+
+import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/router.dart';
 
-class TestMobileAuthController extends MobileAuthController {
-  TestMobileAuthController({AuthState? initialState})
-    : _initialState = initialState ?? AuthState.unauthenticated();
-
-  final AuthState _initialState;
-  final _authChanges = StreamController<AuthState>.broadcast();
-  AsyncValueSetter<String>? onRequestPin;
-  AsyncValueSetter<String>? onVerifyPin;
-  int requestPinCalls = 0;
-  int verifyPinCalls = 0;
-
-  @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _initialState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _initialState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_initialState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _initialState.user;
-
-  @override
-  Future<void> requestPin(String email) async {
-    requestPinCalls++;
-    await onRequestPin?.call(email);
-  }
-
-  @override
-  Future<void> verifyPin(String pin) async {
-    verifyPinCalls++;
-    await onVerifyPin?.call(pin);
-  }
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  Future<void> logout() async {}
-}
+import '../controllers/auth_test_support.dart';
 
 class TestUserProfileController extends UserProfileController {
   int markWelcomeCalls = 0;
@@ -98,33 +48,7 @@ class TestUserProfileController extends UserProfileController {
   }
 }
 
-void configureAuthScreenTests() {
-  AppConfig? previousConfig;
-  try {
-    previousConfig = AppConfig.instance;
-  } on StateError {
-    // The first test in this library has no application config to restore.
-  }
-
-  final testConfig = AppConfig(
-    environment: Environment.development,
-    apiUrl: 'https://test.example.com/',
-    liveKitUrl: 'wss://test.livekit.cloud',
-    maxPinAttempts: 3,
-    vapidKey: null,
-    analyticsEnabled: false,
-    sentryDsn: null,
-    posthogApiKey: null,
-    posthogHost: 'https://us.i.posthog.com',
-    privacyPolicyUrl: Uri.parse('https://example.com/privacy'),
-    termsOfServiceUrl: Uri.parse('https://example.com/tos'),
-    communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
-  );
-  AppConfig.instance = testConfig;
-  addTearDown(() {
-    AppConfig.instance = previousConfig ?? testConfig;
-  });
-}
+void configureAuthScreenTests() => setupTestAppConfig(maxPinAttempts: 3);
 
 Future<GoRouter> pumpAuthScreen(
   WidgetTester tester, {
@@ -162,11 +86,13 @@ Future<GoRouter> pumpAuthScreen(
   ];
 
   final router = GoRouter(initialLocation: initialPath, routes: routes);
+  addTearDown(() => disposeAuthScreenTest(tester, router));
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: overrides,
       child: mui.MaterialApp.router(
+        theme: AppTheme.lightTheme,
         routerConfig: router,
         builder: (context, child) => mui.ScaffoldMessenger(
           child: mui.Scaffold(body: child ?? const SizedBox.shrink()),

@@ -212,7 +212,7 @@ class ListeningTurnScreen extends ConsumerWidget {
                         session: session,
                         // Do not display a bigger participant in the waiting room.
                         speakingNow: switch (roomStatus) {
-                          RoomStatus.waitingRoom => null,
+                          RoomStatus.waitingRoom => '',
                           _ => activeSpeaker?.identity,
                         },
                         showSpeakingNowParticipant: true,

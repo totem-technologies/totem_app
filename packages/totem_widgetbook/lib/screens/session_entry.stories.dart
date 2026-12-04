@@ -73,6 +73,7 @@ final defaults = _Defaults(
         onToggleSpeaker: () {},
         isCameraOn: args.cameraOn,
         onToggleCamera: toggleCamera,
+        isDesktopPicker: false,
         cameraFacing: CameraFacing.front,
         availableCameraDevices: const [],
         selectedCameraDeviceId: null,

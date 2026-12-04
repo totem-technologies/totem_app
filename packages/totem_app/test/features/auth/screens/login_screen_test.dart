@@ -10,6 +10,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 
 import 'package:totem_core/shared/router.dart';
 
+import '../controllers/auth_test_support.dart';
 import 'auth_screen_test_support.dart';
 
 void main() {
@@ -17,7 +18,7 @@ void main() {
 
   testWidgets('rejects invalid email without requesting a PIN', (tester) async {
     final auth = TestMobileAuthController();
-    final router = await pumpAuthScreen(
+    await pumpAuthScreen(
       tester,
       screen: const LoginScreen(),
       initialPath: RouteNames.login,
@@ -34,7 +35,6 @@ void main() {
     check(
       tester.widgetList(find.text('Please enter your email')),
     ).length.equals(1);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('prevents duplicate PIN requests while the first is pending', (
@@ -68,7 +68,6 @@ void main() {
     await tester.pump();
     await tester.pump();
     check(router.state.uri.path).equals(RouteNames.pinEntry);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('recovers from a failed PIN request and allows retry', (
@@ -96,6 +95,5 @@ void main() {
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
     ).isNotNull();
     check(router.state.uri.path).equals(RouteNames.login);
-    await disposeAuthScreenTest(tester, router);
   });
 }

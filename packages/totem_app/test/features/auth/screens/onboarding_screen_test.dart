@@ -26,7 +26,6 @@ void main() {
 
     check(profile.markWelcomeCalls).equals(1);
     check(router.state.uri.path).equals(RouteNames.login);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('does not navigate when welcome onboarding completion fails', (
@@ -47,7 +46,6 @@ void main() {
     check(profile.markWelcomeCalls).equals(1);
     check(router.state.uri.path).equals(RouteNames.onboarding);
     check(tester.takeException()).isNull();
-    await disposeAuthScreenTest(tester, router);
   });
 
   for (final size in const [
@@ -67,11 +65,13 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
 
         final profile = TestUserProfileController();
-        final router = await pumpAuthScreen(
+        await pumpAuthScreen(
           tester,
           screen: const OnboardingScreen(),
           initialPath: RouteNames.onboarding,
-          overrides: [userProfileControllerProvider.overrideWith(() => profile)],
+          overrides: [
+            userProfileControllerProvider.overrideWith(() => profile),
+          ],
         );
 
         await tester.tap(find.bySemanticsLabel('Next page'));
@@ -82,8 +82,6 @@ void main() {
         final next = tester.getSize(find.bySemanticsLabel('Next page'));
         check(previous).equals(const Size(54, 54));
         check(next).equals(previous);
-
-        await disposeAuthScreenTest(tester, router);
       },
     );
   }

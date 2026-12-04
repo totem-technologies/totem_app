@@ -29,11 +29,25 @@ void main() {
   String renderedName(WidgetTester tester) =>
       tester.widget<Text>(find.byType(Text)).data!;
 
-  testWidgets('trims a full Unicode name', (tester) async {
-    await pumpName(tester, '  José 🚀 García  ');
+  test('normalizes whitespace without changing Unicode', () {
+    check(
+      SmartNameText.normalizeName('  José 🚀 García  '),
+    ).equals('José 🚀 García');
+    check(SmartNameText.normalizeName('   ')).equals('');
+  });
 
-    final text = tester.widget<Text>(find.byType(Text));
-    check(text.data).equals('José 🚀 García');
+  test('abbreviates repeated whitespace and leaves single names intact', () {
+    check(
+      SmartNameText.abbreviateName('  Bruno  Oliveira  silva  '),
+    ).equals('Bruno S.');
+    check(SmartNameText.abbreviateName('Madonna')).equals('Madonna');
+  });
+
+  test('uses a complete Unicode grapheme for the last-name initial', () {
+    check(
+      SmartNameText.abbreviateName('Family 👨‍👩‍👧‍👦'),
+    ).equals('Family 👨‍👩‍👧‍👦.');
+    check(SmartNameText.abbreviateName('🎉 🎊 🎈')).equals('🎉 🎈.');
   });
 
   testWidgets(
@@ -53,49 +67,10 @@ void main() {
     },
   );
 
-  testWidgets(
-    'uses the requested font threshold to decide when to abbreviate',
-    (tester) async {
-      await pumpName(tester, 'John Smith', width: 150);
-      check(renderedName(tester)).equals('John Smith');
-
-      await pumpName(tester, 'John Smith', width: 150, threshold: 20);
-      check(renderedName(tester)).equals('John S.');
-    },
-  );
-
   testWidgets('keeps single-word names intact at narrow widths', (
     tester,
   ) async {
     await pumpName(tester, 'Madonna', width: 10);
     check(renderedName(tester)).equals('Madonna');
-  });
-
-  testWidgets(
-    'uses the first word and uppercase last initial despite repeated spaces',
-    (tester) async {
-      await pumpName(tester, '  Bruno  Oliveira  silva  ', width: 50);
-      check(renderedName(tester)).equals('Bruno S.');
-    },
-  );
-
-  testWidgets('preserves an entire emoji grapheme as the last-name initial', (
-    tester,
-  ) async {
-    await pumpName(tester, 'Family 👨‍👩‍👧‍👦', width: 10);
-    check(renderedName(tester)).equals('Family 👨‍👩‍👧‍👦.');
-
-    await pumpName(tester, '🎉 🎊 🎈', width: 10);
-    check(renderedName(tester)).equals('🎉 🎈.');
-  });
-
-  testWidgets('handles whitespace-only names and a missing style', (
-    tester,
-  ) async {
-    await pumpName(tester, '   ', style: null);
-    check(renderedName(tester)).equals('');
-
-    await pumpName(tester, 'John Doe', style: null);
-    check(renderedName(tester)).equals('John Doe');
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,7 @@ class ActionBarCameraSwitcherButton extends StatefulWidget {
     required this.selectedCameraDeviceId,
     required this.onCameraFacingChanged,
     this.onCameraDeviceSelected,
+    this.isDesktopPicker = true,
     this.needsAttention = false,
     super.key,
   });
@@ -36,6 +38,7 @@ class ActionBarCameraSwitcherButton extends StatefulWidget {
   static const deviceClusterKey = Key('action-bar-camera-device-cluster');
 
   final bool isCameraOn;
+  final bool isDesktopPicker;
   final VoidCallback? onToggle;
 
   final CameraFacing cameraFacing;
@@ -61,15 +64,17 @@ class _ActionBarCameraSwitcherButtonState
   @override
   void didUpdateWidget(ActionBarCameraSwitcherButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.availableCameraDevices != widget.availableCameraDevices ||
+    if (!listEquals(
+          oldWidget.availableCameraDevices,
+          widget.availableCameraDevices,
+        ) ||
         oldWidget.selectedCameraDeviceId != widget.selectedCameraDeviceId) {
       if (_isOpen) {
-        _portalController.hide();
         _isOpen = false;
-        // didUpdateWidget runs inside the parent build, so the caret's
-        // open color has to refresh on the next frame.
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) setState(() {});
+          if (!mounted) return;
+          _portalController.hide();
+          setState(() {});
         });
       }
     }
@@ -88,8 +93,8 @@ class _ActionBarCameraSwitcherButtonState
 
   @override
   Widget build(BuildContext context) {
-    final isDesktopPicker = usesMediaDevicePicker;
-    if (widget.availableCameraDevices.length <= 1) {
+    final isDesktopPicker = widget.isDesktopPicker;
+    if (isDesktopPicker && widget.availableCameraDevices.length <= 1) {
       return ActionBarButton(
         semanticsLabel: _cameraLabel(widget.isCameraOn, widget.needsAttention),
         // Off is pinkTint, not cream — that's the muted media treatment.
@@ -630,13 +635,15 @@ class _SessionActionBarCameraButtonState
     final deviceState = ref.watch(deviceProvider);
     final isCameraOn = deviceState.isCameraOn;
     final onToggle = _busy ? null : () => _toggleCamera(isCameraOn);
+    final platform = ref.watch(platformInfoProvider);
+    final isDesktopPicker = usesMediaDevicePicker(platform);
     final needsFix = needsAttention(
       ref.watch(mediaPermissionControllerProvider)?.camera,
       deviceState.cameraProblem,
-      ref.watch(platformInfoProvider),
+      platform,
     );
 
-    if (!usesMediaDevicePicker) {
+    if (platform is! WebPlatform && !isDesktopPicker) {
       return ActionBarButton(
         semanticsLabel: _cameraLabel(isCameraOn, needsFix),
         role: ActionBarButtonRole.media(enabled: isCameraOn),
@@ -647,6 +654,7 @@ class _SessionActionBarCameraButtonState
     final cameraDevices = ref.watch(cameraDevicesProvider);
     return ActionBarCameraSwitcherButton(
       isCameraOn: isCameraOn,
+      isDesktopPicker: isDesktopPicker,
       onToggle: onToggle,
       cameraFacing: deviceState.cameraFacing ?? CameraFacing.front,
       availableCameraDevices: cameraDevices,

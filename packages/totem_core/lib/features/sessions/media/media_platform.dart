@@ -1,11 +1,15 @@
-import 'package:flutter/foundation.dart';
-import 'package:livekit_client/livekit_client.dart' as lk;
+import 'package:totem_core/features/permissions/platform_info.dart';
 
-/// Native iOS or Android, where audio routes through the earpiece or the
-/// loudspeaker and the camera is chosen by facing rather than by device.
-bool get isNativeMobile => lk.lkPlatformIsMobile();
+bool isNativeMobile(PlatformInfo platform) => switch (platform) {
+  IosApp() || AndroidApp() => true,
+  _ => false,
+};
 
 /// Desktop-class devices, including desktop browsers, where users pick
 /// cameras and audio outputs from a device list.
-bool get usesMediaDevicePicker =>
-    kIsWeb ? !lk.lkPlatformIsWebMobile() : lk.lkPlatformIsDesktop();
+bool usesMediaDevicePicker(PlatformInfo platform) => switch (platform) {
+  IosApp() || AndroidApp() => false,
+  WebPlatform(os: HostOs.ios || HostOs.android) => false,
+  WebPlatform(os: HostOs.macos, hasTouchScreen: true) => false,
+  WebPlatform() || OtherPlatform() => true,
+};

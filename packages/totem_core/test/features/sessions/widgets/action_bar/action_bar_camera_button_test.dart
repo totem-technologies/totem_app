@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +25,11 @@ Finder _cameraCaret() {
   return find.byWidgetPredicate(
     (widget) => widget is TotemIcon && widget.icon == TotemIcons.chevronDown,
   );
+}
+
+Future<void> _unmountCameraButton(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump();
 }
 
 void main() {
@@ -76,6 +81,7 @@ void main() {
       check(
         tester.widgetList(find.byType(ActionBarCameraSwitcherButtonOverlay)),
       ).length.equals(1);
+      await _unmountCameraButton(tester);
     });
 
     testWidgets('positions overlay from button across render subtrees', (
@@ -126,6 +132,7 @@ void main() {
 
       check(menu.dx).isGreaterThan(0);
       check(menu.dy).isLessThan(button.dy);
+      await _unmountCameraButton(tester);
     });
 
     testWidgets('device caret is labeled as camera selection', (tester) async {
@@ -209,7 +216,7 @@ void main() {
       ).isGreaterThan(tester.getCenter(camera).dx);
     });
 
-    testWidgets('mobile web shows front/back camera options', (tester) async {
+    testWidgets('camera-facing mode shows front/back options', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1000));
       addTearDown(() async {
         await tester.binding.setSurfaceSize(null);
@@ -221,6 +228,7 @@ void main() {
             body: ActionBarCameraSwitcherButton(
               isCameraOn: true,
               onToggle: () {},
+              isDesktopPicker: false,
               cameraFacing: CameraFacing.front,
               availableCameraDevices: [
                 fakeCamera('camera-1', 'Front Camera'),
@@ -245,7 +253,8 @@ void main() {
       check(tester.widgetList(find.text('Front'))).length.equals(1);
       check(tester.widgetList(find.text('Back'))).length.equals(1);
       check(tester.widgetList(find.text('Front Camera'))).length.equals(0);
-    }, skip: !kIsWeb);
+      await _unmountCameraButton(tester);
+    });
 
     testWidgets('shows a simple toggle when only one camera is available', (
       tester,
@@ -430,16 +439,13 @@ void main() {
   });
 
   group('SessionActionBarCameraButton', () {
-    tearDown(() {
-      debugDefaultTargetPlatformOverride = null;
-    });
-
     Future<void> pumpCameraButton(
       WidgetTester tester, {
       FakeMediaPermissionAdapter? adapter,
       PlatformInfo platform = const IosApp(),
-    }) {
-      return tester.pumpWidget(
+    }) async {
+      addTearDown(() => _unmountCameraButton(tester));
+      await tester.pumpWidget(
         ProviderScope(
           overrides: [
             platformInfoProvider.overrideWithValue(platform),
@@ -599,12 +605,17 @@ void main() {
     testWidgets('mobile web opens front and back camera controls', (
       tester,
     ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
       final media = sessionController.mockLocalMedia
         ..isCameraEnabled = true
         ..cameraFacing = CameraFacing.front;
 
-      await pumpCameraButton(tester);
+      await pumpCameraButton(
+        tester,
+        platform: const WebPlatform(
+          browser: WebBrowser.chrome,
+          os: HostOs.android,
+        ),
+      );
 
       check(
         tester.widgetList(find.byType(ActionBarCameraSwitcherButton)),
@@ -619,15 +630,20 @@ void main() {
       await tester.pumpAndSettle();
 
       check(media.cameraFacing).equals(CameraFacing.back);
-    }, skip: !kIsWeb);
+    });
 
     testWidgets(
       'mobile web applies the requested facing when state is unknown',
       (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
         final media = sessionController.mockLocalMedia..isCameraEnabled = true;
 
-        await pumpCameraButton(tester);
+        await pumpCameraButton(
+          tester,
+          platform: const WebPlatform(
+            browser: WebBrowser.chrome,
+            os: HostOs.android,
+          ),
+        );
         await tester.tap(find.bySemanticsLabel('Switch camera'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Front'));
@@ -635,7 +651,6 @@ void main() {
 
         check(media.cameraFacing).equals(CameraFacing.back);
       },
-      skip: !kIsWeb,
     );
 
     testWidgets('web camera action ignores overlapping presses and recovers', (
@@ -647,7 +662,13 @@ void main() {
         if (enabled) await pendingEnable.future;
       };
 
-      await pumpCameraButton(tester);
+      await pumpCameraButton(
+        tester,
+        platform: const WebPlatform(
+          browser: WebBrowser.chrome,
+          os: HostOs.android,
+        ),
+      );
       await tester.pump();
 
       check(
@@ -669,6 +690,6 @@ void main() {
       await tester.pump();
 
       check(media.cameraCommands).deepEquals([true, false]);
-    }, skip: !kIsWeb);
+    });
   });
 }

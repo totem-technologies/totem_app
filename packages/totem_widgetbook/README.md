@@ -20,12 +20,14 @@ long-lived branch.
 
 All commands run from the repo root with the pinned Flutter SDK:
 
-| Command                 | What it does                                               |
-| ----------------------- | ---------------------------------------------------------- |
-| `make widgetbook`       | Runs the catalog in Chrome on port 5174.                   |
-| `make widgetbook-gen`   | Regenerates story code. Run after editing any `*.stories.dart`. |
-| `make widgetbook-build` | Builds the release web bundle to deploy for review.        |
-| `make test-widgetbook`  | Renders every story and scenario.                          |
+| Command                              | What it does                                                      |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `make widgetbook`                    | Runs the catalog in Chrome on port 5174.                           |
+| `make widgetbook-gen`                | Regenerates story code after editing `*.stories.dart`.             |
+| `make widgetbook-build`              | Builds the release web bundle to deploy for review.               |
+| `make test-widgetbook-behavior`      | Runs ordinary behavioral tests without rendering the whole catalog. |
+| `make test-widgetbook-comprehensive` | Renders every story and scenario and validates snapshots.           |
+| `make test-widgetbook`               | Alias for comprehensive catalog validation.                       |
 
 Commit the generated `*.g.dart` files.
 

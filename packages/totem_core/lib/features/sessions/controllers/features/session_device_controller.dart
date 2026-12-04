@@ -12,6 +12,7 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
+import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
@@ -416,7 +417,7 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> _setupDeviceChangeListener(int generation) async {
     try {
-      if (kIsWeb) return;
+      if (ref.read(platformInfoProvider) is WebPlatform) return;
       final session = await audio.AudioSession.instance;
       if (!_isDeviceListenerSetupCurrent(generation)) return;
       await _refreshSpeakerphoneState();
@@ -524,7 +525,7 @@ class SessionDeviceController extends _$SessionDeviceController {
       _systemSpeakerphoneEnabled ?? _media.isSpeakerOutputPreferred;
 
   Future<void> _refreshSpeakerphoneState({bool emit = true}) async {
-    if (kIsWeb) return;
+    if (ref.read(platformInfoProvider) is WebPlatform) return;
 
     try {
       bool? speakerEnabled;
@@ -557,7 +558,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   }
 
   Future<void> setSpeakerphone(bool enabled) async {
-    if (kIsWeb) return;
+    if (ref.read(platformInfoProvider) is WebPlatform) return;
     if (!_hasExternalOutput) {
       _userSpeakerPreference = enabled;
     }

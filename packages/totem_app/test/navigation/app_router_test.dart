@@ -7,7 +7,6 @@ import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pinput/pinput.dart';
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/navigation/app_router.dart';
@@ -15,64 +14,27 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
-import 'package:totem_core/core/config/app_config.dart';
+import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/router.dart';
+import 'package:totem_core/testing/fake_totem_router.dart';
 
-UserSchema _testUser({String? slug, String? name}) => UserSchema(
-  slug: slug == null ? const Omittable.absent() : Omittable(slug),
-  name: name == null ? const Omittable.absent() : Omittable(name),
-  profileAvatarType: ProfileAvatarTypeEnum.td,
-  circleCount: 0,
-  isStaff: false,
-  email: 'test@example.com',
-  dateCreated: DateTime.utc(2024),
-);
+import '../features/auth/controllers/auth_test_support.dart';
 
-class _FakeMobileAuthController extends MobileAuthController {
-  _FakeMobileAuthController(this._currentState);
+UserSchema _testUser({String? slug, String? name}) =>
+    testUserSchema(slug: slug, name: name, email: 'test@example.com');
 
-  AuthState _currentState;
-  final _authChanges = StreamController<AuthState>.broadcast();
-
-  @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _currentState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _currentState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isAuthStateResolved =>
-      _currentState.status != AuthStatus.initial &&
-      _currentState.status != AuthStatus.loading;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_currentState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _currentState.user;
-
-  void emit(AuthState nextState) {
-    _currentState = nextState;
-    _authChanges.add(nextState);
-  }
-
-  @override
-  Future<void> requestPin(String email) async {}
+class _RouterAuthController extends TestMobileAuthController {
+  _RouterAuthController(AuthState initialState)
+    : super(initialState: initialState);
 
   @override
   Future<void> verifyPin(String pin) async {
+    await super.verifyPin(pin);
     emit(
       AuthState.authenticated(
         user: _testUser(slug: 'user', name: 'Alex'),
@@ -155,17 +117,25 @@ Future<GoRouter> _pumpRouter(
   WidgetTester tester, {
   required AuthState authState,
   required bool hasSeenWelcome,
-  void Function(_FakeMobileAuthController authController)? onAuthController,
+  void Function(_RouterAuthController authController)? onAuthController,
   void Function(AppTotemRouter router)? afterRouterCreation,
   List<Override> extraOverrides = const [],
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
 }) async {
-  final authController = _FakeMobileAuthController(authState);
+  final authController = _RouterAuthController(authState);
   onAuthController?.call(authController);
   final routerOwner = AppTotemRouter();
   TotemRouter.instance = routerOwner;
   GoRouter? router;
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    routerOwner.dispose();
+    router?.dispose();
+    TotemRouter.instance = FakeTotemRouter();
+    await tester.pump();
+  });
 
   await tester.pumpWidget(
     ProviderScope(
@@ -189,49 +159,31 @@ Future<GoRouter> _pumpRouter(
             router = routerOwner.createRouter(ref);
             afterRouterCreation?.call(routerOwner);
           }
-          return MaterialApp.router(routerConfig: router!);
+          return MaterialApp.router(
+            theme: AppTheme.lightTheme,
+            routerConfig: router!,
+          );
         },
       ),
     ),
   );
   await tester.pump();
 
-  final testRouter = router!;
-  addTearDown(() async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-    testRouter.dispose();
-    routerOwner.dispose();
-    await tester.pump();
-  });
-  return testRouter;
+  return router!;
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    AppConfig.instance = AppConfig(
-      environment: Environment.development,
-      apiUrl: 'https://test.example.com/',
-      liveKitUrl: 'wss://test.livekit.cloud',
-      maxPinAttempts: 5,
-      vapidKey: null,
-      analyticsEnabled: false,
-      sentryDsn: null,
-      posthogApiKey: null,
-      posthogHost: 'https://us.i.posthog.com',
-      privacyPolicyUrl: Uri.parse('https://example.com/privacy'),
-      termsOfServiceUrl: Uri.parse('https://example.com/tos'),
-      communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
-    );
+    setupTestAppConfig();
   });
 
   group('authentication redirects', () {
     testWidgets('holds protected destinations while auth is unresolved', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      _RouterAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.loading(),
@@ -446,7 +398,7 @@ void main() {
     testWidgets('completed onboarding honors its safe next destination', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      _RouterAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.authenticated(user: _testUser(slug: 'new-user')),

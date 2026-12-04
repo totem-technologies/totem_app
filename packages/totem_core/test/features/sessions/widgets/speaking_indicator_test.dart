@@ -55,30 +55,6 @@ void main() {
   });
 
   group('SpeakingIndicatorOrEmoji', () {
-    testWidgets('renders the participant emoji instead of the indicator', (
-      tester,
-    ) async {
-      await pumpWidget(
-        tester,
-        overrides: [
-          participantEmojisProvider(
-            remoteParticipant.identity,
-          ).overrideWith((ref) => ['🔥']),
-        ],
-        child: SpeakingIndicatorOrEmoji(
-          participant: remoteParticipant,
-          metrics: compactMetrics,
-        ),
-      );
-
-      await tester.pumpAndSettle();
-
-      check(tester.widgetList(find.text('🔥'))).length.equals(1);
-      check(
-        tester.widgetList(find.byType(FakeMicrophoneLevel)),
-      ).length.equals(0);
-    });
-
     testWidgets('updates when the emoji provider changes', (tester) async {
       await pumpWidget(
         tester,

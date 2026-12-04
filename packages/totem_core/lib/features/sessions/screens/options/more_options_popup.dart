@@ -8,6 +8,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart'
     as mobile_api
     show RoomStatus, SessionDetailSchema, TurnState;
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_settings.dart';
@@ -96,6 +97,7 @@ class MoreOptions extends ConsumerWidget {
       selfViewSettingsProvider.select((s) => s.enabled),
     );
     final isAdmissionEnabled = ref.watch(sessionAdmissionSettingsProvider);
+    final platform = ref.watch(platformInfoProvider);
 
     final isKeeper = currentSession.isCurrentUserKeeper();
     final declinedParticipants = isKeeper
@@ -111,12 +113,17 @@ class MoreOptions extends ConsumerWidget {
         : 0;
 
     Widget buildContent([ScrollController? scrollController]) {
-      final cameraTile = MoreOptionsTile.camera(deviceState.cameraFacing, () {
-        currentSession.devices.switchCameraPosition();
-        Navigator.of(context).pop();
-      });
+      final cameraTile = MoreOptionsTile.camera(
+        platform,
+        deviceState.cameraFacing,
+        () {
+          currentSession.devices.switchCameraPosition();
+          Navigator.of(context).pop();
+        },
+      );
 
       final outputTile = MoreOptionsTile.output(
+        platform: platform,
         speakerOn: deviceState.isSpeakerphoneEnabled,
         selectedDeviceId: deviceState.selectedAudioOutputDeviceId,
         supportsSelection: deviceState.supportsAudioOutputSelection,
@@ -504,8 +511,12 @@ class MoreOptionsTile<T> extends StatelessWidget {
   ///
   /// On desktop platforms, the user can choose the camera device on the action bar
   /// See [SessionActionBar]
-  static Widget? camera(CameraFacing? facing, VoidCallback onSwitch) {
-    if (isNativeMobile) {
+  static Widget? camera(
+    PlatformInfo platform,
+    CameraFacing? facing,
+    VoidCallback onSwitch,
+  ) {
+    if (isNativeMobile(platform)) {
       return MoreOptionsTile<MediaDeviceInfo>(
         title: switch (facing) {
           CameraFacing.front => 'Front',
@@ -528,6 +539,7 @@ class MoreOptionsTile<T> extends StatelessWidget {
   }
 
   static Widget? output({
+    required PlatformInfo platform,
     required bool speakerOn,
     required String? selectedDeviceId,
     required bool supportsSelection,
@@ -536,7 +548,7 @@ class MoreOptionsTile<T> extends StatelessWidget {
     required ValueChanged<MediaDeviceInfo> onDeviceSelect,
     required VoidCallback onOutputChooserRequested,
   }) {
-    if (isNativeMobile) {
+    if (isNativeMobile(platform)) {
       return MoreOptionsTile<MediaDeviceInfo>(
         title: 'Speaker',
         icon: TotemIcons.speakerOn,

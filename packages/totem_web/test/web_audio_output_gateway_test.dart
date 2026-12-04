@@ -39,4 +39,20 @@ void main() {
     },
     timeout: const Timeout(Duration(seconds: 1)),
   );
+
+  test('notifies when the browser reports an audio device change', () async {
+    final gateway = createWebAudioOutputGateway();
+    var changes = 0;
+    final subscription = gateway.changes.listen((_) => changes++);
+    addTearDown(() async {
+      await subscription.cancel();
+      await gateway.stop();
+    });
+
+    check(gateway.supportsSelection).isTrue();
+    await gateway.start();
+    web.window.navigator.mediaDevices.dispatchEvent(web.Event('devicechange'));
+
+    check(changes).equals(1);
+  });
 }

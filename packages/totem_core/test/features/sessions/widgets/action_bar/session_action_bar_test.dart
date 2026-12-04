@@ -3,8 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:livekit_client/livekit_client.dart'
-    hide ConnectionState, SessionOptions;
+
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -22,7 +21,7 @@ import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../../permissions/fake_media_permission_adapter.dart';
 import '../../controllers/core/session_controller_mock.dart';
 import '../../controllers/features/session_device_controller_mock.dart';
-import '../../livekit_mocks.dart';
+
 import '../../media/test_participants.dart';
 
 class _TestLastMessageNotifier extends Notifier<SessionChatMessage?> {
@@ -153,17 +152,11 @@ void main() {
 
   group('SessionActionBar', () {
     late MockSessionController session;
-    late FakeRoom room;
-    late MockLocalParticipant participant;
     late MockSessionDeviceController deviceController;
 
     setUp(() {
       session = MockSessionController();
       deviceController = MockSessionDeviceController();
-      participant = MockLocalParticipant();
-      room = FakeRoom(participant);
-
-      when(() => session.room).thenReturn(room);
       when(() => session.devices).thenReturn(deviceController);
       when(() => session.state).thenReturn(_createSessionState());
       when(() => session.options).thenReturn(
@@ -184,15 +177,6 @@ void main() {
       when(
         () => deviceController.disableCamera(),
       ).thenAnswer((_) => Future<void>.value());
-
-      when(
-        () => participant.getTrackPublicationBySource(TrackSource.microphone),
-      ).thenReturn(null);
-      when(
-        () => participant.getTrackPublicationBySource(TrackSource.camera),
-      ).thenReturn(null);
-      when(() => participant.isMicrophoneEnabled()).thenReturn(false);
-      when(() => participant.isCameraEnabled()).thenReturn(false);
 
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
       when(() => session.session).thenReturn(_createSessionEvent());

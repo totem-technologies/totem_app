@@ -12,8 +12,8 @@ import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 import '../controllers/core/session_controller_mock.dart';
-import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../transport/fake_session_transport.dart';
 
 RoomState _roomState({
   RoomStatus status = RoomStatus.waitingRoom,
@@ -426,8 +426,6 @@ void main() {
     });
 
     test('computes active session properties correctly', () {
-      final alice = MockLocalParticipant('alice');
-
       final participants = [
         testParticipant('alice', isLocal: true),
         testParticipant('bob'),
@@ -435,7 +433,7 @@ void main() {
       ];
 
       final fakeSession = FakeSessionController()
-        ..mockRoom = FakeRoom(alice)
+        ..mockTransport = (FakeSessionTransport()..localIdentity = 'alice')
         ..isCurrentUserKeeperValue = true;
 
       final container = ProviderContainer(
@@ -477,7 +475,6 @@ void main() {
     });
 
     test('resolveCurrentScreen resolves different states', () {
-      final alice = MockLocalParticipant('alice');
       final fakeSession = FakeSessionController();
 
       ProviderContainer containerForState(
@@ -492,11 +489,13 @@ void main() {
         bool wasJoining = false,
       }) {
         if (noRoom) {
-          fakeSession.mockRoom = null;
+          fakeSession.mockTransport = null;
         } else if (noLocalParticipant) {
-          fakeSession.mockRoom = FakeRoom(MockLocalParticipant('other'));
+          fakeSession.mockTransport = FakeSessionTransport()
+            ..localIdentity = 'other';
         } else {
-          fakeSession.mockRoom = FakeRoom(alice);
+          fakeSession.mockTransport = FakeSessionTransport()
+            ..localIdentity = 'alice';
         }
 
         final container = ProviderContainer(

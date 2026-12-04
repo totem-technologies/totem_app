@@ -1,4 +1,4 @@
-.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-scripts lint lint-native lint-web format lint-changed test-changed generate_api_models githooks flutterfire release
+.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-report test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-widgetbook-behavior test-widgetbook-comprehensive test-app test-core test-scripts lint lint-native lint-web format lint-changed test-changed generate_api_models githooks flutterfire release
 
 APP_DIR := packages/totem_app
 CORE_DIR := packages/totem_core
@@ -14,6 +14,8 @@ PREPARE_PUB ?= true
 # Each Flutter suite also runs test files concurrently. Bound package-level
 # parallelism to avoid starting four compilers and their workers at once.
 TEST_JOBS ?= 2
+TEST_REPORT_SUITE ?= all
+TEST_REPORT_DIR ?= build/test-performance
 TEST_ARGS ?=
 DART_FILES = git ls-files -z --cached --others --exclude-standard -- '*.dart' ':(exclude)**/build/**' ':(exclude)**/.dart_tool/**' ':(exclude)**/.pub/**' ':(exclude)**/.pub-cache/**' ':(exclude)**/node_modules/**'
 
@@ -126,9 +128,14 @@ install: prepare-native
 test: prepare-native
 	$(MAKE) test-native test-web PREPARE_PUB=false TEST_PUB=--no-pub
 
+# Records Flutter JSON test events separately per suite under build/.
+# Select a package with TEST_REPORT_SUITE=core|app|web|benchmark|widgetbook|scripts.
+test-report: prepare-native
+	$(DART) scripts/test/performance_report.dart $(TEST_REPORT_SUITE) --jobs=$(TEST_JOBS) --flutter=$(FLUTTER) --output-dir=$(TEST_REPORT_DIR)
+
 test-native: prepare-native
 	@echo "Running native/shared tests..."
-	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-widgetbook test-scripts TEST_PUB=--no-pub
+	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-widgetbook-comprehensive test-scripts TEST_PUB=--no-pub
 
 test-web: prepare-web
 	@echo "Running web tests..."
@@ -158,7 +165,14 @@ widgetbook-gen:
 widgetbook-build:
 	cd $(WIDGETBOOK_DIR) && $(FLUTTER) build web --release
 
-test-widgetbook:
+test-widgetbook: test-widgetbook-comprehensive
+
+# Run focused behavioral tests without rendering every catalog story.
+test-widgetbook-behavior:
+	cd $(WIDGETBOOK_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS) test/catalog_frame_test.dart test/session_card_test.dart test/session_details_page_test.dart test/session_entry_early_arrival_test.dart
+
+# Full story/scenario rendering and Widgetbook snapshot validation.
+test-widgetbook-comprehensive:
 	cd $(WIDGETBOOK_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS)
 
 test-app:

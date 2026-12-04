@@ -151,7 +151,7 @@ TurnState turnState(Ref ref) {
 @Riverpod(dependencies: [currentSession, connectionState])
 String? localParticipantIdentity(Ref ref) {
   ref.watch(connectionStateProvider);
-  return ref.watch(currentSessionProvider)?.room?.localParticipant?.identity;
+  return ref.watch(currentSessionProvider)?.transport?.localIdentity;
 }
 
 @Riverpod(dependencies: [currentSessionState, localParticipantIdentity])

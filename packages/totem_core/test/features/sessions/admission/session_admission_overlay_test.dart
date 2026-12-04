@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -7,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -30,6 +28,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/options/session_start_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
 import 'package:totem_core/features/sessions/services/session_moderation_service.dart';
+import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
@@ -38,10 +37,12 @@ import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 
 import '../../../setup.dart';
-import '../livekit_mocks.dart';
-import '../media/test_room_transport.dart';
+import '../../../support/widget_test_support.dart';
+
+import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
-import '../session_test_mocks.dart';
+import '../session_test_fixtures.dart';
+import '../transport/fake_session_transport.dart';
 
 DateTime _testNow() => DateTime.utc(2026);
 
@@ -92,59 +93,6 @@ class _RemovalBackend extends Fake implements SessionModerationBackend {
     if (!started.isCompleted) started.complete();
     await action?.call();
   }
-}
-
-class _AdmissionRoom extends FakeRoom {
-  _AdmissionRoom(super.participant);
-
-  int transportCreations = 0;
-  final listener = _AdmissionEvents();
-  final remotes = <String, RemoteParticipant>{};
-
-  @override
-  UnmodifiableMapView<String, RemoteParticipant> get remoteParticipants =>
-      UnmodifiableMapView(remotes);
-
-  @override
-  EventsListener<RoomEvent> createListener({bool synchronized = true}) => (() {
-    transportCreations++;
-    return listener;
-  })();
-}
-
-class _AdmissionEvents implements EventsListener<RoomEvent> {
-  final handlers = <Type, List<FutureOr<void> Function(Object?)>>{};
-
-  @override
-  CancelListenFunc on<E>(
-    FutureOr<void> Function(E event) handler, {
-    bool Function(E)? filter,
-  }) {
-    handlers.putIfAbsent(E, () => []).add((event) {
-      final typed = event as E;
-      if (filter == null || filter(typed)) return handler(typed);
-    });
-    return () async {};
-  }
-
-  Future<void> trigger<E>(E event) async {
-    for (final handler in handlers[E] ?? <FutureOr<void> Function(Object?)>[]) {
-      await handler(event);
-    }
-  }
-
-  @override
-  Future<bool> dispose() async => true;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _RemoteParticipant extends Fake implements RemoteParticipant {
-  _RemoteParticipant(this.identity);
-
-  @override
-  final String identity;
 }
 
 class _SessionController extends Mock implements SessionController {}
@@ -198,28 +146,11 @@ class _AdmissionHarness {
   _AdmissionHarness({
     _AdmissionPreferences? preferences,
     Future<SessionAdmissionPreferences> Function(Ref ref)? preferencesOverride,
+    Iterable<String> participants = const [],
   }) : preferences = preferences ?? _AdmissionPreferences() {
-    final participant = MockLocalParticipant('keeper');
-    when(
-      () => participant.publishData(
-        any(),
-        reliable: any(named: 'reliable'),
-        topic: any(named: 'topic'),
-        destinationIdentities: any(named: 'destinationIdentities'),
-      ),
-    ).thenAnswer((invocation) async {
-      final packet = AdmissionProtocol.decode(
-        invocation.positionalArguments.single as List<int>,
-        senderIdentity: 'keeper',
-        now: _now(),
-      );
-      if (packet != null) {
-        sent.add(packet);
-        await afterSend?.call(packet);
-      }
-    });
-    room = _AdmissionRoom(participant);
     session = _SessionController();
+    transport = _newTransport(participants: participants);
+    initialTransport = transport;
     when(() => session.updateAdmittedMediaRecipients(any())).thenAnswer((
       invocation,
     ) {
@@ -227,31 +158,15 @@ class _AdmissionHarness {
         Set<String>.from(invocation.positionalArguments.single as Set<String>),
       );
     });
-    state = MockSessionRoomState();
-    when(() => session.room).thenReturn(room);
-    when(
-      () => session.transport,
-    ).thenAnswer((_) => _transportFor(session.room!));
-    when(() => state.connection).thenReturn(
-      const session_state.ConnectionState(
-        phase: session_state.SessionPhase.connected,
-        state: session_state.RoomConnectionState.connected,
-      ),
+    state = testSessionRoomState(
+      keeper: 'keeper',
+      currentSpeaker: '',
+      nextSpeaker: '',
+      sessionSlug: 'session',
+      participants: [testParticipant('keeper', isLocal: true)],
     );
-    when(() => state.roomState).thenReturn(
-      const RoomState(
-        keeper: 'keeper',
-        nextSpeaker: Omittable(''),
-        currentSpeaker: Omittable(''),
-        status: RoomStatus.active,
-        turnState: TurnState.idle,
-        sessionSlug: 'session',
-        statusDetail: RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: [],
-        version: 1,
-        roundNumber: 1,
-      ),
-    );
+    when(() => session.transport).thenAnswer((_) => transport);
+
     _preferencesOverride = preferencesOverride;
   }
 
@@ -259,30 +174,56 @@ class _AdmissionHarness {
   var _requestCount = 0;
   final _AdmissionPreferences preferences;
   late Ref serviceRef;
-  final _transports = Map<Room, TestRoomTransport>.identity();
+  final transports = <FakeSessionTransport>[];
+  final sent = <AdmissionPacket>[];
   SessionAdmissionService? _admissionService;
-  TestRoomTransport _transportFor(Room room) =>
-      _transports.putIfAbsent(room, () {
-        final transport = TestRoomTransport(room);
-        final subscription = transport.events.listen((event) {
-          if (identical(session.transport, transport)) {
-            _admissionService?.handleTransportEvent(event);
-          }
-        });
-        addTearDown(() async {
-          await subscription.cancel();
-          await transport.dispose();
-        });
-        return transport;
-      });
+  late FakeSessionTransport initialTransport;
+  late FakeSessionTransport transport;
+
+  FakeSessionTransport _newTransport({
+    Iterable<String> participants = const [],
+  }) {
+    final transport = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected
+      ..participants = [
+        testParticipant('keeper', isLocal: true),
+        for (final identity in participants) testParticipant(identity),
+      ]
+      ..onPublish = (packet) async {
+        final decoded = AdmissionProtocol.decode(
+          packet.bytes,
+          senderIdentity: 'keeper',
+          now: _now(),
+        );
+        if (decoded != null) {
+          sent.add(decoded);
+          await afterSend?.call(decoded);
+        }
+      };
+    transports.add(transport);
+    final subscription = transport.events.listen((event) {
+      if (identical(session.transport, transport)) {
+        _admissionService?.handleTransportEvent(event);
+      }
+    });
+    addTearDown(() async {
+      await subscription.cancel();
+      await transport.dispose();
+    });
+    return transport;
+  }
+
+  FakeSessionTransport replaceTransport({
+    Iterable<String> participants = const [],
+  }) => transport = _newTransport(participants: participants);
+
   bool expectShutdownFailure = false;
   final shutdownErrors = <Object>[];
-  final sent = <AdmissionPacket>[];
   final mediaRecipients = <Set<String>>[];
   Future<void> Function(AdmissionPacket packet)? afterSend;
-  late final _AdmissionRoom room;
   late final _SessionController session;
-  late final MockSessionRoomState state;
+  late session_state.SessionRoomState state;
   late final Future<SessionAdmissionPreferences> Function(Ref ref)?
   _preferencesOverride;
 
@@ -296,16 +237,9 @@ class _AdmissionHarness {
       _admissionService = service;
       when(() => session.admission).thenReturn(service);
       when(() => session.admissionState).thenAnswer((_) => state);
-      when(() => session.options).thenReturn(
-        const session_state.SessionOptions(
-          sessionSlug: 'session',
-          token: '',
-          cameraEnabled: false,
-          microphoneEnabled: false,
-          speakerEnabled: true,
-          cameraOptions: SessionController.defaultCameraCaptureOptions,
-        ),
-      );
+      when(
+        () => session.options,
+      ).thenReturn(testSessionOptions(sessionSlug: 'session'));
       when(() => session.session).thenReturn(null);
       ref
         ..onDispose(
@@ -354,13 +288,21 @@ class _AdmissionHarness {
 
   Future<void> sendRequest(AdmissionRequest request) => sendPacket(request);
 
-  Future<void> sendPacket(AdmissionPacket packet) => room.listener.trigger(
-    DataReceivedEvent(
-      data: AdmissionProtocol.encode(packet),
-      participant: _RemoteParticipant(packet.senderIdentity),
-      topic: AdmissionProtocol.topic,
-    ),
-  );
+  Future<void> sendPacket(
+    AdmissionPacket packet, {
+    FakeSessionTransport? onTransport,
+  }) {
+    (onTransport ?? initialTransport).emit(
+      TransportPacketReceived(
+        SessionTransportPacket(
+          bytes: AdmissionProtocol.encode(packet),
+          sender: testParticipant(packet.senderIdentity),
+          topic: AdmissionProtocol.topic,
+        ),
+      ),
+    );
+    return Future<void>.value();
+  }
 }
 
 void main() {
@@ -446,14 +388,19 @@ void main() {
   }
 
   void endSession(_AdmissionHarness harness) {
-    final previous = harness.session.admissionState.roomState;
-    when(() => harness.state.roomState).thenReturn(
-      previous.copyWith(
-        status: RoomStatus.ended,
-        statusDetail: const RoomStateStatusDetailEnded(
-          EndedDetail(reason: EndReason.keeperEnded),
+    final previous = harness.state;
+    harness.state = session_state.SessionRoomState(
+      connection: previous.connection,
+      participants: previous.participants,
+      turn: previous.turn.copyWith(
+        roomState: previous.roomState.copyWith(
+          status: RoomStatus.ended,
+          statusDetail: const RoomStateStatusDetailEnded(
+            EndedDetail(reason: EndReason.keeperEnded),
+          ),
         ),
       ),
+      turnStartedAt: previous.turnStartedAt,
     );
   }
 
@@ -509,8 +456,7 @@ void main() {
           if (!saving.isCompleted) saving.complete();
           return saved.future;
         };
-        final replacement = _AdmissionRoom(harness.room.participant);
-        when(() => harness.session.room).thenReturn(replacement);
+        final replacement = harness.replaceTransport();
         service.sync();
         await saving.future;
         var completed = false;
@@ -524,12 +470,9 @@ void main() {
         check(service.keeperController).isNull();
         final updates = harness.mediaRecipients.length;
         final published = harness.sent.length;
-        await replacement.listener.trigger(
-          DataReceivedEvent(
-            data: AdmissionProtocol.encode(harness.request('late-sync')),
-            participant: _RemoteParticipant('guest'),
-            topic: AdmissionProtocol.topic,
-          ),
+        await harness.sendPacket(
+          harness.request('late-sync'),
+          onTransport: replacement,
         );
         await container.pump();
         check(harness.mediaRecipients.length).equals(updates);
@@ -702,8 +645,7 @@ void main() {
           saving.complete();
           return saved.future;
         };
-        final staleReplacement = _AdmissionRoom(oldHarness.room.participant);
-        when(() => oldHarness.session.room).thenReturn(staleReplacement);
+        final staleReplacement = oldHarness.replaceTransport();
         oldService.sync();
         await saving.future;
         final closing = oldService.close();
@@ -746,14 +688,9 @@ void main() {
         check(replacement.admittedIdentities).deepEquals({'final-member'});
         final updates = replacementHarness.mediaRecipients.length;
         await oldHarness.sendRequest(oldHarness.request('old-entry'));
-        await staleReplacement.listener.trigger(
-          DataReceivedEvent(
-            data: AdmissionProtocol.encode(
-              oldHarness.request('old-sync-result'),
-            ),
-            participant: _RemoteParticipant('guest'),
-            topic: AdmissionProtocol.topic,
-          ),
+        await oldHarness.sendPacket(
+          oldHarness.request('old-sync-result'),
+          onTransport: staleReplacement,
         );
         await replacementContainer.pump();
         check(replacementHarness.mediaRecipients.length).equals(updates);
@@ -988,8 +925,7 @@ void main() {
         if (failure == 'journal update') {
           // The durable record still says "intent", but this active service
           // knows the backend committed. Reconnecting must not downgrade it.
-          final replacement = _AdmissionRoom(harness.room.participant);
-          when(() => harness.session.room).thenReturn(replacement);
+          final replacement = harness.replaceTransport();
           service.sync();
           await service.synchronized;
           check(service.unresolvedRemovals).isEmpty();
@@ -1007,13 +943,7 @@ void main() {
             reconnecting,
             AdmissionProtocol.joined(reconnecting),
           ]) {
-            await replacement.listener.trigger(
-              DataReceivedEvent(
-                data: AdmissionProtocol.encode(packet),
-                participant: _RemoteParticipant('guest'),
-                topic: AdmissionProtocol.topic,
-              ),
-            );
+            await harness.sendPacket(packet, onTransport: replacement);
           }
           await container.pump();
           check(
@@ -1246,7 +1176,7 @@ void main() {
           ..sync();
         await service.synchronized;
         check(identical(controller, service.keeperController)).isTrue();
-        check(harness.room.transportCreations).equals(1);
+        check(harness.transports).length.equals(1);
         await harness.sendRequest(harness.request('headless'));
         await Future<void>.value();
         check(controller.requests).length.equals(1);
@@ -1266,12 +1196,11 @@ void main() {
               .contains('guest'),
         ).isFalse();
         check(harness.mediaRecipients.last.contains('guest')).isFalse();
-        final replacement = _AdmissionRoom(harness.room.participant);
-        when(() => harness.session.room).thenReturn(replacement);
+        final replacement = harness.replaceTransport();
         service.sync();
         await service.synchronized;
         check(identical(controller, service.keeperController)).isFalse();
-        check(replacement.transportCreations).equals(1);
+        check(harness.transports).length.equals(2);
         final before = harness.mediaRecipients.length;
         await harness.sendRequest(harness.request('stale'));
         await Future<void>.value();
@@ -1282,12 +1211,9 @@ void main() {
         check(
           harness.preferences.values.containsKey(removalJournalKey),
         ).isTrue();
-        await replacement.listener.trigger(
-          DataReceivedEvent(
-            data: AdmissionProtocol.encode(harness.request('disposed')),
-            participant: _RemoteParticipant('guest'),
-            topic: AdmissionProtocol.topic,
-          ),
+        await harness.sendPacket(
+          harness.request('disposed'),
+          onTransport: replacement,
         );
         await Future<void>.value();
         check(harness.mediaRecipients.length).equals(before);
@@ -1334,16 +1260,12 @@ void main() {
     required ValueNotifier<int> videoBuilds,
     bool includeDock = false,
   }) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: harness.overrides,
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: false),
-          home: _AdmissionOverlayHost(
-            videoBuilds: videoBuilds,
-            includeDock: includeDock,
-          ),
-        ),
+    await tester.pumpTotemWidget(
+      overrides: harness.overrides,
+      theme: ThemeData(useMaterial3: false),
+      home: _AdmissionOverlayHost(
+        videoBuilds: videoBuilds,
+        includeDock: includeDock,
       ),
     );
     await tester.pump();
@@ -1371,7 +1293,7 @@ void main() {
         () => container.read(currentSessionProvider)!.admission.close(),
       );
     }
-    await tester.pumpWidget(const SizedBox.shrink());
+    await unmountTestWidget(tester);
   }
 
   Future<void> seedDeclined(
@@ -2018,8 +1940,8 @@ void main() {
     final harness = _AdmissionHarness(
       preferences: preferences,
       preferencesOverride: (ref) => preferencesReady.future,
+      participants: ['guest'],
     );
-    harness.room.remotes['guest'] = _RemoteParticipant('guest');
     final videoBuilds = ValueNotifier(0);
     addTearDown(videoBuilds.dispose);
 
@@ -2231,8 +2153,8 @@ void main() {
   ) async {
     final harness = _AdmissionHarness(
       preferences: _AdmissionPreferences(readError: StateError('unavailable')),
+      participants: ['guest'],
     );
-    harness.room.remotes['guest'] = _RemoteParticipant('guest');
     final videoBuilds = ValueNotifier(0);
     addTearDown(videoBuilds.dispose);
 
@@ -2342,9 +2264,10 @@ void main() {
       await tester.pump();
       await tester.idle();
 
-      final restoredHarness = _AdmissionHarness(preferences: preferences);
-      restoredHarness.room.remotes['guest'] = _RemoteParticipant('guest');
-      restoredHarness.room.remotes['silent'] = _RemoteParticipant('silent');
+      final restoredHarness = _AdmissionHarness(
+        preferences: preferences,
+        participants: ['guest', 'silent'],
+      );
       final container = await pumpHost(
         tester,
         restoredHarness,
@@ -2391,9 +2314,10 @@ void main() {
   ) async {
     final preferences = _AdmissionPreferences();
     await seedRoster(preferences, members: ['guest', 'silent'], revision: 7);
-    final harness = _AdmissionHarness(preferences: preferences);
-    harness.room.remotes['guest'] = _RemoteParticipant('guest');
-    harness.room.remotes['silent'] = _RemoteParticipant('silent');
+    final harness = _AdmissionHarness(
+      preferences: preferences,
+      participants: ['guest', 'silent'],
+    );
     final videoBuilds = ValueNotifier(0);
     addTearDown(videoBuilds.dispose);
 
@@ -2464,7 +2388,7 @@ void main() {
     check(
       identical(harness.session.admission.keeperController, controller),
     ).isTrue();
-    check(harness.room.transportCreations).equals(1);
+    check(harness.transports).length.equals(1);
     await closeHost(tester);
     await tester.pump();
 
@@ -2885,15 +2809,7 @@ void main() {
             .contains('guest'),
       ).isFalse();
 
-      await harness.room.listener.trigger(
-        DataReceivedEvent(
-          data: AdmissionProtocol.encode(
-            AdmissionProtocol.joined(allowedRequest),
-          ),
-          participant: _RemoteParticipant('guest'),
-          topic: AdmissionProtocol.topic,
-        ),
-      );
+      await harness.sendPacket(AdmissionProtocol.joined(allowedRequest));
       await tester.pump();
       check(
         container

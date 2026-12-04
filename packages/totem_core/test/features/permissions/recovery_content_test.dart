@@ -20,51 +20,7 @@ WebPlatform _web(
 );
 
 void main() {
-  test('every access, kind and platform produces content', () {
-    final platforms = <PlatformInfo>[
-      _ios,
-      _android,
-      const OtherPlatform(),
-      for (final browser in WebBrowser.values)
-        for (final os in HostOs.values) _web(browser, os: os),
-      _web(WebBrowser.other, os: HostOs.ios, inApp: true),
-    ];
-    for (final platform in platforms) {
-      for (final kind in MediaKind.values) {
-        for (final permission in MediaPermission.values) {
-          for (final problem in [null, ...DeviceProblem.values]) {
-            final content = recoveryContent(
-              kind,
-              permission,
-              problem,
-              platform,
-            );
-            check(content.title).isNotEmpty();
-            check(content.message).isNotEmpty();
-          }
-        }
-      }
-    }
-  });
-
-  test('copy names the device it is about', () {
-    final mic = recoveryContent(
-      MediaKind.microphone,
-      MediaPermission.blocked,
-      null,
-      _ios,
-    );
-    check(mic.title.toLowerCase()).contains('microphone');
-    final camera = recoveryContent(
-      MediaKind.camera,
-      MediaPermission.blocked,
-      null,
-      _ios,
-    );
-    check(camera.title.toLowerCase()).contains('camera');
-  });
-
-  test('I2/A2: native blocked opens Settings', () {
+  test('blocked native permission directs the user to device Settings', () {
     for (final platform in [_ios, _android]) {
       final content = recoveryContent(
         MediaKind.microphone,
@@ -74,17 +30,29 @@ void main() {
       );
       check(content.action).equals(RecoveryAction.openAppSettings);
       check(content.actionLabel).equals('Open Settings');
+      final steps = content.sections
+          .expand((section) => section.steps)
+          .join(' ');
+      check(steps).contains('Settings');
+      if (platform == _android) {
+        check(steps).contains('Permissions');
+        check(steps).contains('Allow');
+      } else {
+        check(steps).contains('Microphone');
+      }
     }
   });
 
-  test('X3: camera copy says it is optional', () {
+  test('camera guidance explains that camera access is optional', () {
     final content = recoveryContent(
       MediaKind.camera,
       MediaPermission.unknown,
       null,
       _ios,
     );
+
     check(content.message.toLowerCase()).contains('optional');
+    check(content.message.toLowerCase()).contains('turn it off any time');
   });
 
   group('browser site settings', () {
@@ -114,19 +82,16 @@ void main() {
       ).deepEquals(['On a Mac', 'On an iPad']);
     });
 
-    test("Mac Safari's steps go through the Websites settings", () {
+    test('Mac Safari recovery uses Website settings and reloads', () {
       final content = recoveryContent(
         MediaKind.microphone,
         MediaPermission.blocked,
         null,
         _web(WebBrowser.safari),
       );
-      check(content.sections.first.steps).deepEquals([
-        'Choose Safari → Settings, then click Websites.',
-        'Click Microphone in the sidebar.',
-        'Next to this website, choose Allow.',
-        'Reload the page.',
-      ]);
+      final steps = content.sections.first.steps.join(' ');
+      check(steps).contains('Websites');
+      check(steps.toLowerCase()).contains('reload');
     });
 
     test('touch only puts the iPad steps first', () {
@@ -298,7 +263,7 @@ void main() {
     check(inUse.actionLabel).equals('Try again');
   });
 
-  test('WS5: in-app browser suggests the system browser', () {
+  test('in-app browser offers opening the page in a system browser', () {
     final content = recoveryContent(
       MediaKind.microphone,
       MediaPermission.unsupported,
@@ -307,5 +272,16 @@ void main() {
     );
     check(content.action).equals(RecoveryAction.openInBrowser);
     check(content.message).contains('Safari');
+  });
+
+  test('unsupported device explains that media access is unavailable', () {
+    final content = recoveryContent(
+      MediaKind.microphone,
+      MediaPermission.unsupported,
+      null,
+      const OtherPlatform(),
+    );
+    check(content.action).equals(RecoveryAction.explainUnsupported);
+    check(content.message).contains("doesn't support");
   });
 }

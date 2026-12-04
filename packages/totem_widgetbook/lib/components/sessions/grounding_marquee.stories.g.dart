@@ -25,9 +25,13 @@ final GroundingMarqueeComponent =
           r'''Rotating grounding tips shown while a participant waits for a session,
 both before the Keeper admits them and in the room's waiting state.
 
-Each tip fades in, stays for [tipDuration], fades out, and the next tip
-follows after [tipDelay]. With reduced motion, tips swap in place without
-fading, on the same cadence.
+The first tip shows at once. It stays for [tipDuration] and fades out.
+After [tipDelay], the next tip fades in and stays for [tipDuration].
+With reduced motion, tips swap in place without fading, on the same
+cadence.
+
+Rotation pauses on the current tip while it's hovered or focused. It
+doesn't rotate at all while a screen reader or switch control is in use.
 
 The marquee always reserves the height of its tallest tip, so rotating
 between shorter and longer tips never moves the controls around it.''',

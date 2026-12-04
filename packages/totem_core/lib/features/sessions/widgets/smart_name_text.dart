@@ -13,12 +13,21 @@ class SmartNameText extends StatelessWidget {
   final double abbreviationThreshold;
   final TextAlign textAlign;
 
+  static String normalizeName(String name) => name.trim();
+
+  static String abbreviateName(String input) {
+    final parts = input.trim().split(RegExp(r'\s+'));
+    if (parts.length <= 1) return input;
+    final firstChar = parts.last.characters.firstOrNull ?? '';
+    return '${parts.first} ${firstChar.toUpperCase()}.';
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final fullName = name;
-        final abbreviatedName = _abbreviate(fullName);
+        final abbreviatedName = abbreviateName(fullName);
 
         final fullFits = _doesTextFit(
           text: fullName,
@@ -32,7 +41,7 @@ class SmartNameText extends StatelessWidget {
         final textToShow = fullFits ? fullName : abbreviatedName;
 
         return Text(
-          textToShow.trim(),
+          normalizeName(textToShow),
           textAlign: textAlign,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -61,13 +70,5 @@ class SmartNameText extends StatelessWidget {
     } finally {
       textPainter.dispose();
     }
-  }
-
-  // Abbreviate name (Bruno Oliveira -> Bruno O.)
-  String _abbreviate(String input) {
-    final parts = input.trim().split(RegExp(r'\s+'));
-    if (parts.length <= 1) return input;
-    final firstChar = parts.last.characters.firstOrNull ?? '';
-    return '${parts.first} ${firstChar.toUpperCase()}.';
   }
 }

@@ -92,8 +92,7 @@ class _SessionAdmissionOverlayState
     Future<void> Function()? resetCorruptData;
     final keeper = ref.watch(keeperIdentityProvider);
     if (keeper != null &&
-        ref.read(currentSessionProvider)?.room?.localParticipant?.identity ==
-            keeper) {
+        ref.watch(localParticipantIdentityProvider) == keeper) {
       final provider = declinedSessionParticipantsProvider(
         widget.sessionSlug,
         keeper,

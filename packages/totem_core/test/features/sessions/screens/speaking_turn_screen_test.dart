@@ -6,11 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
@@ -28,16 +27,16 @@ import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
 import '../../../setup.dart';
+import '../../../support/widget_test_support.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
-import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
 class _TestSessionCuesService extends SessionCuesService {
   int swipePulseCount = 0;
@@ -57,57 +56,10 @@ class _TestSessionCuesService extends SessionCuesService {
   void dispose() {}
 }
 
-/// A minimal [SessionDetailSchema] for testing.
-SessionDetailSchema _createTestSession() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 6, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
-ParticipantInfo _mockRemote(String id, String name) =>
-    testParticipant(id, name: name);
-
-List<ParticipantInfo> _buildParticipantsWithLocal(
-  MockLocalParticipant localParticipant,
-  int count,
-) {
+List<ParticipantInfo> _buildParticipantsWithLocal(int count) {
   final local = testParticipant(
-    localParticipant.identity,
-    name: localParticipant.name,
+    'user-1',
+    name: 'Local Participant',
     isLocal: true,
   );
   if (count <= 1) return [local];
@@ -116,7 +68,8 @@ List<ParticipantInfo> _buildParticipantsWithLocal(
     local,
     ...List.generate(
       count - 1,
-      (index) => _mockRemote('user-${index + 2}', 'User ${index + 2}'),
+      (index) =>
+          testParticipant('user-${index + 2}', name: 'User ${index + 2}'),
     ),
   ];
 }
@@ -129,54 +82,28 @@ SessionRoomState _buildState({
   String? nextSpeaker = 'user-2',
   List<ParticipantInfo>? participants,
   DateTime? turnStartedAt,
-}) {
-  final defaultParticipants =
+}) => testSessionRoomState(
+  status: status,
+  turnState: turnState,
+  keeper: keeper,
+  currentSpeaker: currentSpeaker,
+  nextSpeaker: nextSpeaker,
+  participants:
       participants ??
       [
-        _mockRemote('user-1', 'User One'),
-        _mockRemote('user-2', 'User Two'),
-        _mockRemote('user-3', 'User Three'),
-      ];
-
-  return SessionRoomState(
-    connection: const ConnectionState(
-      phase: SessionPhase.connected,
-      state: RoomConnectionState.connected,
-    ),
-    participants: ParticipantsState(participants: defaultParticipants),
-
-    turn: SessionTurnState(
-      roomState: RoomState(
-        keeper: keeper,
-        nextSpeaker: Omittable(nextSpeaker ?? ''),
-        currentSpeaker: Omittable(currentSpeaker),
-        status: status,
-        turnState: turnState,
-        sessionSlug: 'test-session',
-        statusDetail: status == RoomStatus.waitingRoom
-            ? const RoomStateStatusDetailWaitingRoom(WaitingRoomDetail())
-            : const RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: const [],
-        version: 1,
-        roundNumber: 1,
-      ),
-    ),
-    turnStartedAt: turnStartedAt,
-  );
-}
+        testParticipant('user-1', name: 'User One'),
+        testParticipant('user-2', name: 'User Two'),
+        testParticipant('user-3', name: 'User Three'),
+      ],
+  turnStartedAt: turnStartedAt,
+);
 
 void main() {
   late MockSessionController session;
   late MockSessionKeeperController keeper;
   late MockSessionDeviceController devices;
   late MockSessionMessagingController messaging;
-  late MockLocalParticipant localParticipant;
-  late FakeRoom room;
-
-  setUpAll(() {
-    setupAppConfig();
-    registerFallbackValue(TrackSource.camera);
-  });
+  setUpAll(setupAppConfig);
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -184,15 +111,15 @@ void main() {
     keeper = MockSessionKeeperController();
     devices = MockSessionDeviceController();
     messaging = MockSessionMessagingController();
-    localParticipant = MockLocalParticipant('user-1');
-    room = FakeRoom(localParticipant);
-
-    when(() => session.room).thenReturn(room);
+    session.mockTransport = FakeSessionTransport(
+      localMedia: session.mockLocalMedia,
+      roomMedia: session.mockRoomMedia,
+    )..localIdentity = 'user-1';
     when(() => session.keeper).thenReturn(keeper);
     when(() => keeper.silenceIfNoLongerSpeaking()).thenAnswer((_) async {});
     when(() => session.devices).thenReturn(devices);
     when(() => session.messaging).thenReturn(messaging);
-    when(() => session.options).thenReturn(testSessionOptions);
+    when(() => session.options).thenReturn(testSessionOptions());
     when(() => session.isCurrentUserKeeper()).thenReturn(true);
     when(() => devices.isCameraEnabled).thenReturn(false);
     when(() => devices.isMicrophoneEnabled).thenReturn(false);
@@ -208,15 +135,6 @@ void main() {
     ).thenAnswer((_) async => const TurnedOn());
     when(() => devices.disableCamera()).thenAnswer((_) async {});
     when(() => messaging.sendReaction(any())).thenAnswer((_) async {});
-
-    when(
-      () =>
-          localParticipant.getTrackPublicationBySource(TrackSource.microphone),
-    ).thenReturn(null);
-    when(
-      () => localParticipant.getTrackPublicationBySource(TrackSource.camera),
-    ).thenReturn(null);
-    when(() => localParticipant.isCameraEnabled()).thenReturn(false);
   });
 
   Future<void> pumpSpeakingTurn(
@@ -230,47 +148,35 @@ void main() {
     when(() => session.state).thenReturn(sessionState);
     final testCuesService = cuesService ?? _TestSessionCuesService();
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          ...grantedMediaPermissionOverrides(),
-          authControllerProvider.overrideWith(
-            () => FakeAuthController(testAuthenticatedState()),
+    await tester.pumpTotemWidget(
+      overrides: [
+        ...sessionTestOverrides(
+          session: session,
+          state: sessionState,
+          isKeeper: isKeeper,
+        ),
+        ...grantedMediaPermissionOverrides(),
+        currentSessionPromptProvider.overrideWith((ref) => currentPrompt),
+        sessionPromptsControllerProvider('test-session').overrideWithValue(
+          const SessionPromptsState(
+            snapshot: SessionPromptsSchema(revision: 0, prompts: []),
           ),
-          currentSessionStateProvider.overrideWithValue(sessionState),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({
-              sessionState.roomState.keeper,
-              ...sessionState.participantsList.map(
-                (participant) => participant.identity,
-              ),
-            }),
-          ),
-          currentSessionProvider.overrideWith((ref) => session),
-          currentSessionPromptProvider.overrideWith((ref) => currentPrompt),
-          sessionPromptsControllerProvider('test-session').overrideWithValue(
-            const SessionPromptsState(
-              snapshot: SessionPromptsSchema(revision: 0, prompts: []),
-            ),
-          ),
-          sessionCuesServiceProvider.overrideWithValue(testCuesService),
-          userProfileProvider.overrideWith((ref, slug) async {
-            return PublicUserSchema(
-              slug: Omittable(slug),
-              name: Omittable('User $slug'),
-              profileAvatarType: ProfileAvatarTypeEnum.td,
-              dateCreated: DateTime(2024),
-            );
-          }),
-          selfViewSettingsProvider.overrideWith(SelfViewSettings.new),
-        ],
-        child: MaterialApp(
-          home: ActionFeedbackHost(
-            child: SessionKeyboardShortcuts(
-              child: Scaffold(
-                body: SpeakingTurnScreen(session: _createTestSession()),
-              ),
-            ),
+        ),
+        sessionCuesServiceProvider.overrideWithValue(testCuesService),
+        userProfileProvider.overrideWith((ref, slug) async {
+          return PublicUserSchema(
+            slug: Omittable(slug),
+            name: Omittable('User $slug'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            dateCreated: DateTime(2024),
+          );
+        }),
+        selfViewSettingsProvider.overrideWith(SelfViewSettings.new),
+      ],
+      home: ActionFeedbackHost(
+        child: SessionKeyboardShortcuts(
+          child: Scaffold(
+            body: SpeakingTurnScreen(session: testSessionEvent()),
           ),
         ),
       ),
@@ -280,14 +186,8 @@ void main() {
   }
 
   group('SpeakingTurn', () {
-    Future<void> runOnDesktop(AsyncCallback body) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      try {
-        await body();
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    }
+    Future<void> runOnDesktop(AsyncCallback body) =>
+        runWithTestPlatform(TargetPlatform.macOS, body);
 
     testWidgets(
       'keeps every participant visible without overlapping controls at grid boundaries',
@@ -297,10 +197,7 @@ void main() {
             keeper: 'user-1',
             currentSpeaker: 'speaker-0',
             nextSpeaker: 'user-2',
-            participants: _buildParticipantsWithLocal(
-              localParticipant,
-              participantCount,
-            ),
+            participants: _buildParticipantsWithLocal(participantCount),
           );
 
           await pumpSpeakingTurn(tester, sessionState: state, isKeeper: true);

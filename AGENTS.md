@@ -94,6 +94,17 @@ CI always runs both comprehensive commands before merging.
 - When auditing or refactoring tests, first identify the behavior each existing test protects. Keep meaningful tests, rewrite brittle ones, merge overlapping scenarios, and remove tests with no meaningful protection; do not replace a weak assertion with another weak assertion.
 - After test cleanup, report meaningful gaps separately instead of adding low-value tests solely to improve apparent coverage.
 
+## Test authoring and workspace commands
+
+- Write pure behavior tests with `test(...)` and `package:checks`; use real domain/controller logic with fakes at external boundaries.
+- For core widgets, use the lightweight `WidgetTester.pumpTotemWidget` host in `packages/totem_core/test/support/widget_test_support.dart`; add only needed provider, router, scaffold, viewport, or platform setup.
+- Reuse session domain fixtures in `packages/totem_core/test/features/sessions/session_test_fixtures.dart` and external fakes in `media/fake_local_media.dart`, `media/fake_room_media.dart`, and `transport/fake_session_transport.dart`. Controller behavior tests should use real controllers; presentation-only tests may use the minimal controller fake.
+- Authentication behavior tests should exercise the real auth controller with fake repositories/storage/messaging. Use `auth_test_support.dart` and `auth_screen_test_support.dart` for presentation-only screen state and routing.
+- Run focused suites with package targets and `TEST_ARGS`, for example `make test-core TEST_PUB=--no-pub TEST_ARGS=test/features/sessions/controllers/core/session_controller_test.dart PREPARE_PUB=false`. `make test-web PREPARE_PUB=false` runs the browser suite in Chrome.
+- `make test-widgetbook-behavior` skips catalog rendering for ordinary behavior tests; `make test-widgetbook-comprehensive` (also `make test-widgetbook`) validates all stories/snapshots.
+- After resolving with the pinned Flutter SDK, comprehensive local checks are `make lint PREPARE_PUB=false` and `make test PREPARE_PUB=false`. CI also runs `make test-report TEST_REPORT_SUITE=all TEST_JOBS=2 PREPARE_PUB=false`; report files are under `build/test-performance/` and include suite timings, failures/skips, slow files/scenarios, SDK/host, and concurrency.
+- See `docs/testing/test-suite-audit.md#developer-test-workflow` for concise examples and current command semantics.
+
 # Widgetbook
 
 `packages/totem_widgetbook` is the design catalog. Read its `README.md` before adding or changing stories.

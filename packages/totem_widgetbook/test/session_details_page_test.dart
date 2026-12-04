@@ -1,4 +1,5 @@
 import 'package:checks/checks.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_widgetbook/design/design.dart';
@@ -28,15 +29,26 @@ void main() {
     check(find.text('Full').evaluate()).isNotEmpty();
   });
 
-  testWidgets('nothing behind the ended dialog takes focus', (tester) async {
-    await tester.pumpWidget(_host(status: SessionDetailsStatus.ended));
+  testWidgets('Tab and Enter activate the ended-dialog action, not the page', (
+    tester,
+  ) async {
+    var backPressed = false;
+    var signedUp = false;
+    await tester.pumpWidget(
+      _host(
+        status: SessionDetailsStatus.ended,
+        onBack: () => backPressed = true,
+        onSignUpNext: () => signedUp = true,
+      ),
+    );
     await tester.pump();
 
-    final page = find.byType(ListView);
-    final excluded = tester.widget<ExcludeFocus>(
-      find.ancestor(of: page, matching: find.byType(ExcludeFocus)).first,
-    );
-    check(excluded.excluding).isTrue();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+
+    check(signedUp).isTrue();
+    check(backPressed).isFalse();
   });
 
   testWidgets('a wide window centers a 560px column', (tester) async {
@@ -55,6 +67,8 @@ Widget _host({
   SessionDetailsStatus status = SessionDetailsStatus.open,
   int seatsLeft = 9,
   VoidCallback? onAttend,
+  VoidCallback? onBack,
+  VoidCallback? onSignUpNext,
 }) {
   return MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -70,6 +84,8 @@ Widget _host({
       status: status,
       seatsLeft: seatsLeft,
       onAttend: onAttend,
+      onBack: onBack,
+      onSignUpNext: onSignUpNext,
     ),
   );
 }

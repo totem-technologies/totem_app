@@ -7,7 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
+
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
@@ -21,7 +22,7 @@ import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import '../../../support/widget_test_support.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
 import '../media/test_participants.dart';
@@ -67,83 +68,13 @@ class _ChatSheetHarness {
   messagesProvider;
 }
 
-SessionDetailSchema _createSessionEvent() {
-  return SessionDetailSchema(
-    slug: 'session-1',
-    title: 'session',
-    space: MobileSpaceDetailSchema(
-      slug: 'space-1',
-      title: 'Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-        slug: const Omittable('keeper-1'),
-        name: const Omittable('Heather'),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 1, 1, 10),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
+Future<void> _pumpChatPostFrameWork(WidgetTester tester) async {
+  // The panel's initial and thread-change scrolls await two frame boundaries.
+  await tester.pump();
+  await tester.pump();
 }
 
-SessionRoomState _createSessionState({
-  List<SessionChatMessage> messages = const [],
-  List<ParticipantInfo>? participants,
-}) {
-  return SessionRoomState(
-    connection: const ConnectionState(
-      phase: SessionPhase.connected,
-      state: RoomConnectionState.connected,
-    ),
-    participants: ParticipantsState(
-      participants:
-          participants ??
-          [
-            testParticipant('keeper-1', name: 'Heather'),
-            testParticipant('lucas', name: 'Lucas'),
-          ],
-    ),
-    turn: const SessionTurnState(
-      roomState: RoomState(
-        keeper: 'keeper-1',
-        nextSpeaker: Omittable(''),
-        currentSpeaker: Omittable(''),
-        status: RoomStatus.active,
-        turnState: TurnState.idle,
-        sessionSlug: 'session-1',
-        statusDetail: RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: <String>[],
-        version: 1,
-        roundNumber: 1,
-      ),
-    ),
-  );
-}
-
-List<Object?> _sharedOverrides({
+List<Override> _sharedOverrides({
   required bool isKeeper,
   required List<SessionChatMessage> messages,
   required SessionController session,
@@ -152,22 +83,30 @@ List<Object?> _sharedOverrides({
   RoomScreen currentScreen = RoomScreen.listening,
   List<ParticipantInfo>? participants,
 }) {
+  final state = testSessionRoomState(
+    keeper: 'keeper-1',
+    currentSpeaker: '',
+    nextSpeaker: '',
+    sessionSlug: 'session-1',
+    participants:
+        participants ??
+        [
+          testParticipant('keeper-1', name: 'Heather'),
+          testParticipant('lucas', name: 'Lucas'),
+        ],
+  );
+
   return [
-    authControllerProvider.overrideWith(() => FakeAuthController(authState)),
-    currentSessionProvider.overrideWith((ref) => session),
+    ...sessionTestOverrides(
+      session: session,
+      state: state,
+      authState: authState,
+      isKeeper: isKeeper,
+    ),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
-    currentSessionEventProvider.overrideWith((ref) => _createSessionEvent()),
-    currentSessionStateProvider.overrideWithValue(
-      _createSessionState(messages: messages, participants: participants),
+    currentSessionEventProvider.overrideWith(
+      (ref) => testSessionEvent(slug: 'session-1', title: 'session'),
     ),
-    admittedSessionParticipantIdentitiesProvider.overrideWith(
-      () => TestAdmittedSessionParticipantIdentities({
-        'keeper-1',
-        ...?participants?.map((participant) => participant.identity),
-        if (participants == null) 'lucas',
-      }),
-    ),
-    isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
     resolveCurrentScreenProvider.overrideWith((ref) => currentScreen),
     userProfileProvider.overrideWith(
       (ref, slug) => Future.value(
@@ -194,34 +133,32 @@ void main() {
     NotifierProvider<_TestParticipantsNotifier, List<ParticipantInfo>>?
     participantsProvider,
     bool useScaffold = true,
+    Size? screenSize,
   }) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          ..._sharedOverrides(
-            isKeeper: isKeeper,
-            messages: messages,
-            session: session,
-            authState: authState,
-            currentScreen: currentScreen,
-            participants: participants,
-          ).cast(),
-          if (participantsProvider != null)
-            sessionParticipantsProvider.overrideWith(
-              (ref) => ref.watch(participantsProvider),
-            ),
-        ],
-        child: MaterialApp(
-          home: SessionKeyboardShortcuts(
-            child: useScaffold
-                ? const Scaffold(body: SessionChatPanel())
-                : const SessionChatPanel(),
-          ),
+    await tester.pumpTotemWidget(
+      overrides: [
+        ..._sharedOverrides(
+          isKeeper: isKeeper,
+          messages: messages,
+          session: session,
+          authState: authState,
+          currentScreen: currentScreen,
+          participants: participants,
         ),
+        if (participantsProvider != null)
+          sessionParticipantsProvider.overrideWith(
+            (ref) => ref.watch(participantsProvider),
+          ),
+      ],
+      screenSize: screenSize,
+      home: SessionKeyboardShortcuts(
+        child: useScaffold
+            ? const Scaffold(body: SessionChatPanel())
+            : const SessionChatPanel(),
       ),
     );
 
-    await tester.pumpAndSettle();
+    await _pumpChatPostFrameWork(tester);
   }
 
   Future<_ChatSheetHarness> pumpChatSheetWithMutableMessages(
@@ -231,36 +168,34 @@ void main() {
     required SessionController session,
     required AuthState authState,
     RoomScreen currentScreen = RoomScreen.listening,
+    Size? screenSize,
   }) async {
     final messagesProvider =
         NotifierProvider<_TestMessagesNotifier, List<SessionChatMessage>>(
           () => _TestMessagesNotifier(messages),
         );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          ..._sharedOverrides(
-            isKeeper: isKeeper,
-            messages: messages,
-            overrideMessages: false,
-            session: session,
-            authState: authState,
-            currentScreen: currentScreen,
-          ).cast(),
-          sessionMessagesProvider.overrideWith(
-            (ref) => ref.watch(messagesProvider),
-          ),
-        ],
-        child: const MaterialApp(
-          home: SessionKeyboardShortcuts(
-            child: Scaffold(body: SessionChatPanel()),
-          ),
+    await tester.pumpTotemWidget(
+      overrides: [
+        ..._sharedOverrides(
+          isKeeper: isKeeper,
+          messages: messages,
+          overrideMessages: false,
+          session: session,
+          authState: authState,
+          currentScreen: currentScreen,
         ),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(messagesProvider),
+        ),
+      ],
+      screenSize: screenSize,
+      home: const SessionKeyboardShortcuts(
+        child: Scaffold(body: SessionChatPanel()),
       ),
     );
 
-    await tester.pumpAndSettle();
+    await _pumpChatPostFrameWork(tester);
 
     final container = ProviderScope.containerOf(
       tester.element(find.byType(SessionChatPanel)),
@@ -308,14 +243,8 @@ void main() {
       when(() => devices.isCameraEnabled).thenReturn(false);
     });
 
-    Future<void> runOnDesktop(AsyncCallback body) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      try {
-        await body();
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    }
+    Future<void> runOnDesktop(AsyncCallback body) =>
+        runWithTestPlatform(TargetPlatform.macOS, body);
 
     for (final isKeeper in [true, false]) {
       final role = isKeeper ? 'Keeper' : 'participant';
@@ -381,10 +310,9 @@ void main() {
         await pumpChatSheet(
           tester,
           isKeeper: isKeeper,
-          messages: const [
-            SessionChatMessage(
+          messages: [
+            testSessionMessage(
               id: 'group-history',
-              sender: false,
               message: 'Earlier message to everyone',
               timestamp: 1,
             ),
@@ -443,7 +371,7 @@ void main() {
                   groupParticipants.take(2).toList(),
                 ),
               );
-          final container = ProviderContainer(
+          final container = ProviderContainer.test(
             overrides: [
               ..._sharedOverrides(
                 isKeeper: isKeeper,
@@ -460,29 +388,24 @@ void main() {
                     dateCreated: DateTime(2024),
                   ),
                 ),
-              ).cast(),
+              ),
               sessionParticipantsProvider.overrideWith(
                 (ref) => ref.watch(participantsProvider),
               ),
             ],
           );
-          addTearDown(container.dispose);
           check(container.read(sessionParticipantsProvider).length).equals(2);
           container
               .read(participantsProvider.notifier)
               .add(groupParticipants[2]);
 
-          await tester.pumpWidget(
-            UncontrolledProviderScope(
-              container: container,
-              child: const MaterialApp(
-                home: SessionKeyboardShortcuts(
-                  child: Scaffold(body: SessionChatPanel()),
-                ),
-              ),
+          await tester.pumpTotemWidget(
+            providerContainer: container,
+            home: const SessionKeyboardShortcuts(
+              child: Scaffold(body: SessionChatPanel()),
             ),
           );
-          await tester.pumpAndSettle();
+          await _pumpChatPostFrameWork(tester);
           check(container.read(sessionChatThreadTargetProvider)).isNull();
           check(tester.widgetList(find.text('Everyone'))).isNotEmpty();
           if (isKeeper) {
@@ -498,8 +421,7 @@ void main() {
               ),
             ).called(1);
           }
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
+          await unmountTestWidget(tester);
         },
       );
 
@@ -543,7 +465,7 @@ void main() {
           container
               .read(participantsProvider.notifier)
               .add(testParticipant('third', name: 'Third'));
-          await tester.pumpAndSettle();
+          await _pumpChatPostFrameWork(tester);
           check(container.read(sessionChatThreadTargetProvider)).isNull();
           check(tester.widgetList(find.text('Everyone'))).isNotEmpty();
         },
@@ -595,7 +517,7 @@ void main() {
             container
                 .read(participantsProvider.notifier)
                 .remove(groupParticipants[isKeeper ? 1 : 0]);
-            await tester.pumpAndSettle();
+            await tester.pump();
             if (explicit) {
               check(
                 container.read(sessionChatThreadTargetProvider),
@@ -619,7 +541,7 @@ void main() {
                   groupParticipants.take(2).toList(),
                 ),
               );
-          final container = ProviderContainer(
+          final container = ProviderContainer.test(
             overrides: [
               ..._sharedOverrides(
                 isKeeper: isKeeper,
@@ -636,43 +558,37 @@ void main() {
                     dateCreated: DateTime(2024),
                   ),
                 ),
-              ).cast(),
+              ),
               sessionParticipantsProvider.overrideWith(
                 (ref) => ref.watch(participantsProvider),
               ),
             ],
           );
-          addTearDown(container.dispose);
-          Widget host({required bool open}) => UncontrolledProviderScope(
-            container: container,
-            child: MaterialApp(
-              home: SessionKeyboardShortcuts(
-                child: Scaffold(
-                  body: open
-                      ? const SessionChatPanel()
-                      : const SizedBox.shrink(),
-                ),
+          Future<void> pumpChat({required bool open}) => tester.pumpTotemWidget(
+            providerContainer: container,
+            home: SessionKeyboardShortcuts(
+              child: Scaffold(
+                body: open ? const SessionChatPanel() : const SizedBox.shrink(),
               ),
             ),
           );
 
-          await tester.pumpWidget(host(open: true));
-          await tester.pumpAndSettle();
+          await pumpChat(open: true);
+          await _pumpChatPostFrameWork(tester);
           check(
             container.read(sessionChatThreadTargetProvider),
           ).equals(recipient);
-          await tester.pumpWidget(host(open: false));
-          await tester.pumpAndSettle();
+          await pumpChat(open: false);
+          await tester.pump();
           container
               .read(participantsProvider.notifier)
               .add(groupParticipants[2]);
           await tester.pump();
-          await tester.pumpWidget(host(open: true));
-          await tester.pumpAndSettle();
+          await pumpChat(open: true);
+          await _pumpChatPostFrameWork(tester);
           check(container.read(sessionChatThreadTargetProvider)).isNull();
           check(tester.widgetList(find.text('Everyone'))).isNotEmpty();
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
+          await unmountTestWidget(tester);
         },
       );
 
@@ -719,7 +635,7 @@ void main() {
           container
               .read(participantsProvider.notifier)
               .add(groupParticipants[2]);
-          await tester.pumpAndSettle();
+          await tester.pump();
           check(
             container.read(sessionChatThreadTargetProvider),
           ).equals(recipient);
@@ -767,7 +683,7 @@ void main() {
           container
               .read(participantsProvider.notifier)
               .add(testParticipant('fourth', name: 'Fourth'));
-          await tester.pumpAndSettle();
+          await tester.pump();
           check(
             container.read(sessionChatThreadTargetProvider),
           ).equals(recipient);
@@ -777,13 +693,6 @@ void main() {
     }
 
     testWidgets('keeps the composer above the keyboard', (tester) async {
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1;
-      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetViewInsets);
-
       await pumpChatSheet(
         tester,
         isKeeper: true,
@@ -791,7 +700,13 @@ void main() {
         session: session,
         authState: AuthState.unauthenticated(),
         useScaffold: false,
+        screenSize: const Size(400, 800),
       );
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: 300 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pump();
 
       check(
         tester.getBottomLeft(find.byType(MessageInputBar)).dy <= 500,
@@ -818,16 +733,15 @@ void main() {
     testWidgets('shows messages sent by the user and received from others', (
       tester,
     ) async {
-      final mine = SessionChatMessage(
+      final mine = testSessionMessage(
         id: 'msg-1',
         sender: true,
         message: 'My message',
         timestamp: DateTime(2024, 1, 1, 10, 25).millisecondsSinceEpoch,
         participant: testParticipant('me@example.com', isLocal: true),
       );
-      final other = SessionChatMessage(
+      final other = testSessionMessage(
         id: 'msg-2',
-        sender: false,
         message: 'Their message',
         timestamp: DateTime(2024, 1, 1, 10, 34).millisecondsSinceEpoch,
         participant: testParticipant('keeper-1', name: 'Heather'),
@@ -838,14 +752,10 @@ void main() {
         isKeeper: true,
         messages: [mine, other],
         session: session,
-        authState: AuthState.authenticated(
-          user: UserSchema(
-            email: 'me@example.com',
-            name: const Omittable('Me'),
-            profileAvatarType: ProfileAvatarTypeEnum.td,
-            circleCount: 0,
-            dateCreated: DateTime(2024),
-          ),
+        authState: testAuthenticatedState(
+          slug: null,
+          email: 'me@example.com',
+          name: 'Me',
         ),
       );
 
@@ -857,13 +767,13 @@ void main() {
     testWidgets('hides private messages while viewing Everyone', (
       tester,
     ) async {
-      const group = SessionChatMessage(
+      final group = testSessionMessage(
         id: 'group-1',
         sender: true,
         message: 'Welcome everyone',
         timestamp: 1,
       );
-      final private = SessionChatMessage(
+      final private = testSessionMessage(
         id: 'dm-1',
         sender: true,
         message: 'Secret for Lucas',
@@ -878,15 +788,10 @@ void main() {
         messages: [group, private],
         session: session,
         participants: groupParticipants,
-        authState: AuthState.authenticated(
-          user: UserSchema(
-            email: 'keeper@example.com',
-            slug: const Omittable('keeper-1'),
-            name: const Omittable('Heather'),
-            profileAvatarType: ProfileAvatarTypeEnum.td,
-            circleCount: 0,
-            dateCreated: DateTime(2024),
-          ),
+        authState: testAuthenticatedState(
+          slug: 'keeper-1',
+          email: 'keeper@example.com',
+          name: 'Heather',
         ),
       );
 
@@ -928,16 +833,13 @@ void main() {
     testWidgets(
       'participant can privately message the Keeper on a narrow phone',
       (tester) async {
-        tester.view.physicalSize = const Size(320, 640);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
         await pumpChatSheet(
           tester,
           isKeeper: false,
           messages: const [],
           session: session,
           participants: groupParticipants,
+          screenSize: const Size(320, 640),
           authState: AuthState.authenticated(
             user: UserSchema(
               email: 'lucas@example.com',
@@ -956,7 +858,7 @@ void main() {
         check(find.byType(MessageInputBar).evaluate()).isEmpty();
 
         await tester.tap(find.text('Message Keeper privately'));
-        await tester.pumpAndSettle();
+        await _pumpChatPostFrameWork(tester);
 
         check(find.byType(MessageInputBar).evaluate()).length.equals(1);
         check(
@@ -979,7 +881,7 @@ void main() {
         ).called(1);
 
         await tester.tap(find.text('View Everyone messages'));
-        await tester.pumpAndSettle();
+        await _pumpChatPostFrameWork(tester);
 
         check(find.byType(MessageInputBar).evaluate()).isEmpty();
         check(
@@ -994,9 +896,8 @@ void main() {
     ) async {
       final messages = List.generate(
         20,
-        (index) => SessionChatMessage(
+        (index) => testSessionMessage(
           id: 'msg-$index',
-          sender: false,
           message: 'Message $index',
           timestamp: index,
           participant: testParticipant('user-$index', name: 'User $index'),
@@ -1026,9 +927,8 @@ void main() {
 
       final updatedMessages = [
         ...messages,
-        SessionChatMessage(
+        testSessionMessage(
           id: 'msg-20',
-          sender: false,
           message: 'Newest message',
           timestamp: 20,
           participant: testParticipant('user-20', name: 'User 20'),
@@ -1039,7 +939,6 @@ void main() {
           .read(harness.messagesProvider.notifier)
           .set(updatedMessages);
       await tester.pump();
-      await tester.pumpAndSettle();
 
       check(controller.position.pixels).equals(0);
     });
@@ -1049,9 +948,8 @@ void main() {
     ) async {
       final messages = List.generate(
         20,
-        (index) => SessionChatMessage(
+        (index) => testSessionMessage(
           id: 'near-bottom-$index',
-          sender: false,
           message: 'Message $index',
           timestamp: index,
           participant: testParticipant('user-$index', name: 'User $index'),
@@ -1074,15 +972,14 @@ void main() {
 
       harness.container.read(harness.messagesProvider.notifier).set([
         ...messages,
-        SessionChatMessage(
+        testSessionMessage(
           id: 'near-bottom-new',
-          sender: false,
           message: 'Newest message',
           timestamp: 20,
           participant: testParticipant('user-20', name: 'User 20'),
         ),
       ]);
-      await tester.pumpAndSettle();
+      await _pumpChatPostFrameWork(tester);
 
       check(
         controller.position.pixels,
@@ -1092,18 +989,12 @@ void main() {
     testWidgets('long messages scroll clear of the hint and the thread chip', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(420, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
       final body = List.filled(
         30,
         'A full line of a long session message.',
       ).join('\n');
-      final message = SessionChatMessage(
+      final message = testSessionMessage(
         id: 'long-1',
-        sender: false,
         message: body,
         timestamp: DateTime(2024, 1, 1, 10, 45).millisecondsSinceEpoch,
         participant: testParticipant('keeper-1', name: 'Heather'),
@@ -1116,6 +1007,7 @@ void main() {
         messages: [message],
         session: session,
         participants: groupParticipants,
+        screenSize: const Size(420, 640),
         authState: AuthState.authenticated(
           user: UserSchema(
             email: 'lucas@example.com',
@@ -1129,7 +1021,7 @@ void main() {
       );
 
       await tester.tap(find.text('Message Keeper privately'));
-      await tester.pumpAndSettle();
+      await _pumpChatPostFrameWork(tester);
 
       final scrollView = tester.widget<CustomScrollView>(
         find.byType(CustomScrollView),
@@ -1263,7 +1155,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Dropped message');
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('message-input-send')));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       // A rejected send must not silently swallow what the user typed.
       check(find.text('Dropped message').evaluate()).length.equals(1);
@@ -1330,17 +1222,13 @@ void main() {
     testWidgets('scrolls to and messages a recipient in a long list', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(400, 500);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
       await pumpChatSheet(
         tester,
         isKeeper: true,
         messages: const [],
         session: session,
         authState: AuthState.unauthenticated(),
+        screenSize: const Size(400, 500),
         participants: List.generate(
           50,
           (index) =>
@@ -1378,34 +1266,22 @@ void main() {
     testWidgets('Back dismisses the chat drawer and completes only its route', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(900, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
       var routeCompleted = false;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: _sharedOverrides(
-            isKeeper: true,
-            messages: const [],
-            session: session,
-            authState: AuthState.unauthenticated(),
-          ).cast(),
-          child: MaterialApp(
-            home: Builder(
-              builder: (context) {
-                return Scaffold(
-                  body: TextButton(
-                    onPressed: () => unawaited(
-                      showSessionChat(
-                        context,
-                      ).then((_) => routeCompleted = true),
-                    ),
-                    child: const Text('Open'),
-                  ),
-                );
-              },
+      await tester.pumpTotemWidget(
+        screenSize: const Size(900, 900),
+        overrides: _sharedOverrides(
+          isKeeper: true,
+          messages: const [],
+          session: session,
+          authState: AuthState.unauthenticated(),
+        ),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => unawaited(
+                showSessionChat(context).then((_) => routeCompleted = true),
+              ),
+              child: const Text('Open'),
             ),
           ),
         ),
@@ -1422,8 +1298,7 @@ void main() {
       check(routeCompleted).isTrue();
       check(find.byType(TextField).evaluate()).isEmpty();
       check(find.text('Open').hitTestable().evaluate()).length.equals(1);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
+      await unmountTestWidget(tester);
     });
 
     testWidgets('typing in the composer disables session shortcuts', (
@@ -1439,7 +1314,7 @@ void main() {
         );
 
         await tester.tap(find.byType(TextField));
-        await tester.pumpAndSettle();
+        await tester.pump();
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
         await tester.pump();

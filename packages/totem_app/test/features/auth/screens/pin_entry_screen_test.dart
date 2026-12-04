@@ -10,6 +10,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:pinput/pinput.dart';
 
+import '../controllers/auth_test_support.dart';
 import 'auth_screen_test_support.dart';
 
 void main() {
@@ -17,7 +18,7 @@ void main() {
 
   testWidgets('rejects an incomplete PIN without verifying', (tester) async {
     final auth = TestMobileAuthController();
-    final router = await pumpAuthScreen(
+    await pumpAuthScreen(
       tester,
       screen: const PinEntryScreen(email: 'person@example.com'),
       initialPath: RouteNames.pinEntry,
@@ -32,8 +33,6 @@ void main() {
     await tester.pump();
 
     check(auth.verifyPinCalls).equals(0);
-
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('leaves post-verification navigation to the router', (
@@ -66,7 +65,6 @@ void main() {
     verification.complete();
     await tester.pump();
     check(router.state.uri.path).equals(RouteNames.pinEntry);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('shows a failed verification as a retryable attempt', (
@@ -74,7 +72,7 @@ void main() {
   ) async {
     final auth = TestMobileAuthController()
       ..onVerifyPin = (_) async => throw StateError('invalid');
-    final router = await pumpAuthScreen(
+    await pumpAuthScreen(
       tester,
       screen: const PinEntryScreen(email: 'person@example.com'),
       initialPath: RouteNames.pinEntry,
@@ -95,6 +93,5 @@ void main() {
     check(
       tester.widgetList(find.textContaining('Attempts: 1 of 3')),
     ).length.equals(1);
-    await disposeAuthScreenTest(tester, router);
   });
 }

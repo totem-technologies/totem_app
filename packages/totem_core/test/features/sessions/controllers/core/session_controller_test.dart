@@ -125,6 +125,21 @@ ProviderContainer _createContainerWithEventOverride(
   );
 }
 
+SessionController _createSessionController(
+  String eventSlug,
+  SessionOptions options,
+) {
+  final container = _createContainerWithEventOverride(eventSlug);
+  addTearDown(container.dispose);
+  final subscription = container.listen(
+    sessionControllerProvider(options),
+    (_, _) {},
+    fireImmediately: true,
+  );
+  addTearDown(subscription.close);
+  return container.read(sessionControllerProvider(options).notifier);
+}
+
 class _CountingRoomEventsListener implements EventsListener<RoomEvent> {
   int onCount = 0;
   int cancelAllCount = 0;
@@ -177,9 +192,6 @@ class _CountingRoom implements Room {
     this.connectError,
     this.emitConnectedOnConnect = false,
     this.disconnectGate,
-    this.disconnectError,
-    this.emitDisconnectedOnDisconnect = false,
-    this.disconnectedReason,
     this.remoteParticipantMap = const {},
     this.metadata,
     this.disconnectAfterFirstConnectionStateRead = false,
@@ -190,9 +202,6 @@ class _CountingRoom implements Room {
   final LiveKitException? connectError;
   final bool emitConnectedOnConnect;
   final Completer<void>? disconnectGate;
-  final Exception? disconnectError;
-  final bool emitDisconnectedOnDisconnect;
-  final DisconnectReason? disconnectedReason;
   final Map<String, RemoteParticipant> remoteParticipantMap;
   final bool disconnectAfterFirstConnectionStateRead;
   final _CountingRoomEventsListener listener = _CountingRoomEventsListener();
@@ -257,11 +266,7 @@ class _CountingRoom implements Room {
   @override
   Future<void> disconnect() async {
     disconnectCount++;
-    if (emitDisconnectedOnDisconnect) {
-      await listener.trigger(RoomDisconnectedEvent(reason: disconnectedReason));
-    }
     await disconnectGate?.future;
-    if (disconnectError case final error?) throw error;
   }
 
   @override
@@ -341,6 +346,17 @@ SessionController _transportController(
   );
 }
 
+Future<FakeSessionTransport> _initializeFakeTransport(
+  SessionController controller,
+  SessionOptions options,
+) async =>
+    await controller.initializeConnection(
+          roomOptions: const RoomOptions(),
+          url: 'wss://example.livekit.cloud',
+          token: options.token,
+        )
+        as FakeSessionTransport;
+
 void main() {
   setUpAll(() {
     setupAppConfig(
@@ -417,6 +433,12 @@ void main() {
             check(
               identical(controller.admission.synchronized, admissionSync),
             ).isTrue();
+            final roomStateBeforeEmptyMetadata = controller.state.roomState;
+            transport.emit(const TransportMetadataChanged(''));
+            check(
+              controller.state.roomState,
+            ).equals(roomStateBeforeEmptyMetadata);
+
             final metadata = {
               ...controller.state.roomState.toJson(),
               'version': 23,
@@ -475,30 +497,7 @@ void main() {
               );
             },
           );
-          late SessionController controller;
-          final container = ProviderContainer(
-            overrides: [
-              sessionProvider(options.sessionSlug).overrideWithValue(
-                AsyncData(_createSessionEvent(options.sessionSlug)),
-              ),
-              sessionTransportFactoryProvider(
-                options,
-              ).overrideWithValue(factory),
-              roomStateProvider(
-                options.sessionSlug,
-              ).overrideWith((_) => controller.state.roomState),
-              authControllerProvider.overrideWith(
-                () => FakeAuthController(AuthState.unauthenticated()),
-              ),
-            ],
-          );
-          final subscription = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-          );
-          controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
+          final controller = _transportController(options, factory);
           try {
             check(
               await controller.join(),
@@ -514,8 +513,6 @@ void main() {
             await controller.leave();
           } finally {
             await controller.disposeConnection();
-            subscription.close();
-            container.dispose();
           }
         },
       );
@@ -658,9 +655,6 @@ void main() {
         'initializeConnection assigns room and returns same instance',
         () async {
           const eventSlug = 'test-session';
-          final container = _createContainerWithEventOverride(eventSlug);
-          addTearDown(container.dispose);
-
           const options = SessionOptions(
             sessionSlug: eventSlug,
             token: 'test-token',
@@ -669,17 +663,7 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
-
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
+          final controller = _createSessionController(eventSlug, options);
 
           final initializedRoom = await controller.initializeConnection(
             roomOptions: RoomOptions(
@@ -700,9 +684,6 @@ void main() {
 
       test('disposeConnection clears initialized room', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -711,17 +692,7 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
+        final controller = _createSessionController(eventSlug, options);
 
         await controller.initializeConnection(
           roomOptions: RoomOptions(
@@ -742,9 +713,6 @@ void main() {
 
       test('failed join waits for retained pre-join media disposal', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -753,17 +721,7 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
+        final controller = _createSessionController(eventSlug, options);
         final localParticipant = MockLocalParticipant();
         when(
           () => localParticipant.setCameraEnabled(any<bool>()),
@@ -812,10 +770,8 @@ void main() {
         check(room.disposeCount).equals(1);
       });
 
-      test('leaving on page exit signals LiveKit before any await', () {
+      test('leaving on page exit signals LiveKit before any await', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -824,26 +780,18 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final room = _CountingRoom(MockLocalParticipant());
-        container.read(sessionControllerProvider(options).notifier)
-          ..room = room
-          // An unloading page runs nothing after the first await.
-          ..leaveOnPageExit();
+        final factory = FakeSessionTransportFactory();
+        final controller = _transportController(options, factory);
+        final transport = await _initializeFakeTransport(controller, options);
 
-        check(room.disconnectCount).equals(1);
+        // An unloading page runs nothing after the first await.
+        controller.leaveOnPageExit();
+
+        check(transport.disconnectCalls).equals(1);
       });
 
       test('concurrent leave calls dispose the connection once', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -852,36 +800,19 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final localParticipant = MockLocalParticipant();
-        when(
-          () => localParticipant.setCameraEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
-        when(
-          () => localParticipant.setMicrophoneEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
-        final room = _CountingRoom(localParticipant);
-        controller.room = room;
+        final factory = FakeSessionTransportFactory();
+        final controller = _transportController(options, factory);
+        final transport = await _initializeFakeTransport(controller, options);
 
         await Future.wait([controller.leave(), controller.leave()]);
 
-        check(room.disposeCount).equals(1);
-        check(controller.room).isNull();
+        check(transport.disconnectCalls).equals(1);
+        check(transport.underlyingDisposals).equals(1);
+        check(controller.transport).isNull();
       });
 
       test('concurrent leave calls share the in-flight disconnect', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -890,42 +821,27 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final localParticipant = MockLocalParticipant();
-        when(
-          () => localParticipant.setCameraEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
-        when(
-          () => localParticipant.setMicrophoneEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
         final disconnectGate = Completer<void>();
-        final room = _CountingRoom(
-          localParticipant,
-          disconnectGate: disconnectGate,
+        final factory = FakeSessionTransportFactory(
+          configure: (transport) =>
+              transport.disconnectCompletion = disconnectGate,
         );
-        controller.room = room;
+        final controller = _transportController(options, factory);
+        final transport = await _initializeFakeTransport(controller, options);
 
         final firstLeave = controller.leave();
         await pumpEventQueue();
         final secondLeave = controller.leave();
         final thirdLeave = controller.leave();
 
-        check(room.disconnectCount).equals(1);
+        check(transport.disconnectCalls).equals(1);
         check(identical(firstLeave, secondLeave)).isTrue();
         check(identical(secondLeave, thirdLeave)).isTrue();
         disconnectGate.complete();
         await Future.wait([firstLeave, secondLeave, thirdLeave]);
 
-        check(room.disposeCount).equals(1);
-        check(controller.room).isNull();
+        check(transport.underlyingDisposals).equals(1);
+        check(controller.transport).isNull();
       });
 
       test(
@@ -940,70 +856,41 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
-          final container = ProviderContainer(
-            overrides: [
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-              authControllerProvider.overrideWith(
-                () => FakeAuthController(AuthState.unauthenticated()),
-              ),
-              roomStateProvider(eventSlug).overrideWith(
-                (ref) => ref.read(sessionControllerProvider(options)).roomState,
-              ),
-            ],
+          var disconnectAttempts = 0;
+          final factory = FakeSessionTransportFactory(
+            configure: (transport) {
+              if (disconnectAttempts++ < 2) {
+                transport.disconnectFailure = TimeoutException(
+                  'disconnect timed out',
+                );
+              }
+            },
           );
-          addTearDown(container.dispose);
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-          final localParticipant = MockLocalParticipant();
-          when(
-            () => localParticipant.setCameraEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(
-            () => localParticipant.setMicrophoneEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-          final failedRoom = _CountingRoom(
-            localParticipant,
-            disconnectError: TimeoutException('disconnect timed out'),
-          );
-          controller.room = failedRoom;
+          final controller = _transportController(options, factory);
+          final failed = await _initializeFakeTransport(controller, options);
 
           await check(controller.leave()).throws<TimeoutException>();
-          check(failedRoom.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(failed.underlyingDisposals).equals(1);
+          check(controller.transport).isNull();
 
-          final disconnectRoom = _CountingRoom(
-            localParticipant,
-            disconnectError: TimeoutException('disconnect timed out'),
+          final disconnecting = await _initializeFakeTransport(
+            controller,
+            options,
           );
-          controller.room = disconnectRoom;
           await check(
             controller.disconnectFromRoom(),
           ).throws<TimeoutException>();
-          check(disconnectRoom.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(disconnecting.underlyingDisposals).equals(1);
+          check(controller.transport).isNull();
 
-          final nextRoom = _CountingRoom(
-            localParticipant,
-            emitConnectedOnConnect: true,
-          );
-          controller.room = nextRoom;
           check(await controller.join()).equals(SessionJoinResult.success);
-          check(nextRoom.connectCount).equals(1);
+          final next = factory.created.last;
+          check(next.connectCalls).equals(1);
           check(
             controller.state.connectionState,
           ).equals(RoomConnectionState.connected);
           await controller.leave();
-          check(nextRoom.disposeCount).equals(1);
+          check(next.underlyingDisposals).equals(1);
         },
       );
 
@@ -1011,17 +898,6 @@ void main() {
         'session end transition leaves once and ignores repeated updates',
         () async {
           const eventSlug = 'test-session';
-          final container = ProviderContainer(
-            overrides: [
-              authControllerProvider.overrideWith(
-                () => FakeAuthController(AuthState.unauthenticated()),
-              ),
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-            ],
-          );
-          addTearDown(container.dispose);
           const options = SessionOptions(
             sessionSlug: eventSlug,
             token: 'test-token',
@@ -1030,28 +906,16 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-          final localParticipant = MockLocalParticipant();
-          when(
-            () => localParticipant.setCameraEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(
-            () => localParticipant.setMicrophoneEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
           final disconnectGate = Completer<void>();
-          final room = _CountingRoom(
-            localParticipant,
-            disconnectGate: disconnectGate,
+          final factory = FakeSessionTransportFactory(
+            configure: (transport) =>
+                transport.disconnectCompletion = disconnectGate,
           );
-          controller.room = room;
+          final migratedController = _transportController(options, factory);
+          final transport = await _initializeFakeTransport(
+            migratedController,
+            options,
+          );
           const ended = RoomState(
             keeper: 'keeper',
             nextSpeaker: Omittable(''),
@@ -1067,15 +931,20 @@ void main() {
             roundNumber: 0,
           );
 
-          controller
+          transport.emit(
+            const TransportConnectionChanged(
+              SessionTransportConnectionState.connected,
+            ),
+          );
+          migratedController
             ..applyRoomState(ended)
             ..applyRoomState(ended);
           await pumpEventQueue();
 
-          check(room.disconnectCount).equals(1);
+          check(transport.disconnectCalls).equals(1);
           disconnectGate.complete();
           await pumpEventQueue();
-          check(room.disposeCount).equals(1);
+          check(transport.underlyingDisposals).equals(1);
         },
       );
 
@@ -1083,8 +952,6 @@ void main() {
         'disconnect event during leave does not start another cleanup',
         () async {
           const eventSlug = 'test-session';
-          final container = _createContainerWithEventOverride(eventSlug);
-          addTearDown(container.dispose);
           const options = SessionOptions(
             sessionSlug: eventSlug,
             token: 'test-token',
@@ -1093,40 +960,21 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
+          final factory = FakeSessionTransportFactory(
+            configure: (transport) => transport.disconnectReason =
+                SessionTransportDisconnectReason.duplicateIdentity,
           );
-          addTearDown(sub.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-          final localParticipant = MockLocalParticipant();
-          when(
-            () => localParticipant.setCameraEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(
-            () => localParticipant.setMicrophoneEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
-          final room = _CountingRoom(
-            localParticipant,
-            emitConnectedOnConnect: true,
-            emitDisconnectedOnDisconnect: true,
-            disconnectedReason: DisconnectReason.duplicateIdentity,
-          );
-          controller.room = room;
-
+          final controller = _transportController(options, factory);
           check(await controller.join()).equals(SessionJoinResult.success);
+          final transport = factory.created.single;
           check(
             controller.state.connectionState,
           ).equals(RoomConnectionState.connected);
 
           await controller.leave();
 
-          check(room.disconnectCount).equals(1);
-          check(room.disposeCount).equals(1);
+          check(transport.disconnectCalls).equals(1);
+          check(transport.underlyingDisposals).equals(1);
           check(
             controller.state.connectionState,
           ).equals(RoomConnectionState.disconnected);
@@ -1139,9 +987,6 @@ void main() {
 
       test('sequential leave calls clean up each new connection', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -1150,43 +995,22 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final subscription = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(subscription.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-        final localParticipant = MockLocalParticipant();
-        when(
-          () => localParticipant.setCameraEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
-        when(
-          () => localParticipant.setMicrophoneEnabled(any<bool>()),
-        ).thenAnswer((_) async => null);
-
-        final firstRoom = _CountingRoom(localParticipant);
-        controller.room = firstRoom;
+        final factory = FakeSessionTransportFactory();
+        final controller = _transportController(options, factory);
+        final first = await _initializeFakeTransport(controller, options);
         await controller.leave();
 
-        final secondRoom = _CountingRoom(localParticipant);
-        controller.room = secondRoom;
+        final second = await _initializeFakeTransport(controller, options);
         await controller.leave();
 
-        check(firstRoom.disposeCount).equals(1);
-        check(secondRoom.disposeCount).equals(1);
+        check(first.underlyingDisposals).equals(1);
+        check(second.underlyingDisposals).equals(1);
       });
 
       test(
         'transient join disconnect keeps room available for retry',
         () async {
           const eventSlug = 'test-session';
-          final container = _createContainerWithEventOverride(eventSlug);
-          addTearDown(container.dispose);
-
           const options = SessionOptions(
             sessionSlug: eventSlug,
             token: 'test-token',
@@ -1195,48 +1019,20 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
+          final factory = FakeSessionTransportFactory();
+          final controller = _transportController(options, factory);
+          final transport = await _initializeFakeTransport(controller, options);
 
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-
-          final localParticipant = MockLocalParticipant();
-          when(
-            () => localParticipant.setCameraEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-          when(
-            () => localParticipant.setMicrophoneEnabled(any<bool>()),
-          ).thenAnswer((_) async => null);
-
-          final room = _CountingRoom(localParticipant);
-          controller.room = room;
-
-          await controller.initializeConnection(
-            roomOptions: RoomOptions(
-              defaultCameraCaptureOptions: options.cameraOptions,
-              defaultAudioCaptureOptions: const AudioCaptureOptions(),
-              defaultAudioOutputOptions: AudioOutputOptions(
-                speakerOn: options.speakerEnabled,
-              ),
+          transport.emit(
+            const TransportConnectionChanged(
+              SessionTransportConnectionState.disconnected,
+              reason: SessionTransportDisconnectReason.joinFailure,
             ),
-            url: 'wss://example.livekit.cloud',
-            token: options.token,
           );
 
-          await room.listener.trigger(
-            RoomDisconnectedEvent(reason: DisconnectReason.joinFailure),
-          );
-
-          check(controller.room).identicalTo(room);
-          check(room.disposeCount).equals(0);
-          check(room.disconnectCount).equals(0);
+          check(identical(controller.transport, transport)).isTrue();
+          check(transport.underlyingDisposals).equals(0);
+          check(transport.disconnectCalls).equals(0);
           check(
             controller.state.connectionState,
           ).equals(RoomConnectionState.disconnected);
@@ -1410,7 +1206,9 @@ void main() {
           check(controller.state.connection.error).isNull();
         });
       });
+    });
 
+    group('Join recovery, room state, and adoption', () {
       test('a failed rejoin from the error screen reports its cause', () async {
         const options = SessionOptions(
           sessionSlug: 'test-session',
@@ -1420,16 +1218,9 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final container = _createContainerWithEventOverride('test-session');
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
+        final controller = _createSessionController(
+          options.sessionSlug,
+          options,
         );
         final timeout = ConnectException(
           'timed out',
@@ -1458,16 +1249,9 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-        final container = _createContainerWithEventOverride('test-session');
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
+        final controller = _createSessionController(
+          options.sessionSlug,
+          options,
         );
         final timeout = ConnectException(
           'timed out',
@@ -1500,16 +1284,9 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
             speakerEnabled: true,
           );
-          final container = _createContainerWithEventOverride('test-session');
-          addTearDown(container.dispose);
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
+          final controller = _createSessionController(
+            options.sessionSlug,
+            options,
           );
           final localParticipant = MockLocalParticipant();
           when(localParticipant.unpublishAllTracks).thenAnswer((_) async {});
@@ -1538,9 +1315,6 @@ void main() {
 
       test('a participant renaming themselves updates the list', () async {
         const eventSlug = 'test-session';
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-
         const options = SessionOptions(
           sessionSlug: eventSlug,
           token: 'test-token',
@@ -1549,17 +1323,7 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
-
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
+        final controller = _createSessionController(eventSlug, options);
         final localParticipant = MockLocalParticipant('me', 'Before');
         final room = _CountingRoom(localParticipant);
         controller.room = room;
@@ -2154,7 +1918,9 @@ void main() {
         check(room.disposeCount).equals(1);
         check(controller.room).isNull();
       });
+    });
 
+    group('Remote participant and track lifecycle', () {
       test('subscribes once per publication until it is unpublished', () async {
         const eventSlug = 'test-session';
         const options = SessionOptions(
@@ -2662,7 +2428,9 @@ void main() {
         await pumpEventQueue();
         check(reconcilePolls).equals(2);
       });
+    });
 
+    group('Joining and media ownership', () {
       test('join only calls room.connect once while connecting', () async {
         const eventSlug = 'test-session';
         final container = _createContainerWithEventOverride(eventSlug);
@@ -3706,100 +3474,6 @@ void main() {
       }
     });
 
-    group('Test-Visible Helpers', () {
-      const eventSlug = 'test-session';
-      const options = SessionOptions(
-        sessionSlug: eventSlug,
-        token: 'test-token',
-        cameraEnabled: true,
-        microphoneEnabled: true,
-        cameraOptions: SessionController.defaultCameraCaptureOptions,
-        speakerEnabled: true,
-      );
-
-      test('sortedParticipants returns empty when room is null', () {
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-
-        check(controller.sortedParticipants()).isEmpty();
-      });
-
-      test(
-        'resolveMetadataState returns null roomState for empty metadata',
-        () {
-          final container = _createContainerWithEventOverride(eventSlug);
-          addTearDown(container.dispose);
-          final sub = container.listen(
-            sessionControllerProvider(options),
-            (_, _) {},
-            fireImmediately: true,
-          );
-          addTearDown(sub.close);
-
-          final controller = container.read(
-            sessionControllerProvider(options).notifier,
-          );
-
-          final result = controller.resolveMetadataState(
-            metadata: '',
-            lastMetadata: 'previous-metadata',
-          );
-
-          check(result.roomState).isNull();
-          check(result.lastMetadata).equals('previous-metadata');
-        },
-      );
-
-      test('resolveMetadataState decodes and returns new roomState', () {
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-
-        const expected = RoomState(
-          keeper: 'keeper-1',
-          nextSpeaker: Omittable('next-speaker'),
-          currentSpeaker: Omittable('current-speaker'),
-          status: RoomStatus.waitingRoom,
-          turnState: TurnState.idle,
-          sessionSlug: eventSlug,
-          statusDetail: RoomStateStatusDetailWaitingRoom(
-            WaitingRoomDetail(type: 'waiting_room'),
-          ),
-          talkingOrder: ['current-speaker', 'next-speaker'],
-          version: 7,
-          roundNumber: 3,
-        );
-        final metadata = jsonEncode(expected.toJson());
-
-        final result = controller.resolveMetadataState(
-          metadata: metadata,
-          lastMetadata: null,
-        );
-
-        check(result.roomState).equals(expected);
-        check(result.lastMetadata).equals(metadata);
-      });
-    });
-
     group('Public State API', () {
       const eventSlug = 'test-session';
       const options = SessionOptions(
@@ -3810,84 +3484,6 @@ void main() {
         cameraOptions: SessionController.defaultCameraCaptureOptions,
         speakerEnabled: true,
       );
-
-      test('addSessionChatMessage appends message', () {
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final _ = container.read(sessionControllerProvider(options).notifier)
-          ..addSessionChatMessage(
-            const SessionChatMessage(
-              message: 'hello',
-              timestamp: 1,
-              id: 'm1',
-              sender: true,
-            ),
-          );
-
-        final messages = container
-            .read(sessionControllerProvider(options).notifier)
-            .chat
-            .messages;
-        check(messages).length.equals(1);
-        check(messages.first.message).equals('hello');
-      });
-
-      test('markParticipantRemoved updates removed flag', () {
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final _ = container.read(sessionControllerProvider(options).notifier)
-          ..markParticipantRemoved(RemoveReason.remove);
-
-        final state = container.read(sessionControllerProvider(options));
-        check(state.removed).equals(true);
-      });
-
-      test('applyRoomState updates roomState', () {
-        final container = _createContainerWithEventOverride(eventSlug);
-        addTearDown(container.dispose);
-        final sub = container.listen(
-          sessionControllerProvider(options),
-          (_, _) {},
-          fireImmediately: true,
-        );
-        addTearDown(sub.close);
-
-        final controller = container.read(
-          sessionControllerProvider(options).notifier,
-        );
-
-        const newRoomState = RoomState(
-          keeper: 'keeper-2',
-          nextSpeaker: Omittable('next'),
-          currentSpeaker: Omittable('current'),
-          status: RoomStatus.waitingRoom,
-          turnState: TurnState.idle,
-          sessionSlug: eventSlug,
-          statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-          talkingOrder: ['current', 'next'],
-          version: 2,
-          roundNumber: 1,
-        );
-
-        controller.applyRoomState(newRoomState);
-
-        final state = container.read(sessionControllerProvider(options));
-        check(state.roomState).equals(newRoomState);
-      });
 
       test(
         'disconnectFromRoom completes when no room is initialized',

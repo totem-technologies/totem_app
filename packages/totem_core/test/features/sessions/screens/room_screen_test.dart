@@ -10,15 +10,18 @@ import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
+import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
+import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
@@ -42,11 +45,13 @@ import 'package:totem_core/shared/widgets/notifications.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
 import '../../../setup.dart';
+import '../../../support/widget_test_support.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
-import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../session_test_fixtures.dart';
+import '../transport/fake_session_transport.dart';
 
 class _PresentationPrompts extends SessionPromptsController {
   @override
@@ -56,58 +61,17 @@ class _PresentationPrompts extends SessionPromptsController {
   void setSaving(bool value) => state = state.copyWith(mutating: value);
 }
 
-MockLocalParticipant _buildMockParticipant(String id) {
-  final participant = MockLocalParticipant(id);
-  when(participant.isMicrophoneEnabled).thenAnswer((_) => false);
-  when(participant.isCameraEnabled).thenAnswer((_) => false);
-  when(() => participant.getTrackPublicationBySource(any())).thenReturn(null);
-  return participant;
-}
-
 SessionDetailSchema _createSessionEvent({
   required DateTime start,
   required int duration,
   String slug = 'test-session',
   bool ended = false,
-}) {
-  return SessionDetailSchema(
-    slug: slug,
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: duration,
-    start: start,
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: ended,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
+}) => testSessionEvent(
+  start: start,
+  duration: duration,
+  slug: slug,
+  ended: ended,
+);
 
 final _fallbackNow = DateTime(2024, 1, 1, 12);
 
@@ -135,36 +99,30 @@ Future<void> _pumpRoomScreen(
   required RoomStatus roomStatus,
 }) async {
   final session = FakeSessionController();
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(AuthState.unauthenticated()),
-        ),
-        currentSessionProvider.overrideWith((ref) => session),
-        currentSessionEventProvider.overrideWith((ref) => event),
-        resolveCurrentScreenProvider.overrideWith((ref) => RoomScreen.loading),
-        connectionStateProvider.overrideWith((ref) => connectionState),
-        roomStatusProvider.overrideWith((ref) => roomStatus),
-        getRecommendedSessionsProvider(limit: 1).overrideWith((ref) => []),
-        disconnectionReasonProvider.overrideWith((ref) => null),
-      ],
-      child: MaterialApp(
-        home: VideoSessionScreen(
-          sessionSlug: 'test-session',
-          loadingScreen: const SizedBox.shrink(),
-          now: tester.binding.clock.now,
-        ),
+  await tester.pumpTotemWidget(
+    overrides: [
+      authControllerProvider.overrideWith(
+        () => FakeAuthController(AuthState.unauthenticated()),
       ),
+      currentSessionProvider.overrideWith((ref) => session),
+      currentSessionEventProvider.overrideWith((ref) => event),
+      resolveCurrentScreenProvider.overrideWith((ref) => RoomScreen.loading),
+      connectionStateProvider.overrideWith((ref) => connectionState),
+      roomStatusProvider.overrideWith((ref) => roomStatus),
+      getRecommendedSessionsProvider(limit: 1).overrideWith((ref) => []),
+      disconnectionReasonProvider.overrideWith((ref) => null),
+    ],
+    home: VideoSessionScreen(
+      sessionSlug: 'test-session',
+      loadingScreen: const SizedBox.shrink(),
+      now: tester.binding.clock.now,
     ),
   );
   await tester.pump();
 }
 
-Future<void> _unmountRoomScreen(WidgetTester tester) async {
-  await tester.pumpWidget(const SizedBox.shrink());
-  await tester.pump();
-}
+Future<void> _unmountRoomScreen(WidgetTester tester) =>
+    unmountTestWidget(tester);
 
 Future<void> _pumpRoomScreenForResolvedScreen(
   WidgetTester tester, {
@@ -184,106 +142,86 @@ Future<void> _pumpRoomScreenForResolvedScreen(
   bool? sessionStartedAtAdmission,
   String? admissionPrompt,
   bool isCurrentUserKeeper = false,
-  List<Object?> extraOverrides = const [],
+  Set<String>? admittedIdentities,
+  List<Override> extraOverrides = const [],
+  Size? screenSize,
 }) async {
   final p1 = testParticipant('user-1');
   final p2 = testParticipant('user-2');
   final keeper = testParticipant('keeper-1');
 
-  final sessionState = SessionRoomState(
-    connection: const ConnectionState(
-      phase: SessionPhase.connected,
-      state: RoomConnectionState.connected,
-    ),
-    participants: ParticipantsState(participants: [p1, p2, keeper]),
-
-    turn: const SessionTurnState(
-      roomState: RoomState(
-        keeper: 'keeper-1',
-        nextSpeaker: Omittable('user-2'),
-        currentSpeaker: Omittable('user-1'),
-        status: RoomStatus.active,
-        turnState: TurnState.idle,
-        sessionSlug: 'test-session',
-        statusDetail: RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: [],
-        version: 1,
-        roundNumber: 1,
-      ),
-    ),
+  final sessionState = testSessionRoomState(
+    keeper: 'keeper-1',
+    currentSpeaker: 'user-1',
+    nextSpeaker: 'user-2',
+    participants: [p1, p2, keeper],
   );
 
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(AuthState.unauthenticated()),
+  await tester.pumpTotemWidget(
+    screenSize: screenSize,
+    overrides: [
+      ...sessionTestOverrides(
+        session: session,
+        state: sessionState,
+        authState: AuthState.unauthenticated(),
+        isKeeper: isCurrentUserKeeper,
+        admittedIdentities: admittedIdentities,
+      ),
+      currentSessionEventProvider.overrideWith((ref) => event),
+      resolveCurrentScreenProvider.overrideWith(
+        (ref) =>
+            roomScreenProvider == null ? screen : ref.watch(roomScreenProvider),
+      ),
+      connectionStateProvider.overrideWith(
+        (ref) => connectionProvider == null
+            ? connectionState
+            : ref.watch(connectionProvider),
+      ),
+      roomStatusProvider.overrideWith(
+        (ref) =>
+            statusProvider == null ? roomStatus : ref.watch(statusProvider),
+      ),
+      currentSessionPromptProvider.overrideWith((ref) => admissionPrompt),
+      sessionMessagesProvider.overrideWith((ref) => const []),
+      lastSessionMessageProvider.overrideWith((ref) => null),
+      userProfileProvider('user-1').overrideWith(
+        (ref) => PublicUserSchema(
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          dateCreated: DateTime(2024),
         ),
-        currentSessionProvider.overrideWith((ref) => session),
-        currentSessionStateProvider.overrideWithValue(sessionState),
-        currentSessionEventProvider.overrideWith((ref) => event),
-        resolveCurrentScreenProvider.overrideWith(
-          (ref) => roomScreenProvider == null
-              ? screen
-              : ref.watch(roomScreenProvider),
+      ),
+      userProfileProvider('user-2').overrideWith(
+        (ref) => PublicUserSchema(
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          dateCreated: DateTime(2024),
         ),
-        connectionStateProvider.overrideWith(
-          (ref) => connectionProvider == null
-              ? connectionState
-              : ref.watch(connectionProvider),
+      ),
+      userProfileProvider('keeper-1').overrideWith(
+        (ref) => PublicUserSchema(
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          dateCreated: DateTime(2024),
         ),
-        roomStatusProvider.overrideWith(
-          (ref) =>
-              statusProvider == null ? roomStatus : ref.watch(statusProvider),
-        ),
-        isCurrentUserKeeperProvider.overrideWith((ref) => isCurrentUserKeeper),
-        currentSessionPromptProvider.overrideWith((ref) => admissionPrompt),
-        sessionMessagesProvider.overrideWith((ref) => const []),
-        lastSessionMessageProvider.overrideWith((ref) => null),
-        userProfileProvider('user-1').overrideWith(
-          (ref) => PublicUserSchema(
-            profileAvatarType: ProfileAvatarTypeEnum.td,
-            dateCreated: DateTime(2024),
-          ),
-        ),
-        userProfileProvider('user-2').overrideWith(
-          (ref) => PublicUserSchema(
-            profileAvatarType: ProfileAvatarTypeEnum.td,
-            dateCreated: DateTime(2024),
-          ),
-        ),
-        userProfileProvider('keeper-1').overrideWith(
-          (ref) => PublicUserSchema(
-            profileAvatarType: ProfileAvatarTypeEnum.td,
-            dateCreated: DateTime(2024),
-          ),
-        ),
-        getRecommendedSessionsProvider(limit: 1).overrideWith((ref) => []),
-        disconnectionReasonProvider.overrideWith((ref) => disconnectReason),
-        ...extraOverrides.cast(),
-      ],
-      child: MaterialApp(
-        home: SizedBox(
-          height: 1920,
-          width: 1080,
-          child: VideoSessionScreen(
-            sessionSlug: 'test-session',
-            loadingScreen: const SizedBox(key: ValueKey('loading-screen')),
-            showAdmissionOrientation: showAdmissionOrientation,
-            admissionReady: admissionReady,
-            isReturningParticipant: isReturningParticipant,
-            sessionStartedAtAdmission: sessionStartedAtAdmission,
-            now: tester.binding.clock.now,
-          ),
-        ),
+      ),
+      getRecommendedSessionsProvider(limit: 1).overrideWith((ref) => []),
+      disconnectionReasonProvider.overrideWith((ref) => disconnectReason),
+      ...extraOverrides,
+    ],
+    home: SizedBox(
+      height: 1920,
+      width: 1080,
+      child: VideoSessionScreen(
+        sessionSlug: 'test-session',
+        loadingScreen: const SizedBox(key: ValueKey('loading-screen')),
+        showAdmissionOrientation: showAdmissionOrientation,
+        admissionReady: admissionReady,
+        isReturningParticipant: isReturningParticipant,
+        sessionStartedAtAdmission: sessionStartedAtAdmission,
+        now: tester.binding.clock.now,
       ),
     ),
   );
   await tester.pump();
-  addTearDown(() async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-  });
+  addTearDown(() => unmountTestWidget(tester));
 }
 
 class _MutableRoomScreenHarness {
@@ -443,8 +381,8 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
   bool hasKeeperDisconnected = false,
   bool mountSession = false,
   RoomScreen roomScreen = RoomScreen.loading,
-  List<Object?> extraOverrides = const [],
-  List<Object?>? nestedScopeOverrides,
+  List<Override> extraOverrides = const [],
+  List<Override>? nestedScopeOverrides,
   AsyncValueSetter<ProviderContainer>? beforeMount,
 }) async {
   final session = FakeSessionController();
@@ -469,7 +407,7 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
         () => _KeeperDisconnectedOverrideNotifier(hasKeeperDisconnected),
       );
 
-  final overrides = <Object?>[
+  final overrides = <Override>[
     authControllerProvider.overrideWith(
       () => FakeAuthController(
         AuthState.authenticated(
@@ -510,28 +448,18 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
     loadingScreen: const SizedBox.shrink(),
     now: tester.binding.clock.now,
   );
-  final child = MaterialApp(
-    // The app joins inside a ProviderScope below the navigator's overlay.
-    home: nestedScopeOverrides == null
-        ? sessionScreen
-        : ProviderScope(
-            overrides: nestedScopeOverrides.cast(),
-            child: sessionScreen,
-          ),
-  );
+  // The app joins inside a ProviderScope below the navigator's overlay.
+  final home = nestedScopeOverrides == null
+      ? sessionScreen
+      : ProviderScope(overrides: nestedScopeOverrides, child: sessionScreen);
 
   late final ProviderContainer container;
   if (beforeMount case final beforeMount?) {
-    container = ProviderContainer(overrides: overrides.cast());
-    addTearDown(container.dispose);
+    container = ProviderContainer.test(overrides: overrides);
     await beforeMount(container);
-    await tester.pumpWidget(
-      UncontrolledProviderScope(container: container, child: child),
-    );
+    await tester.pumpTotemWidget(providerContainer: container, home: home);
   } else {
-    await tester.pumpWidget(
-      ProviderScope(overrides: overrides.cast(), child: child),
-    );
+    await tester.pumpTotemWidget(overrides: overrides, home: home);
     container = ProviderScope.containerOf(
       tester.element(find.byType(VideoSessionScreen)),
       listen: false,
@@ -539,10 +467,7 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
   }
   await tester.pumpAndSettle();
   if (mountSession) {
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
+    addTearDown(() => unmountTestWidget(tester));
   }
 
   return _MutableRoomScreenHarness(
@@ -609,17 +534,12 @@ void main() {
     setUp(() {
       session = MockSessionController();
       devices = MockSessionDeviceController();
-      final localParticipant = _buildMockParticipant('user-1');
-
-      when(() => session.room).thenReturn(FakeRoom(localParticipant));
-      when(
-        () => localParticipant.setCameraEnabled(false),
-      ).thenAnswer((_) async => null);
-      when(
-        () => localParticipant.setMicrophoneEnabled(false),
-      ).thenAnswer((_) async => null);
+      session.mockTransport = FakeSessionTransport(
+        localMedia: session.mockLocalMedia,
+        roomMedia: session.mockRoomMedia,
+      )..localIdentity = 'user-1';
       when(() => session.devices).thenReturn(devices);
-      when(() => session.options).thenReturn(testSessionOptions);
+      when(() => session.options).thenReturn(testSessionOptions());
       when(() => devices.isCameraEnabled).thenReturn(false);
       when(() => devices.isMicrophoneEnabled).thenReturn(false);
       when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
@@ -1763,6 +1683,7 @@ void main() {
           roomScreenProvider: screenProvider,
           showAdmissionOrientation: true,
           admissionReady: true,
+          admittedIdentities: {'user-2'},
           admissionPrompt: 'What brought you here?',
         );
 
@@ -2587,10 +2508,12 @@ void main() {
         isCameraEnabled: false,
       );
 
-      final localParticipant = _buildMockParticipant('user-1');
-      when(() => session.room).thenReturn(FakeRoom(localParticipant));
+      session.mockTransport = FakeSessionTransport(
+        localMedia: session.mockLocalMedia,
+        roomMedia: session.mockRoomMedia,
+      )..localIdentity = 'user-1';
       when(() => session.devices).thenReturn(devices);
-      when(() => session.options).thenReturn(testSessionOptions);
+      when(() => session.options).thenReturn(testSessionOptions());
       when(() => devices.isCameraEnabled).thenReturn(false);
       when(() => devices.isMicrophoneEnabled).thenReturn(false);
       when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
@@ -2615,23 +2538,22 @@ void main() {
         session: session,
         event: _createSessionEventWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
+        screenSize: const Size(1280, 720),
         extraOverrides: [
           sessionDeviceControllerProvider(
             session,
           ).overrideWith(_TestSessionDeviceController.new),
+          mediaPermissionAdapterProvider.overrideWithValue(
+            FakeMediaPermissionAdapter(),
+          ),
+          platformInfoProvider.overrideWithValue(
+            const WebPlatform(browser: WebBrowser.chrome, os: HostOs.android),
+          ),
           mediaDevicesProvider.overrideWith((ref) => outputs.stream),
         ],
       );
-      const headphones = MediaDeviceInfo(
-        id: 'default',
-        label: 'Headphones',
-        kind: MediaDeviceKind.audioOutput,
-      );
-      const speakers = MediaDeviceInfo(
-        id: 'default',
-        label: 'Speakers',
-        kind: MediaDeviceKind.audioOutput,
-      );
+      final headphones = testMediaDevice(id: 'default', label: 'Headphones');
+      final speakers = testMediaDevice(id: 'default', label: 'Speakers');
       outputs.add([headphones]);
       await tester.pump();
       check(
@@ -2644,7 +2566,7 @@ void main() {
       check(
         tester.widgetList(find.text('Audio switched to another device')),
       ).length.equals(1);
-    }, skip: !kIsWeb);
+    });
 
     testWidgets(
       'shows a notification when a native route changes without a speaker state change',

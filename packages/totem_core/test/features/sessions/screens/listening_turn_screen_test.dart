@@ -1,15 +1,11 @@
-// ignore_for_file: comment_references
-
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
@@ -28,67 +24,19 @@ import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import '../../../support/widget_test_support.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
-import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
+import '../transport/fake_session_transport.dart';
 
-/// A minimal [SessionDetailSchema] for testing.
-SessionDetailSchema _createTestSession() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 6, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
-/// Creates a [MockRemoteParticipant] with [createListener] stubbed.
-ParticipantInfo _mockRemote(String id, String name) =>
-    testParticipant(id, name: name);
-
-List<ParticipantInfo> _buildParticipantsWithLocal(
-  MockLocalParticipant localParticipant,
-  int count,
-) {
+List<ParticipantInfo> _buildParticipantsWithLocal(int count) {
   final local = testParticipant(
-    localParticipant.identity,
-    name: localParticipant.name,
+    'user-1',
+    name: 'Local Participant',
     isLocal: true,
   );
   if (count <= 1) return [local];
@@ -97,7 +45,8 @@ List<ParticipantInfo> _buildParticipantsWithLocal(
     local,
     ...List.generate(
       count - 1,
-      (index) => _mockRemote('user-${index + 2}', 'User ${index + 2}'),
+      (index) =>
+          testParticipant('user-${index + 2}', name: 'User ${index + 2}'),
     ),
   ];
 }
@@ -110,41 +59,22 @@ SessionRoomState _buildState({
   String? nextSpeaker = 'user-2',
   List<String> talkingOrder = const [],
   List<ParticipantInfo>? participants,
-}) {
-  final defaultParticipants =
+}) => testSessionRoomState(
+  status: status,
+  turnState: turnState,
+  keeper: keeper,
+  currentSpeaker: currentSpeaker,
+  nextSpeaker: nextSpeaker,
+  talkingOrder: talkingOrder,
+  participants:
       participants ??
       [
-        _mockRemote('user-1', 'User One'),
-        _mockRemote('user-2', 'User Two'),
-        _mockRemote('speaker-1', 'Speaker One'),
-        _mockRemote('keeper-1', 'The Keeper'),
-      ];
-
-  return SessionRoomState(
-    connection: const ConnectionState(
-      phase: SessionPhase.connected,
-      state: RoomConnectionState.connected,
-    ),
-    participants: ParticipantsState(participants: defaultParticipants),
-
-    turn: SessionTurnState(
-      roomState: RoomState(
-        keeper: keeper,
-        nextSpeaker: Omittable(nextSpeaker ?? ''),
-        currentSpeaker: Omittable(currentSpeaker),
-        status: status,
-        turnState: turnState,
-        sessionSlug: 'test-session',
-        statusDetail: status == RoomStatus.waitingRoom
-            ? const RoomStateStatusDetailWaitingRoom(WaitingRoomDetail())
-            : const RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: talkingOrder,
-        version: 1,
-        roundNumber: 1,
-      ),
-    ),
-  );
-}
+        testParticipant('user-1', name: 'User One'),
+        testParticipant('user-2', name: 'User Two'),
+        testParticipant('speaker-1', name: 'Speaker One'),
+        testParticipant('keeper-1', name: 'The Keeper'),
+      ],
+);
 
 List<String> _participantGridIdentities(WidgetTester tester) {
   return tester
@@ -179,23 +109,17 @@ void main() {
   late MockSessionController session;
   late MockSessionDeviceController devices;
   late MockSessionMessagingController messaging;
-  late MockLocalParticipant localParticipant;
-  late FakeRoom room;
-
-  setUpAll(() {
-    registerFallbackValue(TrackSource.camera);
-  });
 
   setUp(() {
     session = MockSessionController();
     devices = MockSessionDeviceController();
     messaging = MockSessionMessagingController();
-    localParticipant = MockLocalParticipant('user-1');
-    room = FakeRoom(localParticipant);
-
-    when(() => session.room).thenReturn(room);
+    session.mockTransport = FakeSessionTransport(
+      localMedia: session.mockLocalMedia,
+      roomMedia: session.mockRoomMedia,
+    )..localIdentity = 'user-1';
     when(() => session.devices).thenReturn(devices);
-    when(() => session.options).thenReturn(testSessionOptions);
+    when(() => session.options).thenReturn(testSessionOptions());
     when(() => session.messaging).thenReturn(messaging);
     when(() => session.isCurrentUserKeeper()).thenReturn(false);
     when(() => devices.isCameraEnabled).thenReturn(false);
@@ -212,15 +136,6 @@ void main() {
     ).thenAnswer((_) async => const TurnedOn());
     when(() => devices.disableCamera()).thenAnswer((_) async {});
     when(() => messaging.sendReaction(any())).thenAnswer((_) async {});
-
-    when(
-      () =>
-          localParticipant.getTrackPublicationBySource(TrackSource.microphone),
-    ).thenReturn(null);
-    when(
-      () => localParticipant.getTrackPublicationBySource(TrackSource.camera),
-    ).thenReturn(null);
-    when(() => localParticipant.isCameraEnabled()).thenReturn(false);
   });
 
   Future<void> pumpListeningTurn(
@@ -235,96 +150,73 @@ void main() {
     NotifierProvider<_MutableSessionState, SessionRoomState>? mutableState,
   }) async {
     when(() => session.state).thenReturn(sessionState);
-    tester.view
-      ..physicalSize = viewportSize
-      ..devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
     when(() => session.isCurrentUserKeeper()).thenReturn(isKeeper);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          platformInfoProvider.overrideWithValue(const IosApp()),
-          mediaPermissionAdapterProvider.overrideWithValue(
-            adapter ?? FakeMediaPermissionAdapter(),
-          ),
-          authControllerProvider.overrideWith(
-            () => FakeAuthController(
-              testAuthenticatedState(slug: currentUserSlug),
-            ),
-          ),
-          if (mutableState == null)
-            currentSessionStateProvider.overrideWithValue(sessionState)
-          else
-            currentSessionStateProvider.overrideWith(
-              (ref) => ref.watch(mutableState),
-            ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({
-              sessionState.roomState.keeper,
-              ...admittedIdentities ??
-                  sessionState.participantsList.map(
-                    (participant) => participant.identity,
-                  ),
-            }),
-          ),
-          currentSessionProvider.overrideWith((ref) => session),
-          isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
-          amNextSpeakerProvider.overrideWith((ref) {
-            final state = ref.watch(currentSessionStateProvider);
-            if (state == null) return false;
-            return state.roomState.nextSpeaker.value == currentUserSlug;
-          }),
-          roomStatusProvider.overrideWith((ref) {
-            final state = ref.watch(currentSessionStateProvider);
-            return state?.roomState.status ?? RoomStatus.waitingRoom;
-          }),
-          hasKeeperProvider.overrideWith((ref) {
-            final state = ref.watch(currentSessionStateProvider);
-            return state?.hasKeeper ?? false;
-          }),
-          featuredParticipantProvider.overrideWith((ref) {
-            final state = ref.watch(currentSessionStateProvider);
-            return state?.featuredParticipant();
-          }),
-          speakingNextParticipantProvider.overrideWith((ref) {
-            final state = ref.watch(currentSessionStateProvider);
-            return state?.speakingNextParticipant();
-          }),
-          resolveCurrentScreenProvider.overrideWith((ref) {
-            if (mutableState == null) return currentScreen;
-            final state = ref.watch(mutableState);
-            return state.roomState.status == RoomStatus.active &&
-                    state.roomState.currentSpeaker.value == currentUserSlug
-                ? RoomScreen.speaking
-                : RoomScreen.listening;
-          }),
-          lastSessionMessageProvider.overrideWith(
-            (ref) => ref.watch(_testLastMessageProvider),
-          ),
-          sessionMessagesProvider.overrideWith((ref) => const []),
-        ],
-        child: MaterialApp(
-          home: SessionKeyboardShortcuts(
-            child: Scaffold(
-              body: mutableState == null
-                  ? ListeningTurnScreen(session: _createTestSession())
-                  : Consumer(
-                      builder: (context, ref, child) {
-                        return ref.watch(resolveCurrentScreenProvider) ==
-                                RoomScreen.speaking
-                            ? SpeakingTurnScreen(session: _createTestSession())
-                            : ListeningTurnScreen(
-                                session: _createTestSession(),
-                              );
-                      },
-                    ),
-            ),
-          ),
+    await tester.pumpTotemWidget(
+      screenSize: viewportSize,
+      overrides: [
+        ...sessionTestOverrides(
+          session: session,
+          state: sessionState,
+          currentUserSlug: currentUserSlug,
+          isKeeper: isKeeper,
+          admittedIdentities: admittedIdentities,
+          currentSessionStateOverride: mutableState == null
+              ? null
+              : currentSessionStateProvider.overrideWith(
+                  (ref) => ref.watch(mutableState),
+                ),
+        ),
+        platformInfoProvider.overrideWithValue(const IosApp()),
+        mediaPermissionAdapterProvider.overrideWithValue(
+          adapter ?? FakeMediaPermissionAdapter(),
+        ),
+        amNextSpeakerProvider.overrideWith((ref) {
+          final state = ref.watch(currentSessionStateProvider);
+          if (state == null) return false;
+          return state.roomState.nextSpeaker.value == currentUserSlug;
+        }),
+        roomStatusProvider.overrideWith((ref) {
+          final state = ref.watch(currentSessionStateProvider);
+          return state?.roomState.status ?? RoomStatus.waitingRoom;
+        }),
+        hasKeeperProvider.overrideWith((ref) {
+          final state = ref.watch(currentSessionStateProvider);
+          return state?.hasKeeper ?? false;
+        }),
+        featuredParticipantProvider.overrideWith((ref) {
+          final state = ref.watch(currentSessionStateProvider);
+          return state?.featuredParticipant();
+        }),
+        speakingNextParticipantProvider.overrideWith((ref) {
+          final state = ref.watch(currentSessionStateProvider);
+          return state?.speakingNextParticipant();
+        }),
+        resolveCurrentScreenProvider.overrideWith((ref) {
+          if (mutableState == null) return currentScreen;
+          final state = ref.watch(mutableState);
+          return state.roomState.status == RoomStatus.active &&
+                  state.roomState.currentSpeaker.value == currentUserSlug
+              ? RoomScreen.speaking
+              : RoomScreen.listening;
+        }),
+        lastSessionMessageProvider.overrideWith(
+          (ref) => ref.watch(_testLastMessageProvider),
+        ),
+        sessionMessagesProvider.overrideWith((ref) => const []),
+      ],
+      home: SessionKeyboardShortcuts(
+        child: Scaffold(
+          body: mutableState == null
+              ? ListeningTurnScreen(session: testSessionEvent())
+              : Consumer(
+                  builder: (context, ref, child) {
+                    return ref.watch(resolveCurrentScreenProvider) ==
+                            RoomScreen.speaking
+                        ? SpeakingTurnScreen(session: testSessionEvent())
+                        : ListeningTurnScreen(session: testSessionEvent());
+                  },
+                ),
         ),
       ),
     );
@@ -332,14 +224,8 @@ void main() {
   }
 
   group('ListeningTurn', () {
-    Future<void> runOnDesktop(AsyncCallback body) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      try {
-        await body();
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    }
+    Future<void> runOnDesktop(AsyncCallback body) =>
+        runWithTestPlatform(TargetPlatform.macOS, body);
 
     group('participant grid', () {
       testWidgets(
@@ -347,12 +233,12 @@ void main() {
         (tester) async {
           final participants = [
             testParticipant('user-1', name: 'Local', isLocal: true),
-            _mockRemote('user-2', 'Second'),
-            _mockRemote('user-3', 'Third'),
-            _mockRemote('user-4', 'Fourth'),
-            _mockRemote('user-5', 'Fifth'),
-            _mockRemote('user-6', 'Sixth'),
-            _mockRemote('keeper-1', 'Keeper'),
+            testParticipant('user-2', name: 'Second'),
+            testParticipant('user-3', name: 'Third'),
+            testParticipant('user-4', name: 'Fourth'),
+            testParticipant('user-5', name: 'Fifth'),
+            testParticipant('user-6', name: 'Sixth'),
+            testParticipant('keeper-1', name: 'Keeper'),
           ];
           final everyone = participants.map((p) => p.identity).toSet();
           // The seventh participant joins after the six-person waiting grid.
@@ -478,9 +364,9 @@ void main() {
           nextSpeaker: 'applicant',
           talkingOrder: const ['keeper-1', 'admitted', 'applicant'],
           participants: [
-            _mockRemote('keeper-1', 'Keeper'),
-            _mockRemote('admitted', 'Admitted'),
-            _mockRemote('applicant', 'Applicant'),
+            testParticipant('keeper-1', name: 'Keeper'),
+            testParticipant('admitted', name: 'Admitted'),
+            testParticipant('applicant', name: 'Applicant'),
           ],
         );
         await pumpListeningTurn(
@@ -490,6 +376,7 @@ void main() {
           viewportSize: const Size(1600, 900),
           admittedIdentities: {'admitted'},
         );
+
         check(
           _participantGridIdentities(tester),
         ).deepEquals(['keeper-1', 'admitted']);
@@ -504,10 +391,7 @@ void main() {
               keeper: 'keeper-0',
               currentSpeaker: 'speaker-0',
               nextSpeaker: 'user-1',
-              participants: _buildParticipantsWithLocal(
-                localParticipant,
-                participantCount,
-              ),
+              participants: _buildParticipantsWithLocal(participantCount),
             );
 
             await pumpListeningTurn(tester, sessionState: state);
@@ -553,10 +437,10 @@ void main() {
         tester,
       ) async {
         final participants = [
-          _mockRemote('user-1', 'User One'),
-          _mockRemote('user-2', 'User Two'),
-          _mockRemote('user-3', 'User Three'),
-          _mockRemote('keeper-1', 'Keeper'),
+          testParticipant('user-1', name: 'User One'),
+          testParticipant('user-2', name: 'User Two'),
+          testParticipant('user-3', name: 'User Three'),
+          testParticipant('keeper-1', name: 'Keeper'),
         ];
 
         final initialState = _buildState(
@@ -595,10 +479,10 @@ void main() {
         // by the server but is not yet the next person in talkingOrder.
         // The keeper is speaking, so they are excluded from the grid.
         final participants = [
-          _mockRemote('user-1', 'Alice'),
-          _mockRemote('user-2', 'Bob'),
-          _mockRemote('gianni', 'Gianni'),
-          _mockRemote('keeper-1', 'Keeper'),
+          testParticipant('user-1', name: 'Alice'),
+          testParticipant('user-2', name: 'Bob'),
+          testParticipant('gianni', name: 'Gianni'),
+          testParticipant('keeper-1', name: 'Keeper'),
         ];
 
         final state = _buildState(
@@ -627,8 +511,8 @@ void main() {
           status: RoomStatus.waitingRoom,
           keeper: 'keeper-1',
           participants: [
-            _mockRemote('user-1', 'User One'),
-            _mockRemote('user-2', 'User Two'),
+            testParticipant('user-1', name: 'User One'),
+            testParticipant('user-2', name: 'User Two'),
           ],
         );
 
@@ -727,8 +611,8 @@ void main() {
       ) async {
         final away = _buildState(
           participants: [
-            _mockRemote('user-1', 'User One'),
-            _mockRemote('speaker-1', 'Speaker One'),
+            testParticipant('user-1', name: 'User One'),
+            testParticipant('speaker-1', name: 'Speaker One'),
           ],
         );
         final returned = _buildState();

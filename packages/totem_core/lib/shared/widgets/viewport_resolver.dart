@@ -21,11 +21,13 @@ class ViewportResolver extends StatelessWidget {
 
   final ViewportResolverBuilder builder;
 
-  static ViewportKind getViewportKind(BuildContext context) {
-    final shortestSide = MediaQuery.sizeOf(context).shortestSide;
+  static ViewportKind getViewportKind(BuildContext context) =>
+      classify(MediaQuery.sizeOf(context), MediaQuery.orientationOf(context));
+
+  static ViewportKind classify(Size size, Orientation orientation) {
+    final shortestSide = size.shortestSide;
 
     if (shortestSide <= 600) {
-      final orientation = MediaQuery.orientationOf(context);
       return switch (orientation) {
         Orientation.portrait => ViewportKind.smallPortrait,
         Orientation.landscape => ViewportKind.smallLandscape,

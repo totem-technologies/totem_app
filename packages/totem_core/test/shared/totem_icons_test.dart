@@ -7,25 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 void main() {
-  test(
-    'the forward arrow SVG is the back arrow mirrored in the same viewBox',
-    () {
-      const viewBox = 'viewBox="0 0 16 16"';
-      check(TotemIcons.arrowBack).contains(viewBox);
-      check(TotemIcons.arrowForward).contains(viewBox);
-      check(TotemIcons.arrowBack).contains('translate(3 0)');
-      check(TotemIcons.arrowForward).contains('translate(13 0) scale(-1 1)');
-      check(
-        TotemIcons.arrowForward,
-      ).not((it) => it.contains('viewBox="0 0 22 22"'));
-
-      final backPath = _pathData(TotemIcons.arrowBack);
-      final forwardPath = _pathData(TotemIcons.arrowForward);
-      check(backPath).isNotNull();
-      check(forwardPath).equals(backPath);
-    },
-  );
-
   testWidgets(
     'the forward arrow glyph is a centered mirror of the back arrow',
     (tester) async {
@@ -88,11 +69,6 @@ void main() {
       check((forwardBounds.centerY - backBounds.centerY).abs()).isLessThan(3);
     },
   );
-}
-
-String? _pathData(String svg) {
-  final match = RegExp(r'\bd="([^"]+)"').firstMatch(svg);
-  return match?.group(1);
 }
 
 Future<

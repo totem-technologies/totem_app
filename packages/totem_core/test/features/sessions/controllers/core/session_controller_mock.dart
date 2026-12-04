@@ -21,26 +21,30 @@ import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import '../../media/fake_local_media.dart';
 import '../../media/fake_room_media.dart';
 import '../../media/test_participants.dart';
-import '../../media/test_room_transport.dart';
+import '../../session_test_fixtures.dart';
 import '../features/session_device_controller_mock.dart';
 
-const testSessionOptions = SessionOptions(
-  sessionSlug: 'test-session',
-  token: 'test-token',
-  cameraEnabled: false,
-  microphoneEnabled: false,
-  speakerEnabled: true,
-  cameraOptions: SessionController.defaultCameraCaptureOptions,
-);
+export '../../session_test_fixtures.dart' show testSessionOptions;
 
 class MockSessionController extends Mock implements SessionController {
   @override
   final SessionAdmissionService admission = FakeAdmissionService();
   FakeLocalMedia mockLocalMedia = FakeLocalMedia();
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
+  SessionTransport? _mockTransport;
+
+  SessionTransport? get mockTransport => _mockTransport;
+
+  set mockTransport(SessionTransport? transport) {
+    if (transport != null) addTearDown(transport.dispose);
+    _mockTransport = transport;
+  }
 
   @override
   bool shouldEnableMicrophone() => options.microphoneEnabled;
+
+  @override
+  SessionTransport? get transport => mockTransport;
 
   @override
   LocalMedia get localMedia => mockLocalMedia;
@@ -114,25 +118,17 @@ class FakeSessionController implements SessionController {
     addTearDown(value.dispose);
     return value;
   })();
-  SessionTransport? mockTransport;
-  Room? _bridgedRoom;
-  TestRoomTransport? _roomTransport;
-  @override
-  SessionTransport? get transport {
-    if (mockTransport != null) return mockTransport;
-    final room = mockRoom;
-    if (room == null) return null;
-    if (!identical(_bridgedRoom, room)) {
-      _bridgedRoom = room;
-      final value = TestRoomTransport(
-        room,
-        extraParticipants: () => state.participantsList,
-      );
-      _roomTransport = value;
-      addTearDown(value.dispose);
-    }
-    return _roomTransport;
+  SessionTransport? _mockTransport;
+
+  SessionTransport? get mockTransport => _mockTransport;
+
+  set mockTransport(SessionTransport? transport) {
+    if (transport != null) addTearDown(transport.dispose);
+    _mockTransport = transport;
   }
+
+  @override
+  SessionTransport? get transport => mockTransport;
 
   SessionKeeperController? _keeper;
   @override
@@ -160,8 +156,7 @@ class FakeSessionController implements SessionController {
   bool disconnectFromRoomCalled = false;
   List<SessionChatMessage> get addedChatMessages => chat.messages;
   bool isCurrentUserKeeperValue = false;
-  SessionOptions mockOptions = testSessionOptions;
-  Room? mockRoom;
+  SessionOptions mockOptions = testSessionOptions();
   FakeLocalMedia mockLocalMedia = FakeLocalMedia();
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
 
@@ -191,7 +186,7 @@ class FakeSessionController implements SessionController {
   SessionDeviceController get devices => mockDevices;
 
   @override
-  Room? get room => mockRoom;
+  Room? get room => null;
 
   @override
   LocalMedia get localMedia => mockLocalMedia;

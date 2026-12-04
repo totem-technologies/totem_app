@@ -13,7 +13,6 @@ import 'package:totem_core/features/sessions/controllers/features/session_keeper
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
 
-import '../../livekit_mocks.dart';
 import '../../transport/fake_session_transport.dart';
 import '../core/session_controller_mock.dart';
 import 'session_device_controller_mock.dart';
@@ -438,7 +437,7 @@ void main() {
         required bool microphoneStarts,
       }) async {
         final session = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+          ..mockTransport = (FakeSessionTransport()..localIdentity = 'user-2');
         await attachAttempt(session);
         final devices = FakeSessionDeviceController()
           ..microphoneOn = false

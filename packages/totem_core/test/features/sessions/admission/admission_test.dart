@@ -211,6 +211,7 @@ String _roomMetadata(String status) => jsonEncode({
 });
 
 void main() {
+  // Wire compatibility and trust validation.
   test('decision returning metadata is optional and round trips', () {
     for (final returning in [false, true]) {
       final decision = AdmissionDecision(
@@ -496,6 +497,7 @@ void main() {
     ).isNull();
   });
 
+  // LiveKit transport events and joined-receipt delivery.
   test(
     'transport reads canonical room metadata and emits ended once',
     () async {
@@ -771,6 +773,7 @@ void main() {
     });
   });
 
+  // Pending-request availability, reconnect, and terminal-state behavior.
   test('transient reconnect does not emit terminal disconnect', () async {
     final room = _AdmissionRoom(null);
     final transport = _admissionTransport(room);
@@ -1199,6 +1202,7 @@ void main() {
     check(guest.status).equals(AdmissionStatus.pending);
   });
 
+  // Keeper approvals, request retries, and joined receipts.
   test(
     'presence resend recovers a dropped request, decision is targeted and deduped',
     () async {
@@ -1887,6 +1891,7 @@ void main() {
     },
   );
 
+  // Revocation and in-flight decision/receipt races.
   test('revocation removes admission and requires a fresh decision', () async {
     final channel = _Channel('keeper')..present.addAll(['guest', 'friend']);
     final store = KeeperAdmissionRosterStore()
@@ -2631,6 +2636,7 @@ void main() {
     });
   });
 
+  // Roster packet validation and synchronization.
   test('roster packets bind session, generation, revision, and members', () {
     final now = DateTime.utc(2026);
     final snapshot = AdmissionRosterSnapshot(
@@ -3132,6 +3138,7 @@ void main() {
     check(channel.sent.whereType<AdmissionRosterRequest>()).length.equals(2);
   });
 
+  // Blocklist persistence and permanent-denial policy.
   test(
     'permanent denial saves before sending and remains retryable on failure',
     () async {

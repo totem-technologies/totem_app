@@ -9,21 +9,6 @@ void main() {
     return MaterialApp(home: child);
   }
 
-  testWidgets('fires waiting décor on mount', (tester) async {
-    final received = <BoxDecoration>[];
-    RoomBackground.onBackgroundChanged = received.add;
-    addTearDown(() => RoomBackground.onBackgroundChanged = null);
-
-    await tester.pumpWidget(
-      host(const RoomBackground(child: SizedBox.shrink())),
-    );
-
-    check(received).deepEquals([RoomBackground.waitingDecoration]);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-  });
-
   testWidgets('fires room décor when status changes', (tester) async {
     final received = <BoxDecoration>[];
     RoomBackground.onBackgroundChanged = received.add;

@@ -16,7 +16,6 @@ import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
-import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
@@ -88,20 +87,7 @@ void main() {
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
-    AppConfig.instance = AppConfig(
-      environment: Environment.development,
-      apiUrl: 'https://test.example.com/',
-      liveKitUrl: 'wss://test.livekit.cloud',
-      maxPinAttempts: 5,
-      vapidKey: null,
-      analyticsEnabled: false,
-      sentryDsn: null,
-      posthogApiKey: null,
-      posthogHost: 'https://us.i.posthog.com',
-      privacyPolicyUrl: Uri.parse('https://example.com/privacy'),
-      termsOfServiceUrl: Uri.parse('https://example.com/tos'),
-      communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
-    );
+
     registerFallbackValue(testUserSchema());
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -117,12 +103,14 @@ void main() {
   });
 
   setUp(() async {
+    setupTestAppConfig();
     mockAuthRepository = MockAuthRepository();
     mockUserRepository = MockUserRepository();
     mockSecureStorage = MockSecureStorage();
     mockAnalyticsService = MockAnalyticsService();
     mockFirebaseMessaging = MockFirebaseMessaging();
     registrations = StreamController<String>.broadcast(sync: true);
+    addTearDown(registrations.close);
     when(
       () => mockFirebaseMessaging.onRegistered,
     ).thenAnswer((_) => registrations.stream);
@@ -143,7 +131,7 @@ void main() {
     ).thenAnswer((_) async => null);
     when(() => mockLocalStorageService.getUser()).thenAnswer((_) async => null);
 
-    container = ProviderContainer(
+    container = ProviderContainer.test(
       overrides: [
         authControllerProvider.overrideWith(() => MobileAuthController()),
         authRepositoryProvider.overrideWithValue(mockAuthRepository),
@@ -165,11 +153,6 @@ void main() {
     );
 
     await container.read(mobileAuthControllerProvider).checkExistingAuth();
-  });
-
-  tearDown(() {
-    container.dispose();
-    registrations.close();
   });
 
   MobileAuthController getController() =>

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-import 'package:flutter/foundation.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riverpod/riverpod.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -48,14 +48,28 @@ void main() {
     SessionDeviceState deviceState() =>
         container.read(sessionDeviceControllerProvider(session));
 
-    test('browser route notifications are enabled after setup', () async {
-      final devices = controller();
+    test('web route notifications are enabled after setup', () async {
+      final webContainer = ProviderContainer(
+        overrides: [
+          mediaPermissionAdapterProvider.overrideWithValue(
+            FakeMediaPermissionAdapter(),
+          ),
+          platformInfoProvider.overrideWithValue(
+            const WebPlatform(browser: WebBrowser.chrome, os: HostOs.android),
+          ),
+        ],
+      );
+      addTearDown(webContainer.dispose);
+      final devices = webContainer.read(
+        sessionDeviceControllerProvider(session).notifier,
+      );
+
       check(devices.audioRouteNotificationsEnabled).isFalse();
       await devices.setupDeviceChangeListener();
       check(devices.audioRouteNotificationsEnabled).isTrue();
       await devices.stopDeviceChangeListener();
       check(devices.audioRouteNotificationsEnabled).isFalse();
-    }, skip: !kIsWeb);
+    });
 
     test(
       'refreshes outputs after the browser grants an output device',

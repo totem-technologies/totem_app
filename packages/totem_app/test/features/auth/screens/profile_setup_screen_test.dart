@@ -11,6 +11,7 @@ import 'package:totem_app/features/auth/screens/profile_setup_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/shared/router.dart';
 
+import '../controllers/auth_test_support.dart';
 import 'auth_screen_test_support.dart';
 
 void main() {
@@ -20,7 +21,7 @@ void main() {
     tester,
   ) async {
     final profile = TestUserProfileController();
-    final router = await _pumpProfile(tester, profile);
+    await _pumpProfile(tester, profile);
 
     await _openProfileTab(tester);
     await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
@@ -31,7 +32,6 @@ void main() {
     check(
       tester.widgetList(find.text('Please enter your age')),
     ).length.equals(1);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('prevents duplicate profile submissions while saving', (
@@ -40,7 +40,7 @@ void main() {
     final completion = Completer<void>();
     final profile = TestUserProfileController()
       ..onCompleteOnboarding = () => completion.future;
-    final router = await _pumpProfile(tester, profile);
+    await _pumpProfile(tester, profile);
 
     await _openProfileTab(tester);
     await tester.enterText(find.byType(TextFormField).at(0), 'Alex');
@@ -64,7 +64,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     check(tester.widgetList(find.text('Topics'))).length.equals(1);
-    await disposeAuthScreenTest(tester, router);
   });
 
   testWidgets('keeps the profile form usable after submission failure', (
@@ -91,7 +90,6 @@ void main() {
           .onPressed,
     ).isNotNull();
     check(router.state.uri.path).equals(RouteNames.onboarding);
-    await disposeAuthScreenTest(tester, router);
   });
 }
 
