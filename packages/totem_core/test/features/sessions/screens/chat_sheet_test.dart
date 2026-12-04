@@ -11,11 +11,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
+import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
@@ -31,6 +33,26 @@ import '../media/test_participants.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 import '../transport/fake_session_transport.dart';
+
+class _ChatTestController extends SessionController {
+  _ChatTestController(this.transport, this.initial);
+
+  @override
+  final SessionTransport transport;
+  final SessionRoomState initial;
+
+  @override
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    return initial;
+  }
+
+  void updateRoom(RoomState room) => state = SessionRoomState(
+    connection: state.connection,
+    participants: state.participants,
+    turn: SessionTurnState(roomState: room),
+  );
+}
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   _TestMessagesNotifier(this._initial);
@@ -403,7 +425,7 @@ void main() {
           await tester.pumpAndSettle();
           final action = find.byTooltip('More message actions');
           final unsend = find.text('Unsend');
-          check(action.evaluate()).length.equals(1);
+          check(action.hitTestable().evaluate()).length.equals(1);
           check(unsend.evaluate()).isEmpty();
           await tester.enterText(find.byType(TextField), 'Unsent draft');
           final inputField = tester.widget<EditableText>(
@@ -413,11 +435,7 @@ void main() {
             ),
           );
           check(inputField.focusNode.hasFocus).isTrue();
-          double actionOpacity() => tester
-              .widget<Opacity>(
-                find.ancestor(of: action, matching: find.byType(Opacity)).first,
-              )
-              .opacity;
+
           if (input == 'mouse') {
             final mouse = await tester.createGesture(
               kind: PointerDeviceKind.mouse,
@@ -425,25 +443,27 @@ void main() {
             await mouse.addPointer(
               location: tester.getCenter(find.byType(TextField)),
             );
-            check(actionOpacity()).equals(0);
-            await mouse.moveTo(tester.getCenter(find.text('Keeper message')));
-            await tester.pump();
-            check(actionOpacity()).equals(1);
+
             await mouse.moveTo(tester.getCenter(action));
             await mouse.down(tester.getCenter(action));
             await mouse.up();
             await mouse.removePointer();
           } else if (input == 'keyboard') {
-            final focus = Focus.of(tester.element(action));
+            final focus = tester
+                .widget<IconButton>(
+                  find.ancestor(
+                    of: find.byIcon(Icons.more_horiz),
+                    matching: find.byType(IconButton),
+                  ),
+                )
+                .focusNode!;
             for (var i = 0; i < 12 && !focus.hasFocus; i++) {
               await tester.sendKeyEvent(LogicalKeyboardKey.tab);
               await tester.pump();
             }
             check(focus.hasFocus).isTrue();
-            check(actionOpacity()).equals(1);
             await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           } else {
-            check(actionOpacity()).equals(1);
             await tester.tap(action);
           }
           await tester.pumpAndSettle();
@@ -475,6 +495,136 @@ void main() {
             check(inputField.focusNode.hasFocus).isTrue();
           }
           check(controller.offset).equals(110);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+
+    for (final private in [false, true]) {
+      testWidgets(
+        'Keeper can unsend a waiting-room ${private ? 'private' : 'Everyone'} message sent from the composer',
+        (tester) async {
+          const options = testSessionOptions;
+          final participants = private
+              ? groupParticipants.take(2).toList()
+              : groupParticipants;
+          final room = _createSessionState(participants: participants);
+          final waiting = room.roomState.copyWith(
+            status: RoomStatus.waitingRoom,
+            statusDetail: const RoomStateStatusDetailWaitingRoom(
+              WaitingRoomDetail(),
+            ),
+          );
+          final transport = FakeSessionTransport()
+            ..localIdentity = null
+            ..connectionState = SessionTransportConnectionState.connected
+            ..participants = participants.skip(1).toList();
+          addTearDown(transport.dispose);
+          final session = _ChatTestController(
+            transport,
+            SessionRoomState(
+              connection: room.connection,
+              participants: room.participants,
+              turn: SessionTurnState(roomState: waiting),
+            ),
+          );
+          final container = ProviderContainer(
+            overrides: [
+              sessionScopeProvider.overrideWithValue(options),
+              sessionControllerProvider(options).overrideWith(() => session),
+              sessionTransportFactoryProvider(
+                options,
+              ).overrideWithValue(FakeSessionTransportFactory()),
+              sessionProvider(
+                options.sessionSlug,
+              ).overrideWithValue(AsyncData(_createSessionEvent())),
+              authControllerProvider.overrideWith(
+                () => FakeAuthController(
+                  AuthState.authenticated(
+                    user: UserSchema(
+                      email: 'keeper@example.com',
+                      slug: const Omittable('keeper-1'),
+                      name: const Omittable('Heather'),
+                      profileAvatarType: ProfileAvatarTypeEnum.td,
+                      circleCount: 0,
+                      dateCreated: DateTime(2024),
+                    ),
+                  ),
+                ),
+              ),
+              admittedSessionParticipantIdentitiesProvider.overrideWith(
+                () => TestAdmittedSessionParticipantIdentities(
+                  participants.map((p) => p.identity).toSet(),
+                ),
+              ),
+              userProfileProvider.overrideWith(
+                (ref, slug) async => PublicUserSchema(
+                  slug: Omittable(slug),
+                  name: Omittable(slug),
+                  profileAvatarType: ProfileAvatarTypeEnum.td,
+                  dateCreated: DateTime(2024),
+                ),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+          final subscription = container.listen(
+            sessionControllerProvider(options),
+            (_, _) {},
+          );
+          addTearDown(subscription.close);
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: const MaterialApp(
+                home: Scaffold(body: SessionChatPanel()),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final action = find.byTooltip('More message actions');
+          check(action.evaluate()).isEmpty();
+          transport.localIdentity = 'keeper-1';
+          session.updateRoom(waiting.copyWith(version: 2));
+          await tester.pumpAndSettle();
+          await tester.enterText(
+            find.byType(TextField),
+            'Sent from the waiting room',
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const ValueKey('message-input-send')));
+          await tester.pumpAndSettle();
+          check(
+            transport.publications.single.recipients,
+          ).deepEquals([if (private) participants.last.identity]);
+          check(action.hitTestable().evaluate()).length.equals(1);
+          if (private) {
+            // The same mounted message loses and regains its action as identity and Keeper state change.
+            transport.localIdentity = null;
+            session.updateRoom(room.roomState.copyWith(version: 3));
+            await tester.pumpAndSettle();
+            check(action.evaluate()).isEmpty();
+            transport.localIdentity = 'keeper-1';
+            session.updateRoom(
+              room.roomState.copyWith(
+                version: 4,
+                keeper: participants.last.identity,
+              ),
+            );
+            await tester.pumpAndSettle();
+            check(action.evaluate()).isEmpty();
+            session.updateRoom(room.roomState.copyWith(version: 5));
+            await tester.pumpAndSettle();
+            check(action.hitTestable().evaluate()).length.equals(1);
+          }
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Unsend'));
+          await tester.pumpAndSettle();
+          check(find.text('Sent from the waiting room').evaluate()).isEmpty();
+          check(
+            transport.publications.last.recipients,
+          ).deepEquals([if (private) participants.last.identity]);
           await tester.pumpWidget(const SizedBox.shrink());
         },
       );

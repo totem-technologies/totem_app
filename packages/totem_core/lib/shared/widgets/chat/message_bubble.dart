@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
@@ -40,8 +39,6 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   late List<_MessageAction> _actions;
   late List<TapGestureRecognizer> _recognizers;
-  bool _hovered = false;
-  bool _actionFocused = false;
 
   @override
   void initState() {
@@ -250,33 +247,13 @@ class _MessageBubbleState extends State<MessageBubble> {
           );
           final action = widget.action;
           if (action == null) return bubble;
-          final showAction =
-              _hovered ||
-              _actionFocused ||
-              defaultTargetPlatform == TargetPlatform.android ||
-              defaultTargetPlatform == TargetPlatform.iOS;
-          return MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Focus(
-                  canRequestFocus: false,
-                  onFocusChange: (focused) =>
-                      setState(() => _actionFocused = focused),
-                  child: IgnorePointer(
-                    ignoring: !showAction,
-                    child: Opacity(
-                      opacity: showAction ? 1 : 0,
-                      alwaysIncludeSemantics: true,
-                      child: action,
-                    ),
-                  ),
-                ),
-                Flexible(child: bubble),
-              ],
-            ),
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              action,
+              Flexible(child: bubble),
+            ],
           );
         },
       ),

@@ -95,7 +95,7 @@ class FakeSessionController implements SessionController {
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
-      isActive: () => state.roomState.status == RoomStatus.active,
+      isChatOpen: () => state.roomState.status != RoomStatus.ended,
     );
     addTearDown(value.dispose);
     return value;

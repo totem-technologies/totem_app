@@ -252,8 +252,10 @@ class SessionController extends _$SessionController {
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
-      isActive: () =>
-          state.roomState.status == RoomStatus.active && !runtime.isLeaving,
+      isChatOpen: () =>
+          ref.mounted &&
+          !runtime.isLeaving &&
+          state.roomState.status != RoomStatus.ended,
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),

@@ -52,7 +52,7 @@ SessionTransportPacket _delivered(
 }) => SessionTransportPacket(
   topic: packet.topic,
   bytes: packet.bytes,
-  sender: sender,
+  senderIdentity: sender.identity,
 );
 
 class _GatedTransport extends FakeSessionTransport {
@@ -84,14 +84,14 @@ class _Harness {
       transport: () => connection,
       keeperIdentity: () => keeperIdentity,
       isKeeper: () => connection?.localIdentity == keeperIdentity,
-      isActive: () => isActive,
+      isChatOpen: () => isChatOpen,
       now: () => DateTime.fromMillisecondsSinceEpoch(1234),
       createId: () => 'outgoing-${_ids++}',
     );
   }
 
   String keeperIdentity = 'keeper';
-  bool isActive = true;
+  bool isChatOpen = true;
   int _ids = 0;
   FakeSessionTransport? connection;
   late final SessionChatService service;
@@ -345,6 +345,8 @@ void main() {
       'Unsend preserves the original ${recipient == null ? 'public' : 'private'} audience and prevents replay',
       () async {
         final sender = _Harness(keeper: true);
+        // Local transport identity is known even when the roster omits self.
+        sender.connection!.participants = [_participant, _other];
         final participant = _Harness();
         final other = _Harness(identity: 'other');
         final anotherSession = _Harness(sessionSlug: 'another-session');
@@ -367,6 +369,8 @@ void main() {
           ..receive(second)
           ..receive(second);
         anotherSession.service.receive(first);
+        check(sender.service.messages.first.participant).isNull();
+        check(participant.service.messages.first.participant).isNull();
         check(
           await sender.service.unsend(sender.service.messages.first),
         ).equals(ChatSendOutcome.sent);
@@ -529,15 +533,21 @@ void main() {
         ..connectionState = initial.connectionState;
       h.connection = transport;
       final message = h.service.messages.single;
+      final recipient = _Harness();
+      addTearDown(recipient.dispose);
+      recipient.service.receive(_delivered(initial.publications.single));
       final first = h.service.unsend(message);
       final duplicate = h.service.unsend(message);
       await transport.started.future;
-      h.isActive = false;
+      h.isChatOpen = false;
       h.service.cancelPending();
       transport.completion.complete();
       check(await first).equals(ChatSendOutcome.disconnected);
       check(await duplicate).equals(ChatSendOutcome.disconnected);
       check(transport.publications).length.equals(1);
+      recipient.isChatOpen = false;
+      recipient.service.receive(_delivered(transport.publications.single));
+      check(recipient.service.messages.single.id).equals(message.id);
       check(h.service.messages.single).identicalTo(message);
       check(
         await h.service.unsend(message),

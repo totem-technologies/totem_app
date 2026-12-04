@@ -71,7 +71,9 @@ void main() {
           tester,
           screen: const OnboardingScreen(),
           initialPath: RouteNames.onboarding,
-          overrides: [userProfileControllerProvider.overrideWith(() => profile)],
+          overrides: [
+            userProfileControllerProvider.overrideWith(() => profile),
+          ],
         );
 
         await tester.tap(find.bySemanticsLabel('Next page'));

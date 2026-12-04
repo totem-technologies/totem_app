@@ -11,7 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/core/api/api_client/api_client.dart' show RoomStatus;
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
@@ -201,16 +200,19 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
         });
       });
 
+    final session = ref.watch(currentSessionProvider);
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
-    final isActive = ref.watch(
-      currentSessionStateProvider.select(
-        (state) => state?.roomState.status == RoomStatus.active,
-      ),
-    );
+    // Reevaluate the chat service's authorization on room lifecycle changes.
+    ref.watch(roomStatusProvider);
     final threadTarget = ref.watch(sessionChatThreadTargetProvider);
     final participants = ref.watch(sessionParticipantsProvider);
     final user = ref.watch(authControllerProvider.select((auth) => auth.user));
-    final roomIdentity = ref.watch(localParticipantIdentityProvider);
+    final roomIdentity = ref.watch(
+      currentSessionStateProvider.select(
+        (_) => session?.transport?.localIdentity,
+      ),
+    );
+    final chat = session?.transport == null ? null : session?.chat;
     final localIdentity = sessionChatLocalIdentity(
       roomIdentity: roomIdentity,
       userSlug: user?.slug.value,
@@ -363,20 +365,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                         const SizedBox(height: 14),
                                     itemBuilder: (context, index) {
                                       final message = threadMessages[index];
-                                      final isOwn =
-                                          message.sender ||
-                                          (localIdentity != null &&
-                                              message.participant?.identity ==
-                                                  localIdentity);
                                       return MessageBubble(
                                         key: ObjectKey(message),
-                                        action:
-                                            isKeeper &&
-                                                isActive &&
-                                                message.sender &&
-                                                roomIdentity != null &&
-                                                message.participant?.identity ==
-                                                    roomIdentity
+                                        action: chat?.canUnsend(message) == true
                                             ? _MessageMoreButton(
                                                 onUnsend: () =>
                                                     unawaited(unsend(message)),
@@ -388,7 +379,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                             message.timestamp,
                                           ).toLocal(),
                                         ),
-                                        isOwn: isOwn,
+                                        isOwn: message.sender,
                                       );
                                     },
                                   ),
@@ -599,7 +590,10 @@ class _MessageMoreButtonState extends State<_MessageMoreButton> {
                               ),
                             ),
                           ),
-                          child: const Text('Unsend'),
+                          child: const Text(
+                            'Unsend',
+                            style: TextStyle(decoration: TextDecoration.none),
+                          ),
                         ),
                       ),
                     ),
@@ -613,15 +607,15 @@ class _MessageMoreButtonState extends State<_MessageMoreButton> {
           groupId: _portal,
           child: IconButton(
             focusNode: _triggerFocus,
-            tooltip: 'More message actions',
+            visualDensity: VisualDensity.compact,
             onPressed: () {
               _portal.toggle();
               if (_portal.isShowing && _triggerFocus.hasFocus) {
                 _optionFocus.requestFocus();
               }
             },
-            color: AppTheme.textMuted,
-            icon: const Icon(Icons.more_horiz, size: 18),
+            color: AppTheme.slate,
+            icon: const TotemIcon(TotemIcons.more, size: 18),
           ),
         ),
       ),

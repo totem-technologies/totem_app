@@ -27,7 +27,7 @@ class SessionChatService extends ChangeNotifier {
     required this.transport,
     required this.keeperIdentity,
     required this.isKeeper,
-    required this.isActive,
+    required this.isChatOpen,
     DateTime Function()? now,
     String Function()? createId,
   }) : _now = now ?? DateTime.now,
@@ -37,7 +37,7 @@ class SessionChatService extends ChangeNotifier {
   final SessionTransport? Function() transport;
   final String Function() keeperIdentity;
   final bool Function() isKeeper;
-  final bool Function() isActive;
+  final bool Function() isChatOpen;
   final DateTime Function() _now;
   final String Function() _createId;
   // Seen keys are retained after removal; adding a key before delivery also
@@ -51,7 +51,7 @@ class SessionChatService extends ChangeNotifier {
   int _generation = 0;
 
   _MessageKey _key(SessionChatMessage message) =>
-      (message.participant?.identity, message.id, message.recipientIdentity);
+      (message.senderIdentity, message.id, message.recipientIdentity);
 
   void add(SessionChatMessage message) {
     if (_disposed || !_seen.add(_key(message))) return;
@@ -69,13 +69,13 @@ class SessionChatService extends ChangeNotifier {
     }
     try {
       final map = jsonDecode(utf8.decode(packet.bytes)) as Map<String, dynamic>;
-      final sender = packet.sender?.identity;
+      final sender = packet.senderIdentity;
       final keeper = keeperIdentity();
       final local = transport()?.localIdentity;
       if (sender == null || keeper.isEmpty) return;
       if (unsend) {
         if (map case {'sessionSlug': final String slug, 'id': final String id}
-            when isActive() &&
+            when isChatOpen() &&
                 sender == keeper &&
                 local != null &&
                 local != sender &&
@@ -88,7 +88,11 @@ class SessionChatService extends ChangeNotifier {
         }
         return;
       }
-      final message = SessionChatMessage.fromMap(map, packet.sender);
+      final message = SessionChatMessage.fromMap(
+        map,
+        packet.sender,
+        senderIdentity: sender,
+      );
       if (message.id.isEmpty || message.message.trim().isEmpty) return;
       if (message.isEveryoneThread) {
         if (sender != keeper) return;
@@ -142,6 +146,7 @@ class SessionChatService extends ChangeNotifier {
       timestamp: _now().millisecondsSinceEpoch,
       id: _createId(),
       sender: true,
+      senderIdentity: local,
       participant: connection.participants
           .where((p) => p.identity == local)
           .firstOrNull,
@@ -159,12 +164,10 @@ class SessionChatService extends ChangeNotifier {
   bool canUnsend(SessionChatMessage message) {
     final local = transport()?.localIdentity;
     return !_disposed &&
-        isActive() &&
+        isChatOpen() &&
         isKeeper() &&
-        local != null &&
         local == keeperIdentity() &&
-        message.sender &&
-        message.participant?.identity == local &&
+        message.isOwnedBy(local) &&
         _messages.contains(message);
   }
 
@@ -227,7 +230,8 @@ class SessionChatService extends ChangeNotifier {
           .timeout(const Duration(seconds: 5));
       if (_disposed ||
           generation != _generation ||
-          !identical(transport(), connection)) {
+          !identical(transport(), connection) ||
+          (topic == SessionCommunicationTopics.chatUnsend && !isChatOpen())) {
         return ChatSendOutcome.disconnected;
       }
       lastError = null;
