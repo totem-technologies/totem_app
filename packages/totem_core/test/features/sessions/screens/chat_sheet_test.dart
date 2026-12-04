@@ -380,6 +380,12 @@ void main() {
           for (var i = 0; i < 4; i++) {
             addHistory(i);
           }
+          if (input == 'mouse') {
+            await keeper.chat.send(
+              'Another Keeper message',
+              recipientIdentity: peer.identity,
+            );
+          }
           await keeper.chat.send(
             'Keeper message',
             recipientIdentity: peer.identity,
@@ -425,8 +431,9 @@ void main() {
           await tester.pumpAndSettle();
           final action = find.byTooltip('More message actions');
           final unsend = find.text('Unsend');
-          check(action.hitTestable().evaluate()).length.equals(1);
+          check(action.hitTestable().evaluate()).isEmpty();
           check(unsend.evaluate()).isEmpty();
+          final ownMessage = find.text('Keeper message');
           await tester.enterText(find.byType(TextField), 'Unsent draft');
           final inputField = tester.widget<EditableText>(
             find.descendant(
@@ -444,16 +451,40 @@ void main() {
               location: tester.getCenter(find.byType(TextField)),
             );
 
-            await mouse.moveTo(tester.getCenter(action));
-            await mouse.down(tester.getCenter(action));
+            await mouse.moveTo(tester.getCenter(ownMessage));
+            await tester.pump();
+            check(action.hitTestable().evaluate()).length.equals(1);
+            await mouse.moveTo(tester.getCenter(find.byType(TextField)));
+            await tester.pump();
+            check(action.hitTestable().evaluate()).isEmpty();
+            await mouse.moveTo(tester.getCenter(ownMessage));
+            await tester.pump();
+            final ownAction = find.descendant(
+              of: find.ancestor(
+                of: ownMessage,
+                matching: find.byType(MessageBubble),
+              ),
+              matching: action,
+            );
+            await mouse.moveTo(tester.getCenter(ownAction));
+            await mouse.down(tester.getCenter(ownAction));
             await mouse.up();
+            await tester.pumpAndSettle();
+            final otherMessage = find
+                .text('Another Keeper message')
+                .hitTestable();
+            await mouse.moveTo(tester.getCenter(otherMessage));
+            await tester.pump();
+            check(action.hitTestable().evaluate()).length.equals(1);
+            check(ownAction.hitTestable().evaluate()).length.equals(1);
             await mouse.removePointer();
           } else if (input == 'keyboard') {
             final focus = tester
                 .widget<IconButton>(
-                  find.ancestor(
-                    of: find.byIcon(Icons.more_horiz),
-                    matching: find.byType(IconButton),
+                  find.byWidgetPredicate(
+                    (widget) =>
+                        widget is IconButton &&
+                        widget.tooltip == 'More message actions',
                   ),
                 )
                 .focusNode!;
@@ -464,10 +495,11 @@ void main() {
             check(focus.hasFocus).isTrue();
             await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           } else {
-            await tester.tap(action);
+            await tester.longPress(ownMessage);
           }
           await tester.pumpAndSettle();
           check(unsend.hitTestable().evaluate()).length.equals(1);
+          check(action.hitTestable().evaluate()).length.equals(1);
           check(find.text('Keeper message').evaluate()).length.equals(1);
           if (input == 'keyboard') {
             await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -481,7 +513,8 @@ void main() {
               await tester.tap(find.byType(TextField));
               await tester.pumpAndSettle();
               check(unsend.evaluate()).isEmpty();
-              await tester.tap(action);
+              check(action.hitTestable().evaluate()).isEmpty();
+              await tester.longPress(ownMessage);
               await tester.pumpAndSettle();
             }
             await tester.tap(unsend);
@@ -597,7 +630,7 @@ void main() {
           check(
             transport.publications.single.recipients,
           ).deepEquals([if (private) participants.last.identity]);
-          check(action.hitTestable().evaluate()).length.equals(1);
+          check(action.evaluate()).length.equals(1);
           if (private) {
             // The same mounted message loses and regains its action as identity and Keeper state change.
             transport.localIdentity = null;
@@ -615,9 +648,9 @@ void main() {
             check(action.evaluate()).isEmpty();
             session.updateRoom(room.roomState.copyWith(version: 5));
             await tester.pumpAndSettle();
-            check(action.hitTestable().evaluate()).length.equals(1);
+            check(action.evaluate()).length.equals(1);
           }
-          await tester.tap(action);
+          await tester.longPress(find.text('Sent from the waiting room'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Unsend'));
           await tester.pumpAndSettle();

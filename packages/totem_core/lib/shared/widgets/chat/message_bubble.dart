@@ -15,6 +15,10 @@ class MessageBubble extends StatefulWidget {
     required this.timestamp,
     required this.isOwn,
     this.action,
+    this.actionOpen = false,
+    this.actionSuppressed = false,
+    this.onActionHoverChanged,
+    this.onLongPress,
     super.key,
   });
 
@@ -22,6 +26,10 @@ class MessageBubble extends StatefulWidget {
   final String timestamp;
   final bool isOwn;
   final Widget? action;
+  final bool actionOpen;
+  final bool actionSuppressed;
+  final ValueChanged<bool>? onActionHoverChanged;
+  final VoidCallback? onLongPress;
 
   static const double _ownMaxWidthFactor = 0.84;
   static const double _receivedMaxWidthFactor = 0.86;
@@ -39,6 +47,8 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   late List<_MessageAction> _actions;
   late List<TapGestureRecognizer> _recognizers;
+  bool _hovered = false;
+  bool _actionFocused = false;
 
   @override
   void initState() {
@@ -247,13 +257,62 @@ class _MessageBubbleState extends State<MessageBubble> {
           );
           final action = widget.action;
           if (action == null) return bubble;
-          return Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              action,
-              Flexible(child: bubble),
-            ],
+          final onLongPress = widget.onLongPress;
+          final showAction =
+              !widget.actionSuppressed &&
+              (widget.actionOpen || _hovered || _actionFocused);
+          final pressableBubble = onLongPress == null
+              ? bubble
+              : Semantics(
+                  onLongPress: onLongPress,
+                  child: Stack(
+                    children: [
+                      bubble,
+                      // The translucent layer gets first chance at touch long presses,
+                      // without blocking taps, drags, or mouse selection on the text.
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          supportedDevices: const {
+                            PointerDeviceKind.touch,
+                            PointerDeviceKind.stylus,
+                          },
+                          excludeFromSemantics: true,
+                          onLongPress: onLongPress,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+          return MouseRegion(
+            onEnter: (event) {
+              if (event.kind == PointerDeviceKind.mouse) {
+                setState(() => _hovered = true);
+                widget.onActionHoverChanged?.call(true);
+              }
+            },
+            onExit: (event) {
+              if (event.kind == PointerDeviceKind.mouse) {
+                setState(() => _hovered = false);
+                widget.onActionHoverChanged?.call(false);
+              }
+            },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Focus(
+                  canRequestFocus: false,
+                  onFocusChange: (focused) =>
+                      setState(() => _actionFocused = focused),
+                  child: IgnorePointer(
+                    ignoring: !showAction,
+                    child: Opacity(opacity: showAction ? 1 : 0, child: action),
+                  ),
+                ),
+                Flexible(child: pressableBubble),
+              ],
+            ),
           );
         },
       ),

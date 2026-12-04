@@ -90,6 +90,37 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
       widget.scrollController ?? (_localController ??= ScrollController());
 
   var _dropdownOpen = false;
+  SessionChatMessage? _openMessageMenu;
+  SessionChatMessage? _hoveredMessage;
+
+  bool _openMenuFor(SessionChatMessage message) {
+    if (_openMessageMenu == message) return true;
+    if (_openMessageMenu != null) return false;
+    setState(() => _openMessageMenu = message);
+    return true;
+  }
+
+  void _closeMenuFor(SessionChatMessage message) {
+    if (_openMessageMenu == message) setState(() => _openMessageMenu = null);
+  }
+
+  void _setMessageHovered(SessionChatMessage message, bool hovered) {
+    if (hovered) {
+      setState(() => _hoveredMessage = message);
+    } else if (_hoveredMessage == message) {
+      setState(() => _hoveredMessage = null);
+    }
+  }
+
+  void _clearMessageActions(SessionChatMessage message) {
+    if (_openMessageMenu != message && _hoveredMessage != message) return;
+    // Slivers can unmount a message during layout, so clear the lock after it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _closeMenuFor(message);
+      _setMessageHovered(message, false);
+    });
+  }
 
   /// Critically damped spring so the recipient menu can be grabbed mid-flight.
   late final AnimationController _dropdownController;
@@ -365,21 +396,52 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                         const SizedBox(height: 14),
                                     itemBuilder: (context, index) {
                                       final message = threadMessages[index];
-                                      return MessageBubble(
+                                      final actionOwner =
+                                          _openMessageMenu ?? _hoveredMessage;
+                                      final timestamp = timeFormat.format(
+                                        DateTime.fromMillisecondsSinceEpoch(
+                                          message.timestamp,
+                                        ).toLocal(),
+                                      );
+                                      MessageBubble bubble({
+                                        Widget? action,
+                                        bool actionOpen = false,
+                                        VoidCallback? onLongPress,
+                                      }) => MessageBubble(
                                         key: ObjectKey(message),
-                                        action: chat?.canUnsend(message) == true
-                                            ? _MessageMoreButton(
-                                                onUnsend: () =>
-                                                    unawaited(unsend(message)),
-                                              )
-                                            : null,
                                         text: message.message,
-                                        timestamp: timeFormat.format(
-                                          DateTime.fromMillisecondsSinceEpoch(
-                                            message.timestamp,
-                                          ).toLocal(),
-                                        ),
+                                        timestamp: timestamp,
                                         isOwn: message.sender,
+                                        action: action,
+                                        actionOpen: actionOpen,
+                                        actionSuppressed:
+                                            actionOwner != null &&
+                                            actionOwner != message,
+                                        onActionHoverChanged: action == null
+                                            ? null
+                                            : (hovered) => _setMessageHovered(
+                                                message,
+                                                hovered,
+                                              ),
+                                        onLongPress: onLongPress,
+                                      );
+                                      if (chat?.canUnsend(message) != true) {
+                                        return bubble();
+                                      }
+                                      return _MessageActions(
+                                        key: ObjectKey(message),
+                                        onOpen: () => _openMenuFor(message),
+                                        onClose: () => _closeMenuFor(message),
+                                        onRemoved: () =>
+                                            _clearMessageActions(message),
+                                        onUnsend: () =>
+                                            unawaited(unsend(message)),
+                                        builder: (action, openMenu, isOpen) =>
+                                            bubble(
+                                              action: action,
+                                              actionOpen: isOpen,
+                                              onLongPress: openMenu,
+                                            ),
                                       );
                                     },
                                   ),
@@ -513,35 +575,54 @@ String _composerHint({
   return 'Type a message...';
 }
 
-class _MessageMoreButton extends StatefulWidget {
-  const _MessageMoreButton({required this.onUnsend});
+class _MessageActions extends StatefulWidget {
+  const _MessageActions({
+    required this.onUnsend,
+    required this.onOpen,
+    required this.onClose,
+    required this.onRemoved,
+    required this.builder,
+    super.key,
+  });
 
   final VoidCallback onUnsend;
+  final bool Function() onOpen;
+  final VoidCallback onClose;
+  final VoidCallback onRemoved;
+  final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)
+  builder;
 
   @override
-  State<_MessageMoreButton> createState() => _MessageMoreButtonState();
+  State<_MessageActions> createState() => _MessageActionsState();
 }
 
-class _MessageMoreButtonState extends State<_MessageMoreButton> {
+class _MessageActionsState extends State<_MessageActions> {
   final _portal = OverlayPortalController();
   final _triggerFocus = FocusNode();
   final _optionFocus = FocusNode();
 
   @override
   void dispose() {
+    widget.onRemoved();
     _optionFocus.dispose();
     _triggerFocus.dispose();
     super.dispose();
   }
 
-  void _dismiss() {
-    _portal.hide();
-    _triggerFocus.requestFocus();
+  void _show() {
+    if (widget.onOpen()) setState(_portal.show);
+  }
+
+  void _dismiss({bool restoreFocus = false}) {
+    if (!_portal.isShowing) return;
+    setState(_portal.hide);
+    widget.onClose();
+    if (restoreFocus) _triggerFocus.requestFocus();
   }
 
   @override
   Widget build(BuildContext context) {
-    return TextFieldTapRegion(
+    final trigger = TextFieldTapRegion(
       child: OverlayPortal.overlayChildLayoutBuilder(
         controller: _portal,
         overlayChildBuilder: (context, info) {
@@ -557,11 +638,12 @@ class _MessageMoreButtonState extends State<_MessageMoreButton> {
             ),
             child: TapRegion(
               groupId: _portal,
-              onTapOutside: (_) => _portal.hide(),
+              onTapOutside: (_) => _dismiss(),
               child: TextFieldTapRegion(
                 child: CallbackShortcuts(
                   bindings: {
-                    const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
+                    const SingleActivator(LogicalKeyboardKey.escape): () =>
+                        _dismiss(restoreFocus: true),
                   },
                   child: DecoratedBox(
                     decoration: _chatPopupDecoration,
@@ -576,7 +658,7 @@ class _MessageMoreButtonState extends State<_MessageMoreButton> {
                         child: TextButton(
                           focusNode: _optionFocus,
                           onPressed: () {
-                            _portal.hide();
+                            _dismiss();
                             widget.onUnsend();
                           },
                           style: TextButton.styleFrom(
@@ -607,19 +689,28 @@ class _MessageMoreButtonState extends State<_MessageMoreButton> {
           groupId: _portal,
           child: IconButton(
             focusNode: _triggerFocus,
+            tooltip: 'More message actions',
             visualDensity: VisualDensity.compact,
             onPressed: () {
-              _portal.toggle();
+              if (_portal.isShowing) {
+                _dismiss();
+                return;
+              }
+              _show();
               if (_portal.isShowing && _triggerFocus.hasFocus) {
                 _optionFocus.requestFocus();
               }
             },
             color: AppTheme.slate,
-            icon: const TotemIcon(TotemIcons.more, size: 18),
+            icon: const RotatedBox(
+              quarterTurns: 1,
+              child: TotemIcon(TotemIcons.more, size: 14),
+            ),
           ),
         ),
       ),
     );
+    return widget.builder(trigger, _show, _portal.isShowing);
   }
 }
 
