@@ -19,6 +19,7 @@ import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
 import 'package:totem_core/features/sessions/widgets/session_panels.dart';
+import 'package:totem_core/shared/router.dart';
 
 class VideoSessionScreen extends ConsumerStatefulWidget {
   const VideoSessionScreen({
@@ -336,20 +337,20 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
         ? null
         : RoomDisconnectionError(disconnectReason);
 
+    Future<void> rejoin() =>
+        TotemRouter.instance.rejoinSession(context, sessionEvent.slug);
+
     switch (screen) {
       case RoomScreen.error:
         return SessionErrorScreen(
-          onRetry: session.rejoin,
+          onRetry: rejoin,
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:
         return widget.loadingScreen;
       case RoomScreen.disconnected:
         if (isInternetDisconnect || isTechnicalDisconnect) {
-          return SessionErrorScreen(
-            onRetry: session.rejoin,
-            error: disconnectionError,
-          );
+          return SessionErrorScreen(onRetry: rejoin, error: disconnectionError);
         }
         return SessionDisconnectedScreen(
           session: sessionEvent,

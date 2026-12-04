@@ -196,6 +196,32 @@ final class ClientSecurity {
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];
+  static final totemRoomsApiGetMyAdmissionRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final totemRoomsApiGetAdmissionRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiUpdateSettingsRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final totemRoomsApiDecideRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiCancelRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final totemRoomsApiSyncRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
 
   static ApiConfig applyJWTAuth(ApiConfig config, String token) =>
       config.copyWith(

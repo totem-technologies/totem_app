@@ -62,50 +62,55 @@ void main() {
     },
   );
 
-  test(
-    'data routing and permission changes retain application intent',
-    () async {
-      final transport = FakeSessionTransport();
-      try {
-        await transport.connect('url', 'token');
-        final packet = SessionTransportPacket(
-          bytes: [1, 2],
-          topic: 'admission',
-          reliable: true,
-          recipients: ['keeper'],
-        );
-        await transport.publish(packet);
-        transport.setSubscriptionPermissions(
-          allowEveryone: false,
-          recipients: {'keeper'},
-        );
-        await transport.subscribeToExistingMedia();
-        check(transport.publications.single.reliable).isTrue();
-        check(transport.publications.single.recipients).deepEquals(['keeper']);
-        check(transport.recipients).deepEquals({'keeper'});
-        transport.publishFailure = Exception('publication failed');
-        await check(transport.publish(packet)).throws<Exception>();
-        check(transport.publications).length.equals(1);
-        const participant = ParticipantInfo(
-          sid: 'remote',
-          identity: 'keeper',
-          name: 'Keeper',
-        );
-        transport.emit(
-          const TransportParticipantChanged(participant, present: true),
-        );
-        check(transport.participants).deepEquals([participant]);
-        transport.emit(const TransportMetadataChanged('room state'));
-        check(transport.metadata).equals('room state');
-        transport.emit(
-          const TransportParticipantChanged(participant, present: false),
-        );
-        check(transport.participants).isEmpty();
-      } finally {
-        await transport.dispose();
-      }
-    },
-  );
+  test('data routing retains application intent', () async {
+    final transport = FakeSessionTransport();
+    try {
+      await transport.connect('url', 'token');
+      final packet = SessionTransportPacket(
+        bytes: [1, 2],
+        topic: 'admission',
+        reliable: true,
+        recipients: ['keeper'],
+      );
+      await transport.publish(packet);
+
+      check(transport.publications.single.reliable).isTrue();
+      check(transport.publications.single.recipients).deepEquals(['keeper']);
+
+      transport.publishFailure = Exception('publication failed');
+      await check(transport.publish(packet)).throws<Exception>();
+      check(transport.publications).length.equals(1);
+      const participant = ParticipantInfo(
+        sid: 'remote',
+        identity: 'keeper',
+        name: 'Keeper',
+      );
+      transport.emit(
+        const TransportParticipantChanged(participant, present: true),
+      );
+      check(transport.participants).deepEquals([
+        const ParticipantInfo(
+          sid: 'local',
+          identity: 'local',
+          name: 'Local participant',
+          isLocal: true,
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: true,
+        ),
+        participant,
+      ]);
+      transport.emit(const TransportMetadataChanged('room state'));
+      check(transport.metadata).equals('room state');
+      transport.emit(
+        const TransportParticipantChanged(participant, present: false),
+      );
+      check(transport.participants).length.equals(1);
+      check(transport.participants.single.isLocal).isTrue();
+    } finally {
+      await transport.dispose();
+    }
+  });
 
   test('claim transfers the existing connection exactly once', () async {
     final transport = FakeSessionTransport();

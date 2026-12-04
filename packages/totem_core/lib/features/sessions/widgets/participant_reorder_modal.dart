@@ -5,8 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
-import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
-import 'package:totem_core/features/sessions/admission/keeper_admission_roster.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
@@ -55,8 +53,6 @@ class _ParticipantReorderWidgetState
             ? null
             : (
                 talkingOrder: state.roomState.talkingOrder,
-                sessionSlug: state.roomState.sessionSlug,
-                connected: state.participants.participants,
                 keeper: state.roomState.keeper,
                 speakingNow: state.speakingNow,
               ),
@@ -65,12 +61,6 @@ class _ParticipantReorderWidgetState
     final visibleParticipants = ref.watch(sessionParticipantsProvider);
     if (sessionState == null) return const SizedBox.shrink();
 
-    final roster = ref.watch(
-      keeperAdmissionRosterProvider(
-        sessionState.sessionSlug,
-        sessionState.keeper,
-      ),
-    );
     final visibleIdentities = visibleParticipants
         .map((participant) => participant.identity)
         .toSet();
@@ -90,12 +80,6 @@ class _ParticipantReorderWidgetState
       return const Center(child: Text('No participants to reorder'));
     }
 
-    final canSave = _rosterReady(
-      roster,
-      sessionState.connected.map((participant) => participant.identity),
-      visibleIdentities,
-      keeperSlug,
-    );
     final viewportKind = ViewportResolver.getViewportKind(context);
 
     return PopScope(
@@ -298,7 +282,7 @@ class _ParticipantReorderWidgetState
                                 Expanded(
                                   child: ElevatedButton(
                                     style: SessionButtonStyle.filled(),
-                                    onPressed: _loading || !canSave
+                                    onPressed: _loading
                                         ? null
                                         : () async {
                                             setState(() => _loading = true);
@@ -322,26 +306,7 @@ class _ParticipantReorderWidgetState
                                                 )
                                                 .toSet();
                                             if (latestState == null ||
-                                                !_rosterReady(
-                                                  ref.read(
-                                                    keeperAdmissionRosterProvider(
-                                                      latestState
-                                                          .roomState
-                                                          .sessionSlug,
-                                                      latestState
-                                                          .roomState
-                                                          .keeper,
-                                                    ),
-                                                  ),
-                                                  latestState
-                                                      .participants
-                                                      .participants
-                                                      .map(
-                                                        (participant) =>
-                                                            participant
-                                                                .identity,
-                                                      ),
-                                                  latestIdentities,
+                                                !latestIdentities.contains(
                                                   latestState.roomState.keeper,
                                                 )) {
                                               setState(() => _loading = false);
@@ -402,24 +367,6 @@ class _ParticipantReorderWidgetState
         ),
       ),
     );
-  }
-
-  bool _rosterReady(
-    AsyncValue<KeeperAdmissionRosterStore> roster,
-    Iterable<String> connected,
-    Set<String> visible,
-    String keeper,
-  ) {
-    final store = roster.value;
-    if (roster.isLoading || roster.hasError || store == null) return false;
-    final ready = store.members.toSet().difference(
-      store.awaitingReadiness.toSet(),
-    );
-    final expected = connected
-        .where((identity) => identity == keeper || ready.contains(identity))
-        .toSet();
-    return expected.contains(keeper) &&
-        const SetEquality<String>().equals(expected, visible);
   }
 
   void _syncOrder(

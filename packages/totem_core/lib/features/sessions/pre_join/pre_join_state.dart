@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' hide SessionOptions;
 import 'package:totem_core/features/permissions/model.dart';
-import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
+import 'package:totem_core/features/sessions/admission/participant_admission.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 
 enum PreJoinCapturePhase {
@@ -126,8 +126,6 @@ class PreJoinFlowState {
 
     this.admissionStatus,
     this.isReturningParticipant = false,
-    this.sessionStartedAtAdmission,
-    this.keeperAvailability = AdmissionKeeperAvailability.checking,
     this.error,
   });
 
@@ -136,8 +134,6 @@ class PreJoinFlowState {
 
   final AdmissionStatus? admissionStatus;
   final bool isReturningParticipant;
-  final bool? sessionStartedAtAdmission;
-  final AdmissionKeeperAvailability keeperAvailability;
   final Object? error;
 
   PreJoinFlowState copyWith({
@@ -148,8 +144,6 @@ class PreJoinFlowState {
     AdmissionStatus? admissionStatus,
     bool clearAdmissionStatus = false,
     bool? isReturningParticipant,
-    bool? sessionStartedAtAdmission,
-    AdmissionKeeperAvailability? keeperAvailability,
     Object? error,
     bool clearError = false,
   }) {
@@ -165,11 +159,6 @@ class PreJoinFlowState {
       isReturningParticipant:
           !clearAdmissionStatus &&
           (isReturningParticipant ?? this.isReturningParticipant),
-      sessionStartedAtAdmission: clearAdmissionStatus
-          ? null
-          : sessionStartedAtAdmission ?? this.sessionStartedAtAdmission,
-      keeperAvailability: keeperAvailability ?? this.keeperAvailability,
-
       error: clearError ? null : error ?? this.error,
     );
   }

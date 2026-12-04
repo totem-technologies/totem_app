@@ -3,6 +3,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:degenerate_runtime/degenerate_runtime.dart';
+import '../models/admission_decision_input.dart';
+import '../models/admission_snapshot.dart';
+import '../models/admission_view.dart';
 import '../models/event_request.dart';
 import '../models/join_response.dart';
 import '../models/remove_participant_payload.dart';
@@ -22,7 +25,7 @@ final class RoomsApi with ApiExecutor {
 
   /// Submit a state transition event
   ///
-  /// All state mutations go through this endpoint. The server validates the transition, persists it, and broadcasts the new state to LiveKit.
+  /// All state mutations go through this endpoint. The server validates the transition, persists it, and broadcasts the new state to LiveKit. A ban can commit even if LiveKit removal returns an error. Fetch the state; if the participant is banned, retry POST /{session_slug}/remove/{participant_identity}?reason=ban rather than replaying the ban event.
   ///
   /// `POST /api/mobile/protected/rooms/{session_slug}/event`
   Future<ApiResult<RoomState, RoomErrorResponse>> totemRoomsApiPostEvent({
@@ -50,7 +53,7 @@ final class RoomsApi with ApiExecutor {
       },
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -87,7 +90,7 @@ final class RoomsApi with ApiExecutor {
       },
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -124,7 +127,7 @@ final class RoomsApi with ApiExecutor {
       },
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -161,7 +164,7 @@ final class RoomsApi with ApiExecutor {
       },
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -196,7 +199,7 @@ final class RoomsApi with ApiExecutor {
       onSuccess: (_) {},
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -231,7 +234,7 @@ final class RoomsApi with ApiExecutor {
       onSuccess: (_) {},
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -265,7 +268,7 @@ final class RoomsApi with ApiExecutor {
       onSuccess: (_) {},
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
@@ -285,6 +288,7 @@ final class RoomsApi with ApiExecutor {
     required String sessionSlug,
     required String participantIdentity,
     RemoveReason? reason,
+    String? requestId,
     RequestOptions? options,
   }) async {
     final queryParameters = <String, String>{
@@ -293,6 +297,9 @@ final class RoomsApi with ApiExecutor {
     final queryParametersList = <ApiQueryParameter>[];
     if (reason != null) {
       queryParameters['reason'] = reason.toJson();
+    }
+    if (requestId != null) {
+      queryParameters['request_id'] = requestId;
     }
 
     final headers = <String, String>{...apiConfig.defaultHeaders};
@@ -315,7 +322,231 @@ final class RoomsApi with ApiExecutor {
       },
       onError: (response) {
         switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Get My Admission
+  ///
+  /// `GET /api/mobile/protected/rooms/{session_slug}/admission/me`
+  Future<ApiResult<AdmissionView, RoomErrorResponse>>
+  totemRoomsApiGetMyAdmission({
+    required String sessionSlug,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+
+    final request = ApiRequest(
+      method: 'GET',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission/me',
+      headers: headers,
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (response) {
+        final json = jsonDecode(response.body);
+        return AdmissionView.fromJson(json as Map<String, dynamic>);
+      },
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Get Admission
+  ///
+  /// `GET /api/mobile/protected/rooms/{session_slug}/admission`
+  Future<ApiResult<AdmissionSnapshot, RoomErrorResponse>>
+  totemRoomsApiGetAdmission({
+    required String sessionSlug,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+
+    final request = ApiRequest(
+      method: 'GET',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission',
+      headers: headers,
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (response) {
+        final json = jsonDecode(response.body);
+        return AdmissionSnapshot.fromJson(json as Map<String, dynamic>);
+      },
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Update Settings
+  ///
+  /// `PATCH /api/mobile/protected/rooms/{session_slug}/admission/settings`
+  Future<ApiResult<void, RoomErrorResponse>> totemRoomsApiUpdateSettings({
+    required String sessionSlug,
+    required bool approvalRequired,
+    RequestOptions? options,
+  }) async {
+    final queryParameters = <String, String>{
+      ...apiConfig.defaultQueryParameters,
+    };
+    final queryParametersList = <ApiQueryParameter>[];
+    queryParameters['approval_required'] = approvalRequired.toString();
+
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+
+    final request = ApiRequest(
+      method: 'PATCH',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission/settings',
+      headers: headers,
+      queryParameters: queryParameters,
+      queryParametersList: queryParametersList,
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (_) {},
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Decide
+  ///
+  /// `POST /api/mobile/protected/rooms/{session_slug}/admission/decision`
+  Future<ApiResult<void, RoomErrorResponse>> totemRoomsApiDecide({
+    required String sessionSlug,
+    required AdmissionDecisionInput body,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+    headers['Content-Type'] = 'application/json';
+
+    final request = ApiRequest(
+      method: 'POST',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission/decision',
+      headers: headers,
+      body: jsonEncode(body.toJson()),
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (_) {},
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Cancel
+  ///
+  /// `DELETE /api/mobile/protected/rooms/{session_slug}/admission/entries/{request_id}`
+  Future<ApiResult<void, RoomErrorResponse>> totemRoomsApiCancel({
+    required String sessionSlug,
+    required String requestId,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+
+    final request = ApiRequest(
+      method: 'DELETE',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission/entries/${Uri.encodeComponent(requestId)}',
+      headers: headers,
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (_) {},
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Sync
+  ///
+  /// `POST /api/mobile/protected/rooms/{session_slug}/admission/sync`
+  Future<ApiResult<void, RoomErrorResponse>> totemRoomsApiSync({
+    required String sessionSlug,
+    String? identity,
+    RequestOptions? options,
+  }) async {
+    final queryParameters = <String, String>{
+      ...apiConfig.defaultQueryParameters,
+    };
+    final queryParametersList = <ApiQueryParameter>[];
+    if (identity != null) {
+      queryParameters['identity'] = identity;
+    }
+
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+
+    final request = ApiRequest(
+      method: 'POST',
+      path:
+          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/admission/sync',
+      headers: headers,
+      queryParameters: queryParameters,
+      queryParametersList: queryParametersList,
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (_) {},
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 409 || 500 || 503 || 504:
             final json = jsonDecode(response.body);
             return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:

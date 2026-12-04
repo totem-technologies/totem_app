@@ -1,4 +1,3 @@
-import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 enum SessionCommunicationTopics {
@@ -9,6 +8,8 @@ enum SessionCommunicationTopics {
   const SessionCommunicationTopics(this.topic);
   final String topic;
 }
+
+const sessionAdmissionV2Topic = 'totem.admission.v2';
 
 /// Routes the existing protocols. The runtime remains the only subscriber.
 class SessionPacketRouter {
@@ -32,7 +33,7 @@ class SessionPacketRouter {
       } else if (packet.topic ==
           SessionCommunicationTopics.participantRemoved.topic) {
         removal(packet);
-      } else if (packet.topic == AdmissionProtocol.topic) {
+      } else if (packet.topic == sessionAdmissionV2Topic) {
         admission(event);
       }
     } else {

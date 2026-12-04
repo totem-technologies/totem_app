@@ -10,6 +10,7 @@ final class RemoveReason {
     return switch (json) {
       'remove' => remove,
       'ban' => ban,
+      'declined' => declined,
       _ => RemoveReason._(json),
     };
   }
@@ -18,7 +19,9 @@ final class RemoveReason {
 
   static const RemoveReason ban = RemoveReason._('ban');
 
-  static const List<RemoveReason> values = [remove, ban];
+  static const RemoveReason declined = RemoveReason._('declined');
+
+  static const List<RemoveReason> values = [remove, ban, declined];
 
   final String value;
 

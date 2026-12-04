@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
+// The pinned SDK lacks a public remote participant permission event.
+// ignore: implementation_imports
+import 'package:livekit_client/src/internal/events.dart' as signal;
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
@@ -25,7 +28,7 @@ class LiveKitSessionTransportFactory implements SessionTransportFactory {
     cameraOptions: roomOptions.defaultCameraCaptureOptions,
     localMedia: localMedia,
     roomMedia: roomMedia,
-  );
+  ).._observePermissionSignals();
 }
 
 /// The SDK room never escapes through the SessionTransport contract.
@@ -104,32 +107,45 @@ class LiveKitSessionTransport implements SessionTransport {
       ..on<sdk.LocalTrackPublishedEvent>(
         (_) => _emit(const TransportMediaChanged()),
       )
-      ..on<sdk.TrackPublishedEvent>((event) {
-        _emit(const TransportMediaChanged());
-        if (_subscribeExisting) {
-          unawaited(
-            _subscribe(event.publication).catchError((
-              Object error,
-              StackTrace stackTrace,
-            ) {
-              if (!_disposed) _events.addError(error, stackTrace);
-            }),
-          );
+      ..on<sdk.ParticipantPermissionsUpdatedEvent>(
+        (_) => _emit(const TransportMediaChanged()),
+      )
+      ..on<sdk.TrackPublishedEvent>((_) => _emit(const TransportMediaChanged()))
+      ..on<sdk.TrackUnpublishedEvent>(
+        (_) => _emit(const TransportMediaChanged()),
+      )
+      ..on<sdk.TrackSubscriptionPermissionChangedEvent>(
+        (_) => _emit(const TransportMediaChanged()),
+      );
+  }
+  sdk.EventsListener<sdk.SignalEvent>? _permissionSignals;
+  Timer? _permissionUpdate;
+
+  // The pinned SDK applies remote participant permissions but only emits a
+  // permission event for the local participant. Observe that same LiveKit
+  // signal and invalidate after the SDK has processed its queued updates.
+  void _observePermissionSignals() {
+    // ignore: invalid_use_of_internal_member
+    _permissionSignals = _room.engine.signalClient.createListener()
+      ..on<signal.SignalParticipantUpdateEvent>((event) {
+        if (!event.participants.any(
+          (info) => info.hasPermission() && info.identity != localIdentity,
+        )) {
+          return;
         }
-      })
-      ..on<sdk.TrackUnpublishedEvent>((event) {
-        _subscriptions.remove(event.publication);
-        _emit(const TransportMediaChanged());
+        _permissionUpdate ??= Timer(Duration.zero, () {
+          _permissionUpdate = null;
+          _emit(const TransportMediaChanged());
+        });
       });
   }
+
   final sdk.Room _room;
 
   /// Infrastructure compatibility access only; remove with B2/C2 consumers.
   sdk.Room get legacyRoomForB2AndC2 => _room;
   late final sdk.EventsListener<sdk.RoomEvent> _listener;
   final _events = StreamController<SessionTransportEvent>.broadcast(sync: true);
-  final Map<sdk.RemoteTrackPublication, Object> _subscriptions = Map.identity();
-  bool _subscribeExisting = false;
   bool _disposed = false;
   Future<void>? _disposal;
   @override
@@ -288,51 +304,6 @@ class LiveKitSessionTransport implements SessionTransport {
   }
 
   @override
-  void setSubscriptionPermissions({
-    required bool allowEveryone,
-    required Set<String> recipients,
-  }) {
-    _requireActive();
-    final local = _room.localParticipant;
-    if (local == null) throw StateError('Transport has no local participant');
-    local.setTrackSubscriptionPermissions(
-      allParticipantsAllowed: allowEveryone,
-      trackPermissions: recipients
-          .map((id) => sdk.ParticipantTrackPermission(id, true, null))
-          .toList(),
-    );
-  }
-
-  Future<void> _subscribe(sdk.RemoteTrackPublication publication) async {
-    if (_disposed || _subscriptions.containsKey(publication)) return;
-    final token = Object();
-    _subscriptions[publication] = token;
-    try {
-      await publication.subscribe();
-    } catch (error, stackTrace) {
-      if (identical(_subscriptions[publication], token)) {
-        _subscriptions.remove(publication);
-      }
-      throw failure(
-        error,
-        stackTrace,
-        fallback: SessionTransportFailureKind.subscription,
-      );
-    }
-  }
-
-  @override
-  Future<void> subscribeToExistingMedia() async {
-    _requireActive();
-    _subscribeExisting = true;
-    await Future.wait(
-      _room.remoteParticipants.values
-          .expand((p) => p.getTrackPublications())
-          .map(_subscribe),
-    );
-  }
-
-  @override
   Future<void> disconnect() async {
     _requireActive();
     await _room.disconnect();
@@ -342,7 +313,9 @@ class LiveKitSessionTransport implements SessionTransport {
   Future<void> dispose() => _disposal ??= _dispose();
   Future<void> _dispose() async {
     _disposed = true;
+    _permissionUpdate?.cancel();
     try {
+      await _permissionSignals?.dispose();
       await _listener.dispose();
     } finally {
       try {
@@ -350,7 +323,6 @@ class LiveKitSessionTransport implements SessionTransport {
       } finally {
         localMedia.attach(null);
         roomMedia.attach(null);
-        _subscriptions.clear();
         try {
           await _room.dispose();
         } finally {

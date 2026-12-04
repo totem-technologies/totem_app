@@ -104,11 +104,7 @@ SessionActionErrorCopy? sessionActionErrorCopy(
     SessionAction.removeParticipant => switch (kind) {
       SessionCommandFailureKind.unknownOutcome => (
         title: "We're not sure $name was removed",
-        message: 'Give it a moment before trying again.',
-      ),
-      SessionCommandFailureKind.partialSuccess => (
-        title: '$name was removed',
-        message: "Some cleanup didn't finish. Please keep the session open.",
+        message: 'Check their status before trying again.',
       ),
       _ => (title: "Couldn't remove $name", message: _checkConnection),
     },

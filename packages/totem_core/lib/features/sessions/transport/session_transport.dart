@@ -132,15 +132,26 @@ abstract interface class SessionTransport {
   Future<void> prepare(String url, String token);
   Future<void> connect(String url, String token, {bool autoSubscribe = true});
   Future<void> publish(SessionTransportPacket packet);
-  void setSubscriptionPermissions({
-    required bool allowEveryone,
-    required Set<String> recipients,
-  });
-  Future<void> subscribeToExistingMedia();
   Future<void> disconnect();
 
   /// Idempotent; cancels event delivery before releasing the underlying room.
   Future<void> dispose();
+}
+
+extension SessionTransportAdmissionAccess on SessionTransport {
+  bool get hasLocalAdmissionAccess =>
+      connectionState == SessionTransportConnectionState.connected &&
+      participants.any((p) => p.isLocal && p.hasAdmissionAccess);
+}
+
+extension SessionTransportMessageTargets on SessionTransport {
+  List<String> get messageDestinationIdentities => [
+    for (final participant in participants)
+      if (!participant.isLocal &&
+          participant.identity != localIdentity &&
+          participant.canExchangeMedia)
+        participant.identity,
+  ];
 }
 
 abstract interface class SessionTransportFactory {

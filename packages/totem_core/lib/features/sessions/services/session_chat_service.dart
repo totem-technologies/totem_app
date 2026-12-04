@@ -16,6 +16,7 @@ enum ChatSendOutcome {
   disconnected,
   invalidMessage,
   failed,
+  noRecipients,
 }
 
 /// Session-local chat authority; panel selection and unread state are UI state.
@@ -96,15 +97,13 @@ class SessionChatService extends ChangeNotifier {
         ? null
         : recipientIdentity;
     final local = connection.localIdentity!;
-    if (recipient == null) {
-      if (!isKeeper()) return ChatSendOutcome.unauthorized;
-    } else {
+    if (recipient == null && !isKeeper()) return ChatSendOutcome.unauthorized;
+    final destinations = connection.messageDestinationIdentities;
+    if (destinations.isEmpty) return ChatSendOutcome.noRecipients;
+    if (recipient != null) {
       if (recipient == local ||
           (!isKeeper() && recipient != keeperIdentity()) ||
-          !connection.participants.any(
-            (participant) =>
-                participant.identity == recipient && !participant.isLocal,
-          )) {
+          !destinations.contains(recipient)) {
         return ChatSendOutcome.invalidRecipient;
       }
     }
@@ -126,7 +125,7 @@ class SessionChatService extends ChangeNotifier {
               bytes: utf8.encode(message.toJson()),
               topic: SessionCommunicationTopics.chat.topic,
               reliable: true,
-              recipients: recipient == null ? const [] : [recipient],
+              recipients: recipient == null ? destinations : [recipient],
             ),
           )
           .timeout(const Duration(seconds: 5));

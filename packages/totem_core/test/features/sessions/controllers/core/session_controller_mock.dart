@@ -3,7 +3,6 @@ import 'package:livekit_client/livekit_client.dart'
     hide ConnectionState, SessionOptions;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
@@ -33,9 +32,41 @@ const testSessionOptions = SessionOptions(
   cameraOptions: SessionController.defaultCameraCaptureOptions,
 );
 
-class MockSessionController extends Mock implements SessionController {
+class FakeSessionAdmissionService extends Fake
+    implements SessionAdmissionService {
+  int syncCalls = 0;
+
   @override
-  final SessionAdmissionService admission = FakeAdmissionService();
+  AdmissionSnapshot? get snapshot => null;
+  @override
+  bool get approvalRequired => true;
+  @override
+  List<AdmissionEntry> get requests => const [];
+  @override
+  Object? get error => null;
+  @override
+  bool get loading => false;
+  @override
+  bool get busy => false;
+  @override
+  void addListener(void Function() listener) {}
+  @override
+  void removeListener(void Function() listener) {}
+  @override
+  void sync() => syncCalls++;
+  @override
+  Future<void> updateSettings(bool required) async {}
+  @override
+  Future<void> decide(AdmissionEntry entry, bool approve) async {}
+  @override
+  Future<void> declinePermanently(AdmissionEntry entry) async {}
+  @override
+  Future<void> allow(AdmissionEntry entry) async {}
+  @override
+  Future<bool> admitAll() async => true;
+}
+
+class MockSessionController extends Mock implements SessionController {
   FakeLocalMedia mockLocalMedia = FakeLocalMedia();
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
 
@@ -134,6 +165,9 @@ class FakeSessionController implements SessionController {
     return _roomTransport;
   }
 
+  @override
+  final FakeSessionAdmissionService admission = FakeSessionAdmissionService();
+
   SessionKeeperController? _keeper;
   @override
   SessionKeeperController get keeper => _keeper ??= _FakeKeeper(
@@ -143,7 +177,6 @@ class FakeSessionController implements SessionController {
       isKeeper: isCurrentUserKeeper,
       transport: () => transport,
       applyState: applyRoomState,
-      prepareRemoval: admission.prepareRemoval,
       markRemoved: markParticipantRemoved,
       leave: disconnectFromRoom,
       onError: (_, _) {},
@@ -153,8 +186,6 @@ class FakeSessionController implements SessionController {
   );
   @override
   SessionAttempt? activeAttempt;
-  @override
-  SessionAdmissionService admission = FakeAdmissionService();
   SessionRoomState mockState = _createSessionState();
   SessionDeviceController mockDevices = FakeSessionDeviceController();
   bool disconnectFromRoomCalled = false;
@@ -174,8 +205,6 @@ class FakeSessionController implements SessionController {
 
   @override
   SessionRoomState get state => mockState;
-  @override
-  SessionRoomState get admissionState => state;
 
   @override
   void applyRoomState(RoomState roomState) {
@@ -220,63 +249,8 @@ class FakeSessionController implements SessionController {
   @override
   void markParticipantRemoved(RemoveReason reason) {}
 
-  Set<String> mediaRecipients = {};
-  @override
-  void updateAdmittedMediaRecipients(Set<String> identities) {
-    mediaRecipients = Set.of(identities);
-  }
-
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class FakeAdmissionService extends Fake implements SessionAdmissionService {
-  @override
-  bool get approvalRequired => true;
-
-  @override
-  bool get mounted => true;
-
-  @override
-  void setApprovalRequired(bool value) {}
-  Future<void> Function(String)? onRevoke;
-  @override
-  bool get busy => false;
-  @override
-  Set<String> get unresolvedRemovals => const {};
-  @override
-  Set<String> get admittedIdentities => const {};
-  @override
-  String? get error => null;
-  @override
-  String? get recoveryError => null;
-  @override
-  bool get hasCorruptRemovalJournal => false;
-  @override
-  KeeperAdmissionController? get keeperController => null;
-  @override
-  void addListener(void Function() listener) {}
-  @override
-  void removeListener(void Function() listener) {}
-  @override
-  void requireRemovalReady() {
-    if (onRevoke == null) throw StateError('Admission is not ready');
-  }
-
-  @override
-  Future<PreparedAdmissionRemoval> prepareRemoval(String identity) async {
-    requireRemovalReady();
-    return PreparedAdmissionRemoval(
-      commit: () => revokeRemovedParticipant(identity),
-      reject: () async {},
-      unknown: () async {},
-    );
-  }
-
-  @override
-  Future<void> revokeRemovedParticipant(String identity) async {
-    await onRevoke!(identity);
-  }
 }
 
 class _FakeKeeper extends Fake implements SessionKeeperController {

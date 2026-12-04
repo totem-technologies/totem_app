@@ -141,6 +141,17 @@ void main() {
         room.transportEvents.emit(
           sdk.ParticipantConnectedEvent(participant: remote),
         );
+        final permissionUpdate = transport.events.firstWhere(
+          (event) => event is TransportMediaChanged,
+        );
+        room.transportEvents.emit(
+          sdk.TrackSubscriptionPermissionChangedEvent(
+            participant: remote,
+            publication: MockRemoteTrackPublication<sdk.RemoteTrack>(),
+            state: sdk.TrackSubscriptionState.notAllowed,
+          ),
+        );
+        await permissionUpdate;
         room.transportEvents.emit(
           sdk.ParticipantDisconnectedEvent(participant: remote),
         );
@@ -149,16 +160,16 @@ void main() {
         check(
           events.whereType<TransportMetadataChanged>().single.metadata,
         ).equals('versioned state');
+        final joined = events.whereType<TransportParticipantChanged>().first;
+        check(joined.present).isTrue();
+        check(joined.participant.canPublish).isTrue();
+        check(joined.participant.canSubscribe).isTrue();
         check(
           events
               .whereType<TransportParticipantChanged>()
               .map((e) => e.present)
               .toList(),
         ).deepEquals([true, false]);
-        transport.setSubscriptionPermissions(
-          allowEveryone: false,
-          recipients: {'keeper'},
-        );
 
         await transport.publish(
           SessionTransportPacket(

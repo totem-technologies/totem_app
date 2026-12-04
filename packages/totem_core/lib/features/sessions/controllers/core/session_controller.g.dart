@@ -58,7 +58,7 @@ final class SessionControllerProvider
   }
 }
 
-String _$sessionControllerHash() => r'ad58565474d47a00a77d502d5275085e4185d308';
+String _$sessionControllerHash() => r'aff65365c5e6fb2dc6ce87334643d79fa57702ad';
 
 final class SessionControllerFamily extends $Family
     with

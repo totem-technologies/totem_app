@@ -25,7 +25,9 @@ bool isTerminalSessionJoinError(Object? error) {
     RoomErrorResponse(:final code)
         when code == ErrorCode.notJoinable ||
             code == ErrorCode.roomAlreadyEnded ||
-            code == ErrorCode.roomNotActive =>
+            code == ErrorCode.roomNotActive ||
+            code == ErrorCode.permanentlyDeclined ||
+            code == ErrorCode.banned =>
       true,
     _ => false,
   };
@@ -138,6 +140,50 @@ Future<JoinResponse> sessionToken(Ref ref, String sessionSlug) {
   );
 }
 
+class SessionRepository {
+  SessionRepository(Ref ref) : _rooms = ref.read(apiServiceProvider).rooms;
+  final RoomsApi _rooms;
+
+  Future<AdmissionView> getMyAdmission(String slug) => _call(
+    'get my admission',
+    () => _rooms.totemRoomsApiGetMyAdmission(sessionSlug: slug),
+  );
+  Future<AdmissionSnapshot> getAdmission(String slug) => _call(
+    'get admission',
+    () => _rooms.totemRoomsApiGetAdmission(sessionSlug: slug),
+  );
+  Future<void> updateAdmissionSettings(String slug, bool required) => _call(
+    'update admission settings',
+    () => _rooms.totemRoomsApiUpdateSettings(
+      sessionSlug: slug,
+      approvalRequired: required,
+    ),
+  );
+  Future<void> decideAdmission(String slug, AdmissionDecisionInput input) =>
+      _call(
+        'decide admission',
+        () => _rooms.totemRoomsApiDecide(sessionSlug: slug, body: input),
+      );
+  Future<void> cancelAdmission(String slug, String id) => _call(
+    'cancel admission',
+    () => _rooms.totemRoomsApiCancel(sessionSlug: slug, requestId: id),
+  );
+  Future<void> syncAdmission(String slug) => _call(
+    'synchronize attendance',
+    () => _rooms.totemRoomsApiSync(sessionSlug: slug),
+  );
+
+  Future<T> _call<T>(
+    String operation,
+    Future<ApiResult<T, RoomErrorResponse>> Function() call,
+  ) => RepositoryUtils.handleApiCall<T>(
+    apiCall: call,
+    operationName: operation,
+    timeout: _shortTimeoutDuration,
+    shouldReport: (_) => false,
+  );
+}
+
 @riverpod
 Future<RoomState> roomState(
   Ref ref,
@@ -177,7 +223,7 @@ Future<void> removeParticipant(
       participantIdentity: participantIdentity,
     ),
     operationName: 'remove participant',
-    retryOnNetworkError: true,
+    timeout: _shortTimeoutDuration,
   );
 }
 

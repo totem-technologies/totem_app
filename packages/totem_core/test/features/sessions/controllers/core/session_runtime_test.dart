@@ -21,7 +21,6 @@ class _Harness {
   int retained = 0;
   Future<void> Function()? cleaning;
   late final runtime = SessionRuntime(
-    factory: factory,
     previousEntryCleanup: previousEntryCleanup,
     onEvent: events.add,
     onCancel: () {},
@@ -47,11 +46,22 @@ class _Harness {
     },
   );
 
-  Future<SessionJoinResult> connect(SessionAttempt attempt) async {
-    final transport = await runtime.prepare(attempt, 'url', 'token');
+  Future<SessionJoinResult> join({
+    Future<SessionJoinResult> Function(SessionAttempt)? operation,
+  }) => runtime.join(
+    offer: ConnectedSessionLease.deferred(
+      identity: Object(),
+      connected: () => true,
+      claim: () =>
+          factory.create()
+            ..connectionState = SessionTransportConnectionState.connected,
+      release: () async {},
+    ),
+    operation: operation ?? activate,
+  );
+
+  Future<SessionJoinResult> activate(SessionAttempt attempt) async {
     await runtime.activate();
-    attempt.requireCurrent();
-    await transport.connect('url', 'token');
     attempt.requireCurrent();
     return SessionJoinResult.success;
   }
@@ -93,21 +103,16 @@ void main() {
   }
 
   test(
-    'leave cancels pending connect; its late completion cannot affect a new entry',
+    'leave cancels pending activation; its late completion cannot affect a new entry',
     () async {
       final h = _Harness();
       final gate = Completer<void>();
       final started = Completer<void>();
       final oldEntry = h.runtime.entryIdentity;
-      final first = h.runtime.join(
-        operation: (attempt) async {
-          final transport =
-              (await h.runtime.prepare(attempt, 'url', 'token')
-                    as FakeSessionTransport)
-                ..connectCompletion = gate;
-          final connecting = transport.connect('url', 'token');
+      final first = h.join(
+        operation: (_) async {
           started.complete();
-          await connecting;
+          await gate.future;
           return SessionJoinResult.success;
         },
       );
@@ -115,9 +120,7 @@ void main() {
       await Future.wait([h.leave(), h.leave()]);
       final old = h.factory.created.single;
       check(old.underlyingDisposals).equals(1);
-      check(
-        await h.runtime.join(operation: h.connect),
-      ).equals(SessionJoinResult.success);
+      check(await h.join()).equals(SessionJoinResult.success);
       check(identical(h.runtime.entryIdentity, oldEntry)).isFalse();
       final current = h.runtime.transport;
       gate.complete();
@@ -146,7 +149,7 @@ void main() {
       };
       final cleanup = h.runtime.cleanup();
       await cleanupStarted.future;
-      final nextJoin = h.runtime.join(operation: h.connect);
+      final nextJoin = h.join();
       check(h.factory.created).isEmpty();
       h.cleaning = null;
       cleanupGate.complete();
@@ -164,9 +167,7 @@ void main() {
     'retry waits for old cleanup, and old events cannot reach the new attempt',
     () async {
       final h = _Harness();
-      check(
-        await h.runtime.join(operation: h.connect),
-      ).equals(SessionJoinResult.success);
+      check(await h.join()).equals(SessionJoinResult.success);
       final old = h.factory.created.single;
       final cleanupStarted = Completer<void>();
       final cleanupGate = Completer<void>();
@@ -176,7 +177,7 @@ void main() {
       };
       final cleanup = h.runtime.cleanup();
       await cleanupStarted.future;
-      final joining = h.runtime.join(operation: h.connect);
+      final joining = h.join();
       old.emit(const TransportMetadataChanged('stale'));
       check(h.events.whereType<TransportMetadataChanged>()).isEmpty();
       check(h.factory.created).length.equals(1);
@@ -222,7 +223,7 @@ void main() {
       final lease = ConnectedSessionLease(connection);
       await connection.disconnect();
       check(
-        await h.runtime.join(offer: lease, operation: h.connect),
+        await h.runtime.join(offer: lease, operation: h.activate),
       ).equals(SessionJoinResult.retryableFailure);
       check(connection.underlyingDisposals).equals(1);
       check(h.runtime.transport).isNull();
@@ -238,9 +239,7 @@ void main() {
     'reconnect keeps the connection and page exit initiates disconnect immediately',
     () async {
       final h = _Harness();
-      check(
-        await h.runtime.join(operation: h.connect),
-      ).equals(SessionJoinResult.success);
+      check(await h.join()).equals(SessionJoinResult.success);
       final connection = h.factory.created.single
         ..emit(
           const TransportConnectionChanged(
@@ -255,7 +254,7 @@ void main() {
         ),
       );
       check(h.runtime.phase).equals(SessionRuntimePhase.connected);
-      check(connection.connectCalls).equals(1);
+      check(connection.connectCalls).equals(0);
       h.runtime.leaveOnPageExit();
       check(connection.disconnectCalls).equals(1);
       await h.runtime.dispose();
@@ -267,9 +266,7 @@ void main() {
     'page exit reports disconnect failure without an uncaught future',
     () async {
       final h = _Harness();
-      check(
-        await h.runtime.join(operation: h.connect),
-      ).equals(SessionJoinResult.success);
+      check(await h.join()).equals(SessionJoinResult.success);
       final connection = h.factory.created.single;
       await connection.dispose();
 
@@ -288,9 +285,7 @@ void main() {
     'cleanup failures still release connection and infrastructure',
     () async {
       final h = _Harness();
-      check(
-        await h.runtime.join(operation: h.connect),
-      ).equals(SessionJoinResult.success);
+      check(await h.join()).equals(SessionJoinResult.success);
       h.cleaning = () async {
         throw StateError('feature cleanup failed');
       };
@@ -306,7 +301,7 @@ void main() {
     'a replacement runtime waits for the previous entry to release its connection',
     () async {
       final old = _Harness();
-      await old.runtime.join(operation: old.connect);
+      await old.join();
       final cleanupStarted = Completer<void>();
       final gate = Completer<void>();
       old.cleaning = () {
@@ -315,7 +310,7 @@ void main() {
       };
       final next = _Harness(previousEntryCleanup: old.runtime.dispose());
       await cleanupStarted.future;
-      final joining = next.runtime.join(operation: next.connect);
+      final joining = next.join();
       await Future<void>.value();
       check(next.factory.created).isEmpty();
       gate.complete();
@@ -334,9 +329,7 @@ void main() {
         StateError('disconnect failed'),
       );
       final next = _Harness(previousEntryCleanup: previousCleanup);
-      check(
-        await next.runtime.join(operation: next.connect),
-      ).equals(SessionJoinResult.success);
+      check(await next.join()).equals(SessionJoinResult.success);
       check(next.factory.created).length.equals(1);
       await next.runtime.dispose();
     },
@@ -349,14 +342,10 @@ void main() {
         operation: (_) async => SessionJoinResult.fatalFailure,
       ),
     ).equals(SessionJoinResult.fatalFailure);
-    check(
-      await h.runtime.join(operation: h.connect),
-    ).equals(SessionJoinResult.fatalFailure);
+    check(await h.join()).equals(SessionJoinResult.fatalFailure);
     check(h.factory.created).isEmpty();
     await h.runtime.reset();
-    check(
-      await h.runtime.join(operation: h.connect),
-    ).equals(SessionJoinResult.success);
+    check(await h.join()).equals(SessionJoinResult.success);
     await h.runtime.dispose();
   });
 

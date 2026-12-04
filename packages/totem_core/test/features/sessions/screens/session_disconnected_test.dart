@@ -356,6 +356,17 @@ void main() {
         check(result).equals(SessionDisconnectedReason.banned);
       });
 
+      test('declined removal resolves to the temporary decline reason', () {
+        final result = resolveDisconnectedReason(
+          sessionState: _createEndedState(
+            removed: true,
+            removeReason: RemoveReason.declined,
+          ),
+        );
+
+        check(result).equals(SessionDisconnectedReason.temporaryDecline);
+      });
+
       test('returns keeperAbsent when EndReason.keeperAbsent', () {
         final result = resolveDisconnectedReason(
           sessionState: _createEndedState(endReason: EndReason.keeperAbsent),
@@ -630,6 +641,48 @@ void main() {
           },
         );
       }
+
+      testWidgets('temporary decline offers one Try again action', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(390, 844)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var retries = 0;
+        var goesHome = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SessionDisconnectedView(
+                reason: SessionDisconnectedReason.temporaryDecline,
+                onRejoin: () => retries++,
+                onGoHome: () => goesHome++,
+              ),
+            ),
+          ),
+        );
+
+        check(
+          find
+              .text(
+                'We’re sorry, the Keeper was unable to admit you to this session.',
+              )
+              .evaluate(),
+        ).isNotEmpty();
+        check(
+          find
+              .text(
+                'If you believe this was in error, please contact our support team.\nWe hope you’ll join us another time. You can sign up for an upcoming session or explore other Spaces.',
+              )
+              .evaluate(),
+        ).isNotEmpty();
+        check(find.text('Try again').evaluate()).isNotEmpty();
+        check(seeAllSessions.evaluate()).isEmpty();
+        await tester.tap(find.text('Try again'));
+        check(retries).equals(1);
+        check(goesHome).equals(0);
+      });
 
       testWidgets('movedToAnotherDevice upcoming sessions action goes home', (
         tester,

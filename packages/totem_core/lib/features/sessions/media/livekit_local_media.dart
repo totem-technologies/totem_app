@@ -275,8 +275,9 @@ class LiveKitLocalMedia implements LocalMedia {
 
   Future<void> _setMicrophoneEnabled(
     LocalParticipant participant,
-    bool enabled,
-  ) async {
+    bool enabled, {
+    bool Function()? canPublish,
+  }) async {
     if (enabled) {
       // Something outside this class, such as the OS reclaiming the
       // microphone, may have stopped capture. A soft unmute alone would
@@ -288,6 +289,7 @@ class LiveKitLocalMedia implements LocalMedia {
         await track.restartTrack();
       }
     }
+    if (canPublish?.call() == false) return;
     await _publishing(
       () => participant.setMicrophoneEnabled(
         enabled,
@@ -321,9 +323,11 @@ class LiveKitLocalMedia implements LocalMedia {
   Future<bool> publishJoinCamera(
     LocalVideoTrack? track, {
     required VideoPublishOptions publishOptions,
+    bool Function()? canPublish,
   }) async {
     var published = false;
     await _serialize((_, participant) async {
+      if (canPublish?.call() == false) return;
       if (track != null) {
         await participant.publishVideoTrack(
           track,
@@ -348,17 +352,26 @@ class LiveKitLocalMedia implements LocalMedia {
   Future<bool> publishJoinMicrophone(
     LocalAudioTrack? track, {
     required bool muted,
+    bool Function()? canPublish,
   }) async {
     var published = false;
     await _serialize((_, participant) async {
+      if (canPublish?.call() == false) return;
       if (track == null) {
-        if (!muted) await _setMicrophoneEnabled(participant, true);
+        if (!muted) {
+          await _setMicrophoneEnabled(
+            participant,
+            true,
+            canPublish: canPublish,
+          );
+        }
       } else {
         if (muted) {
           await track.mute(
             stopOnMute: _microphoneCaptureOptions.stopAudioCaptureOnMute,
           );
         }
+        if (canPublish?.call() == false) return;
         await participant.publishAudioTrack(track);
       }
       published = true;
