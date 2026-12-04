@@ -30,6 +30,7 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
   static const List<String> days = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
   late DateTime _currentMonth;
+  bool _followingFirstSession = true;
 
   @override
   void initState() {
@@ -45,12 +46,14 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
 
   void _previousMonth() {
     setState(() {
+      _followingFirstSession = false;
       _currentMonth = DateTime(_currentMonth.year, _currentMonth.month - 1);
     });
   }
 
   void _nextMonth() {
     setState(() {
+      _followingFirstSession = false;
       _currentMonth = DateTime(_currentMonth.year, _currentMonth.month + 1);
     });
   }
@@ -305,6 +308,11 @@ class _SessionsCalendarState extends State<SessionsCalendar> {
 
   @override
   Widget build(BuildContext context) {
+    final firstSession = widget.nextSessions.firstOrNull;
+    if (_followingFirstSession && firstSession != null) {
+      final start = firstSession.start.toLocal();
+      _currentMonth = DateTime(start.year, start.month);
+    }
     final calendarDays = _generateCalendarDays();
 
     return Container(

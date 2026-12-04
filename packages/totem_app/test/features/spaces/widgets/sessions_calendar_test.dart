@@ -73,6 +73,24 @@ void main() {
   );
 
   testWidgets(
+    'updates its month from the first session until the user navigates',
+    (tester) async {
+      await _pumpCalendar(tester, [_session(DateTime(2025, 1, 15))]);
+      check(tester.widgetList(find.text('January 2025'))).length.equals(1);
+
+      await _pumpCalendar(tester, [_session(DateTime(2025, 3, 15))]);
+      check(tester.widgetList(find.text('March 2025'))).length.equals(1);
+
+      await tester.tap(_totemIcon(TotemIcons.arrowForward));
+      await tester.pump();
+      check(tester.widgetList(find.text('April 2025'))).length.equals(1);
+
+      await _pumpCalendar(tester, [_session(DateTime(2025, 5, 15))]);
+      check(tester.widgetList(find.text('April 2025'))).length.equals(1);
+    },
+  );
+
+  testWidgets(
     'uses the local date when a UTC session crosses a month boundary',
     (tester) async {
       final localSessionDate = DateTime(2024, 12, 31, 23, 30);
@@ -89,6 +107,27 @@ void main() {
 
       check(taps).length.equals(1);
       check(taps.single.$1).equals(DateTime(2024, 12, 31));
+      check(taps.single.$2).deepEquals([session]);
+    },
+  );
+
+  testWidgets(
+    'uses the local date when a UTC session crosses into a new month',
+    (tester) async {
+      final localSessionDate = DateTime(2025, 1, 1, 0, 30);
+      final session = _session(localSessionDate.toUtc());
+      final taps = <(DateTime, List<NextSessionSchema>)>[];
+
+      await _pumpCalendar(tester, [
+        session,
+      ], onDayTap: (day, events) => taps.add((day, events)));
+
+      check(tester.widgetList(find.text('January 2025'))).length.equals(1);
+      await tester.tap(find.text('1').first);
+      await tester.pump();
+
+      check(taps).length.equals(1);
+      check(taps.single.$1).equals(DateTime(2025, 1, 1));
       check(taps.single.$2).deepEquals([session]);
     },
   );
