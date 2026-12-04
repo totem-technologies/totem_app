@@ -38,6 +38,7 @@ import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/router.dart';
+import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
@@ -677,11 +678,8 @@ void main() {
         final duplicateRequest = requestLeave();
         await tester.pump();
         check(
-          find
-              .text('Are you sure you want to leave the session?')
-              .evaluate()
-              .length,
-        ).equals(1);
+          tester.widgetList(find.byType(ConfirmationDialog)),
+        ).length.equals(1);
         await tester.tap(find.text('Leave session'));
         await tester.pump();
         check(leaveCalls).equals(1);
