@@ -533,6 +533,76 @@ void main() {
       );
     }
 
+    testWidgets('More stays centered in the visible part of a long message', (
+      tester,
+    ) async {
+      final transport = FakeSessionTransport()
+        ..localIdentity = 'keeper-1'
+        ..connectionState = SessionTransportConnectionState.connected
+        ..participants = groupParticipants;
+      addTearDown(transport.dispose);
+      final keeper = FakeSessionController()
+        ..mockState = _createSessionState(participants: groupParticipants)
+        ..mockTransport = transport
+        ..isCurrentUserKeeperValue = true;
+      await keeper.chat.send(
+        List.filled(85, 'A long message in the session chat.').join('\n'),
+      );
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: _sharedOverrides(
+            isKeeper: true,
+            messages: const [],
+            session: keeper,
+            authState: AuthState.unauthenticated(),
+            overrideMessages: false,
+            participants: groupParticipants,
+          ).cast(),
+          child: MaterialApp(
+            home: Scaffold(
+              body: SessionChatPanel(scrollController: controller),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final action = find.byTooltip('More message actions');
+      final bubble = find.byType(MessageBubble);
+      final viewport = find.byType(CustomScrollView);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      final visibleAtTop = tester
+          .getRect(bubble)
+          .intersect(tester.getRect(viewport));
+      await mouse.moveTo(
+        Offset(visibleAtTop.right - 24, visibleAtTop.center.dy),
+      );
+      await tester.pumpAndSettle();
+      for (final offset in [0.0, controller.position.maxScrollExtent - 100]) {
+        controller.jumpTo(offset);
+        // The trigger must move in the first frame, not after a settling pump.
+        await tester.pump();
+        final visible = tester
+            .getRect(bubble)
+            .intersect(tester.getRect(viewport));
+        check(action.hitTestable().evaluate()).length.equals(1);
+        check(
+          (tester.getCenter(action).dy - visible.center.dy).abs(),
+        ).isLessThan(1);
+      }
+      await mouse.down(tester.getCenter(action));
+      await mouse.up();
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      check(find.text('Unsend').hitTestable().evaluate()).length.equals(1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     for (final private in [false, true]) {
       testWidgets(
         'Keeper can unsend a waiting-room ${private ? 'private' : 'Everyone'} message sent from the composer',
