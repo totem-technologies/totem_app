@@ -27,5 +27,5 @@ jobs:
       - name: Run lint
         run: make lint PREPARE_PUB=false
 
-      - name: Run tests
-        run: make test PREPARE_PUB=false TEST_PUB=--no-pub
+      - name: Run application tests
+        run: make test PREPARE_PUB=false

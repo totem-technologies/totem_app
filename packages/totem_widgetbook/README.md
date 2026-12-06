@@ -1,7 +1,8 @@
 # totem_widgetbook
 
 Widgetbook catalog for Totem UI. It is where we design: new widgets and screens
-are built and reviewed here before they are wired into the app.
+are built and reviewed here before they are wired into the app. Catalog tests are
+optional and are not part of the mandatory application test suite.
 
 ## Workflow
 
@@ -14,20 +15,29 @@ are built and reviewed here before they are wired into the app.
 
 Large features that need design up front stay Widgetbook-only (merged, but not
 routed in the app) until they are ready to release. Don't keep them on a
-long-lived branch.
+long-lived branch. Their catalog tests are optional and do not replace
+application behavior tests in `totem_core`, `totem_app`, or `totem_web`.
 
 ## Running
 
 All commands run from the repo root with the pinned Flutter SDK:
 
-| Command                              | What it does                                                      |
-| ------------------------------------ | ----------------------------------------------------------------- |
-| `make widgetbook`                    | Runs the catalog in Chrome on port 5174.                           |
-| `make widgetbook-gen`                | Regenerates story code after editing `*.stories.dart`.             |
-| `make widgetbook-build`              | Builds the release web bundle to deploy for review.               |
-| `make test-widgetbook-behavior`      | Runs ordinary behavioral tests without rendering the whole catalog. |
-| `make test-widgetbook-comprehensive` | Renders every story and scenario and validates snapshots.           |
-| `make test-widgetbook`               | Alias for comprehensive catalog validation.                       |
+| Command | What it does |
+| --- | --- |
+| `make widgetbook` | Runs the catalog in Chrome on port 5174. |
+| `make widgetbook-gen` | Regenerates story code after editing `*.stories.dart`. |
+| `make widgetbook-build` | Builds the release web bundle to deploy for review. |
+| `make test-widgetbook` | Optionally runs the design-component tests and renders every story and scenario. |
+
+`make test-widgetbook` is an explicit local design-review check. It is excluded
+from `make test`, `make test-native`, and CI's default application test run.
+`make lint` still statically analyzes the Widgetbook package, and its build,
+story generation, and deployment workflows are unchanged.
+
+Keep meaningful behavior and accessibility tests for experimental catalog-only
+components here. Once a component is promoted into `totem_core`, move its
+application behavior tests to the corresponding production test package. Do not
+move an experimental component into production solely to relocate its tests.
 
 Commit the generated `*.g.dart` files.
 

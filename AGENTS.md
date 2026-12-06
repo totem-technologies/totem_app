@@ -78,9 +78,10 @@ package and are intended for comprehensive local verification and CI.
    `cd packages/totem_app && flutter analyze --no-pub` for app-wide changes.
 3. Run the focused test file first after a lifecycle or timing fix.
 4. Run the affected package suite only when the focused test is insufficient:
-   `make test-core`, `make test-app`, `make test-web`, `make test-benchmark`,
-   `make test-widgetbook`, or `make test-scripts` with `TEST_PUB=--no-pub`
-   when the workspace is already resolved.
+   `make test-core`, `make test-app`, `make test-web`, `make test-benchmark`, or
+   `make test-scripts` with `TEST_PUB=--no-pub` when the workspace is already
+   resolved. `make test-widgetbook` is an optional design-catalog check, not part
+   of application test validation.
 
 Run `make lint` and `make test` at most once, only for cross-package,
 workspace/configuration, dependency, or explicitly requested full validation.
@@ -101,8 +102,8 @@ CI always runs both comprehensive commands before merging.
 - Reuse session domain fixtures in `packages/totem_core/test/features/sessions/session_test_fixtures.dart` and external fakes in `media/fake_local_media.dart`, `media/fake_room_media.dart`, and `transport/fake_session_transport.dart`. Controller behavior tests should use real controllers; presentation-only tests may use the minimal controller fake.
 - Authentication behavior tests should exercise the real auth controller with fake repositories/storage/messaging. Use `auth_test_support.dart` and `auth_screen_test_support.dart` for presentation-only screen state and routing.
 - Run focused suites with package targets and `TEST_ARGS`, for example `make test-core TEST_PUB=--no-pub TEST_ARGS=test/features/sessions/controllers/core/session_controller_test.dart PREPARE_PUB=false`. `make test-web PREPARE_PUB=false` runs the browser suite in Chrome.
-- `make test-widgetbook-behavior` skips catalog rendering for ordinary behavior tests; `make test-widgetbook-comprehensive` (also `make test-widgetbook`) validates all stories/snapshots.
-- After resolving with the pinned Flutter SDK, comprehensive local checks are `make lint PREPARE_PUB=false` and `make test PREPARE_PUB=false`. CI also runs `make test-report TEST_REPORT_SUITE=all TEST_JOBS=2 PREPARE_PUB=false`; report files are under `build/test-performance/` and include suite timings, failures/skips, slow files/scenarios, SDK/host, and concurrency.
+- `make test-widgetbook TEST_PUB=--no-pub` optionally runs catalog-only behavior/accessibility checks and comprehensive story rendering. It is not included in `make test` or `make test-native`; Widgetbook remains included in `make lint` analysis.
+- After resolving with the pinned Flutter SDK, comprehensive application checks are `make lint PREPARE_PUB=false` and `make test PREPARE_PUB=false`. CI runs the same commands. `make test` includes the core, app, benchmark, scripts, and Chrome web suites.
 - See `docs/testing/test-suite-audit.md#developer-test-workflow` for concise examples and current command semantics.
 
 # Widgetbook
@@ -116,3 +117,4 @@ CI always runs both comprehensive commands before merging.
 - The package depends only on `totem_core` and `material_ui`; never import `totem_app` or `totem_web`.
 - Do not add light/dark duplicate stories.
 - After editing `*.stories.dart`, run `make widgetbook-gen` and commit the generated files.
+- Treat Widgetbook validation as optional design review. Keep meaningful behavior/accessibility tests for experimental catalog components; move tests into the corresponding production package when a component is promoted, without moving experimental production code prematurely.

@@ -310,7 +310,24 @@ void main() {
             }
           }
 
+          void checkUniformCards() {
+            final rects = cards().values.toList();
+            final first = rects.first;
+            check(rects.every((rect) => rect.size == first.size)).isTrue();
+          }
+
+          void checkFeaturedCardIsLarger(String identity) {
+            final rects = cards();
+            final featured = rects[identity]!;
+            final other = rects.entries
+                .firstWhere((entry) => entry.key != identity)
+                .value;
+            check(featured.width > other.width).isTrue();
+            check(featured.height > other.height).isTrue();
+          }
+
           checkGeometry(everyone.difference({'user-6'}));
+          checkUniformCards();
 
           container.read(mutable.notifier).value = state(
             RoomStatus.active,
@@ -318,6 +335,7 @@ void main() {
           );
           await tester.pump();
           checkGeometry(everyone);
+          checkFeaturedCardIsLarger('keeper-1');
 
           container.read(mutable.notifier).value = state(
             RoomStatus.active,
@@ -345,6 +363,24 @@ void main() {
           );
           await tester.pump();
           checkGeometry(everyone);
+          checkFeaturedCardIsLarger('keeper-1');
+
+          container.read(mutable.notifier).value = state(
+            RoomStatus.active,
+            'disconnected-speaker',
+          );
+          await tester.pump();
+          checkGeometry(everyone);
+          checkFeaturedCardIsLarger('keeper-1');
+
+          container.read(mutable.notifier).value = state(
+            RoomStatus.waitingRoom,
+            'keeper-1',
+          );
+          await tester.pump();
+          checkGeometry(everyone.difference({'user-6'}));
+          checkUniformCards();
+
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
         },

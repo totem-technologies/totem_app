@@ -4,16 +4,15 @@ import 'package:totem_core/features/sessions/media/participant_info.dart';
 List<ParticipantInfo> participantsSorting({
   required List<ParticipantInfo> originalParticipants,
   required List<String> talkingOrder,
-  required String speakingNow,
+  required String? speakingNow,
   required String? nextSpeaker,
 
   /// Whether to show the track of the participant who is currently speaking.
   bool showSpeakingNow = false,
 }) {
-  final speakingNowIdentity = speakingNow;
   final participants = originalParticipants.where((participant) {
     // Only show tracks from participants other than the speaking now
-    if (participant.identity == speakingNowIdentity) {
+    if (participant.identity == speakingNow) {
       return showSpeakingNow;
     }
     return true;

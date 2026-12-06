@@ -212,7 +212,7 @@ class ListeningTurnScreen extends ConsumerWidget {
                         session: session,
                         // Do not display a bigger participant in the waiting room.
                         speakingNow: switch (roomStatus) {
-                          RoomStatus.waitingRoom => '',
+                          RoomStatus.waitingRoom => null,
                           _ => activeSpeaker?.identity,
                         },
                         showSpeakingNowParticipant: true,
@@ -262,7 +262,7 @@ class _ListeningTurnGrid extends ConsumerWidget {
     final sortedParticipants = participantsSorting(
       originalParticipants: participants,
       talkingOrder: layout.talkingOrder,
-      speakingNow: speakingNow ?? layout.speakingNow,
+      speakingNow: speakingNow,
       nextSpeaker: layout.nextSpeaker,
       showSpeakingNow: showSpeakingNowParticipant,
     );

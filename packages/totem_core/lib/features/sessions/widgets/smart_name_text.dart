@@ -13,8 +13,6 @@ class SmartNameText extends StatelessWidget {
   final double abbreviationThreshold;
   final TextAlign textAlign;
 
-  static String normalizeName(String name) => name.trim();
-
   static String abbreviateName(String input) {
     final parts = input.trim().split(RegExp(r'\s+'));
     if (parts.length <= 1) return input;
@@ -41,7 +39,7 @@ class SmartNameText extends StatelessWidget {
         final textToShow = fullFits ? fullName : abbreviatedName;
 
         return Text(
-          normalizeName(textToShow),
+          textToShow.trim(),
           textAlign: textAlign,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
