@@ -318,8 +318,12 @@ class _MessageBubbleState extends State<MessageBubble> {
                         setState(() => _actionFocused = focused),
                     child: IgnorePointer(
                       ignoring: !showAction,
-                      child: Opacity(
+                      child: AnimatedOpacity(
                         opacity: showAction ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
+                        curve: Curves.easeOut,
                         child: action,
                       ),
                     ),
@@ -349,7 +353,7 @@ class _VisibleBubbleAction extends SingleChildRenderObjectWidget {
     BuildContext context,
     _RenderVisibleBubbleAction renderObject,
   ) {
-    renderObject.position = position;
+    renderObject.updatePosition(position);
   }
 }
 
@@ -357,7 +361,7 @@ class _RenderVisibleBubbleAction extends RenderProxyBox {
   _RenderVisibleBubbleAction(this._position);
 
   ScrollPosition? _position;
-  set position(ScrollPosition? value) {
+  void updatePosition(ScrollPosition? value) {
     if (identical(value, _position)) return;
     if (attached) _position?.removeListener(_onScroll);
     _position = value;

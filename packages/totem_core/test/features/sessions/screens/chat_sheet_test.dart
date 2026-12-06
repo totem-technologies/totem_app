@@ -429,7 +429,7 @@ void main() {
           await tester.pumpAndSettle();
           controller.jumpTo(110);
           await tester.pumpAndSettle();
-          final action = find.byTooltip('More message actions');
+          final action = find.byKey(const ValueKey('session-message-more'));
           final unsend = find.text('Unsend');
           check(action.hitTestable().evaluate()).isEmpty();
           check(unsend.evaluate()).isEmpty();
@@ -479,15 +479,7 @@ void main() {
             check(ownAction.hitTestable().evaluate()).length.equals(1);
             await mouse.removePointer();
           } else if (input == 'keyboard') {
-            final focus = tester
-                .widget<IconButton>(
-                  find.byWidgetPredicate(
-                    (widget) =>
-                        widget is IconButton &&
-                        widget.tooltip == 'More message actions',
-                  ),
-                )
-                .focusNode!;
+            final focus = tester.widget<IconButton>(action).focusNode!;
             for (var i = 0; i < 12 && !focus.hasFocus; i++) {
               await tester.sendKeyEvent(LogicalKeyboardKey.tab);
               await tester.pump();
@@ -569,7 +561,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final action = find.byTooltip('More message actions');
+      final action = find.byKey(const ValueKey('session-message-more'));
       final bubble = find.byType(MessageBubble);
       final viewport = find.byType(CustomScrollView);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -685,7 +677,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final action = find.byTooltip('More message actions');
+          final action = find.byKey(const ValueKey('session-message-more'));
           check(action.evaluate()).isEmpty();
           transport.localIdentity = 'keeper-1';
           session.updateRoom(waiting.copyWith(version: 2));

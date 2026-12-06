@@ -688,8 +688,9 @@ class _MessageActionsState extends State<_MessageActions> {
         child: TapRegion(
           groupId: _portal,
           child: IconButton(
+            key: const ValueKey('session-message-more'),
             focusNode: _triggerFocus,
-            tooltip: 'More message actions',
+
             visualDensity: VisualDensity.compact,
             onPressed: () {
               if (_portal.isShowing) {
@@ -702,9 +703,12 @@ class _MessageActionsState extends State<_MessageActions> {
               }
             },
             color: AppTheme.slate,
-            icon: const RotatedBox(
-              quarterTurns: 1,
-              child: TotemIcon(TotemIcons.more, size: 14),
+            icon: Semantics(
+              label: 'More message actions',
+              child: const RotatedBox(
+                quarterTurns: 1,
+                child: TotemIcon(TotemIcons.more, size: 14),
+              ),
             ),
           ),
         ),
