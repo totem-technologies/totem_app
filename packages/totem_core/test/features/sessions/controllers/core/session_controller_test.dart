@@ -2335,7 +2335,9 @@ void main() {
           );
           final container = _createContainerWithEventOverride(
             eventSlug,
-            admissionPreferences: Future.syncValue(_MemoryAdmissionPreferences()),
+            admissionPreferences: Future.syncValue(
+              _MemoryAdmissionPreferences(),
+            ),
           );
           addTearDown(container.dispose);
           final subscription = container.listen(

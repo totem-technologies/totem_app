@@ -61,7 +61,9 @@ Future<SessionPromptsState> _runMutationFailure(int statusCode) async {
     if (request.method == 'GET') {
       getCount++;
       if (getCount == 1) firstGetStarted.complete();
-      return Future.syncValue(_promptsResponse(getCount, 'Confirmed $getCount'));
+      return Future.syncValue(
+        _promptsResponse(getCount, 'Confirmed $getCount'),
+      );
     }
     return Future.syncValue(ApiResponse(statusCode: statusCode, body: ''));
   });

@@ -75,7 +75,9 @@ class _AdmissionPreferences implements SessionAdmissionPreferences {
 
   @override
   Future<bool> remove(String key) async {
-    if (!await (beforeRemove?.call(key) ?? Future.syncValue(true))) return false;
+    if (!await (beforeRemove?.call(key) ?? Future.syncValue(true))) {
+      return false;
+    }
     values.remove(key);
     return true;
   }
@@ -552,7 +554,9 @@ void main() {
         final saved = Completer<bool>();
         var firstWrite = true;
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey || !firstWrite) return Future.syncValue(true);
+          if (key != removalRosterKey || !firstWrite) {
+            return Future.syncValue(true);
+          }
           firstWrite = false;
           saving.complete();
           return saved.future;
@@ -697,7 +701,9 @@ void main() {
         final saved = Completer<bool>();
         var firstWrite = true;
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey || !firstWrite) return Future.syncValue(true);
+          if (key != removalRosterKey || !firstWrite) {
+            return Future.syncValue(true);
+          }
           firstWrite = false;
           saving.complete();
           return saved.future;

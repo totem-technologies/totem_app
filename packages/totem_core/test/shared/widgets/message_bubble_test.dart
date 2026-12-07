@@ -3,10 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
-// The launcher platform is a transitive dependency used only for this test fake.
-// ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/link.dart';
-// ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 class _FakeUrlLauncher extends UrlLauncherPlatform {
