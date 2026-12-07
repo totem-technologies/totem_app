@@ -20,8 +20,8 @@ dependency_overrides:
   livekit_client:
     git:
       url: https://github.com/totem-technologies/client-sdk-flutter
-      ref: fix/combined-stats-and-renderer
+      ref: fix/android-audio-visualizer
   flutter_webrtc:
     git:
-      url: https://github.com/flutter-webrtc/flutter-webrtc
-      ref: 381926ca5b1bfea4e8b46743eee97c2ee9a9a72b
+      url: https://github.com/totem-technologies/flutter-webrtc
+      ref: fix/android-track-lifecycle
