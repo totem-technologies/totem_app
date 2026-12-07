@@ -26,6 +26,107 @@ void main() {
     },
   );
 
+  test(
+    'the camera icons share a square viewBox with neighbor stroke weight',
+    () {
+      const viewBox = 'viewBox="0 0 27 27"';
+      check(TotemIcons.cameraOn).contains(viewBox);
+      check(TotemIcons.cameraOff).contains(viewBox);
+      // 27×19 / 27×25 filled the slot with a 1.84 stroke and looked heavy.
+      // A 32×32 pad then made the glyph look smaller than its neighbors.
+      check(
+        TotemIcons.cameraOn,
+      ).not((it) => it.contains('viewBox="0 0 27 19"'));
+      check(
+        TotemIcons.cameraOff,
+      ).not((it) => it.contains('viewBox="0 0 27 25"'));
+      check(
+        TotemIcons.cameraOn,
+      ).not((it) => it.contains('viewBox="0 0 32 32"'));
+      check(
+        TotemIcons.cameraOff,
+      ).not((it) => it.contains('viewBox="0 0 32 32"'));
+      check(
+        TotemIcons.cameraOn,
+      ).not((it) => it.contains('stroke-width="1.84426"'));
+      check(
+        TotemIcons.cameraOff,
+      ).not((it) => it.contains('stroke-width="1.84426"'));
+    },
+  );
+
+  testWidgets(
+    'the camera glyph matches the optical size of adjacent action-bar icons',
+    (tester) async {
+      const size = 64.0;
+      const icons = <String, String>{
+        'microphoneOn': TotemIcons.microphoneOn,
+        'cameraOn': TotemIcons.cameraOn,
+        'cameraOff': TotemIcons.cameraOff,
+        'chat': TotemIcons.chat,
+        'reaction': TotemIcons.reaction,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ColoredBox(
+            color: const Color(0xFF000000),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final e in icons.entries)
+                  RepaintBoundary(
+                    key: ValueKey(e.key),
+                    child: TotemIcon(
+                      e.value,
+                      size: size,
+                      color: const Color(0xFFFFFFFF),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      Future<
+        ({
+          int width,
+          int height,
+          double centerX,
+          double centerY,
+          int imageWidth,
+          int imageHeight,
+        })
+      >
+      bounds(String name) async {
+        final result = await tester.runAsync(
+          () => _inkBounds(tester, find.byKey(ValueKey(name))),
+        );
+        return result!;
+      }
+
+      final mic = await bounds('microphoneOn');
+      final cameraOn = await bounds('cameraOn');
+      final cameraOff = await bounds('cameraOff');
+      final chat = await bounds('chat');
+      final reaction = await bounds('reaction');
+
+      // The camera body is landscape, so it cannot be as tall as the mic,
+      // but a 32×32 pad dropped it to ~68% of the mic height. Keep it in
+      // the same family as the neighboring glyphs.
+      check(cameraOn.height / mic.height).isGreaterThan(0.74);
+      check(cameraOn.height / mic.height).isLessThan(1.0);
+      check(cameraOn.height / chat.height).isGreaterThan(0.70);
+      check(cameraOn.height / reaction.height).isGreaterThan(0.70);
+      check((cameraOn.centerY - cameraOn.imageHeight / 2).abs()).isLessThan(4);
+      // Off includes the slash, so it can be a little taller, but should
+      // still sit with the other controls.
+      check(cameraOff.height / mic.height).isGreaterThan(0.85);
+      check(cameraOff.height / chat.height).isLessThan(1.15);
+    },
+  );
+
   testWidgets(
     'the forward arrow glyph is a centered mirror of the back arrow',
     (tester) async {
