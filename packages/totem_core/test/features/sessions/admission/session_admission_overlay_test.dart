@@ -66,7 +66,7 @@ class _AdmissionPreferences implements SessionAdmissionPreferences {
   Future<bool> setString(String key, String value) async {
     writeCount++;
     if (!writesSucceed ||
-        !await (beforeSet?.call(key, value) ?? Future.value(true))) {
+        !await (beforeSet?.call(key, value) ?? Future.syncValue(true))) {
       return false;
     }
     values[key] = value;
@@ -75,7 +75,7 @@ class _AdmissionPreferences implements SessionAdmissionPreferences {
 
   @override
   Future<bool> remove(String key) async {
-    if (!await (beforeRemove?.call(key) ?? Future.value(true))) return false;
+    if (!await (beforeRemove?.call(key) ?? Future.syncValue(true))) return false;
     values.remove(key);
     return true;
   }
@@ -467,7 +467,7 @@ void main() {
         final saving = Completer<void>();
         final saved = Completer<bool>();
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey) return Future.value(true);
+          if (key != removalRosterKey) return Future.syncValue(true);
           if (!saving.isCompleted) saving.complete();
           return saved.future;
         };
@@ -505,7 +505,7 @@ void main() {
         final saving = Completer<void>();
         final saved = Completer<bool>();
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey) return Future.value(true);
+          if (key != removalRosterKey) return Future.syncValue(true);
           if (!saving.isCompleted) saving.complete();
           return saved.future;
         };
@@ -552,7 +552,7 @@ void main() {
         final saved = Completer<bool>();
         var firstWrite = true;
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey || !firstWrite) return Future.value(true);
+          if (key != removalRosterKey || !firstWrite) return Future.syncValue(true);
           firstWrite = false;
           saving.complete();
           return saved.future;
@@ -697,7 +697,7 @@ void main() {
         final saved = Completer<bool>();
         var firstWrite = true;
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey || !firstWrite) return Future.value(true);
+          if (key != removalRosterKey || !firstWrite) return Future.syncValue(true);
           firstWrite = false;
           saving.complete();
           return saved.future;
@@ -817,7 +817,7 @@ void main() {
         final saving = Completer<void>();
         final saved = Completer<bool>();
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey) return Future.value(true);
+          if (key != removalRosterKey) return Future.syncValue(true);
           if (!saving.isCompleted) saving.complete();
           return saved.future;
         };
@@ -840,7 +840,7 @@ void main() {
         final saving = Completer<void>();
         final saved = Completer<bool>();
         preferences.beforeSet = (key, _) {
-          if (key != removalRosterKey) return Future.value(true);
+          if (key != removalRosterKey) return Future.syncValue(true);
           if (!saving.isCompleted) saving.complete();
           return saved.future;
         };
@@ -936,7 +936,7 @@ void main() {
       final saving = Completer<void>();
       final stored = Completer<bool>();
       preferences.beforeSet = (key, _) {
-        if (key != removalRosterKey) return Future.value(true);
+        if (key != removalRosterKey) return Future.syncValue(true);
         if (!saving.isCompleted) saving.complete();
         return stored.future;
       };
@@ -1080,7 +1080,7 @@ void main() {
     final savingRoster = Completer<void>();
     final savedRoster = Completer<bool>();
     preferences.beforeSet = (key, _) {
-      if (key != removalRosterKey) return Future.value(true);
+      if (key != removalRosterKey) return Future.syncValue(true);
       if (!savingRoster.isCompleted) savingRoster.complete();
       return savedRoster.future;
     };

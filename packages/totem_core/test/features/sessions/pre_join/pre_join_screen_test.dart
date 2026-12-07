@@ -369,14 +369,14 @@ void main() {
             // does not implement Exception.
             // ignore: only_throw_errors
             if (tokenError != null) throw tokenError;
-            return Future.value(
+            return Future.syncValue(
               JoinResponse(token: 'token', isAlreadyPresent: alreadyPresent),
             );
           }),
           sessionProvider(_slug).overrideWith(
             (_) =>
                 getSession?.call() ??
-                Future.value(
+                Future.syncValue(
                   _event(
                     start: earlyParticipant
                         ? DateTime.now().add(const Duration(hours: 1))
@@ -488,7 +488,7 @@ void main() {
       trackFactory: factory,
       getSessionToken: () {
         tokenRequests++;
-        return Future.value(
+        return Future.syncValue(
           const JoinResponse(token: 'token', isAlreadyPresent: false),
         );
       },
@@ -620,7 +620,7 @@ void main() {
       trackFactory: factory,
       getSessionToken: () {
         tokenRequests++;
-        return Future.value(
+        return Future.syncValue(
           const JoinResponse(token: 'token', isAlreadyPresent: false),
         );
       },
@@ -741,7 +741,7 @@ void main() {
       trackFactory: factory,
       getSessionToken: () {
         tokenRequests++;
-        return Future.value(
+        return Future.syncValue(
           const JoinResponse(token: 'token', isAlreadyPresent: false),
         );
       },

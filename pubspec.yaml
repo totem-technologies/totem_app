@@ -17,10 +17,21 @@ dev_dependencies:
     sdk: flutter
 
 dependency_overrides:
+  # TOT-1553: Android audio visualizer startup, disposal
+  # and FFT buffer fixes.
+  # https://github.com/livekit/client-sdk-flutter/pull/1351
+  # https://github.com/livekit/client-sdk-flutter/pull/1352
+  # Also retains required Totem renderer fixes.
   livekit_client:
     git:
       url: https://github.com/totem-technologies/client-sdk-flutter
       ref: fix/android-audio-visualizer
+
+  # TOT-1553: Android track and transceiver ownership
+  # fixes to prevent disposed native resource errors.
+  # https://github.com/flutter-webrtc/flutter-webrtc/pull/2215
+  # https://github.com/flutter-webrtc/flutter-webrtc/pull/2259
+  # https://github.com/flutter-webrtc/flutter-webrtc/pull/2273
   flutter_webrtc:
     git:
       url: https://github.com/totem-technologies/flutter-webrtc

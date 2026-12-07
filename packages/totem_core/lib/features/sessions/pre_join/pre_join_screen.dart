@@ -366,7 +366,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       onCameraDeviceSelected: (_) {},
       joinCard: JoinTransitionCard(
         margin: const EdgeInsetsDirectional.symmetric(horizontal: 10),
-        onActionPressed: () => Future.value(false),
+        onActionPressed: () => Future.syncValue(false),
         enabled: false,
       ),
       previewKey: _previewKey,

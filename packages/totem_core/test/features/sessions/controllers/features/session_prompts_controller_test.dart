@@ -61,9 +61,9 @@ Future<SessionPromptsState> _runMutationFailure(int statusCode) async {
     if (request.method == 'GET') {
       getCount++;
       if (getCount == 1) firstGetStarted.complete();
-      return Future.value(_promptsResponse(getCount, 'Confirmed $getCount'));
+      return Future.syncValue(_promptsResponse(getCount, 'Confirmed $getCount'));
     }
-    return Future.value(ApiResponse(statusCode: statusCode, body: ''));
+    return Future.syncValue(ApiResponse(statusCode: statusCode, body: ''));
   });
   final container = ProviderContainer(
     overrides: [
@@ -96,9 +96,9 @@ void main() {
         getCount++;
         if (getCount == 1) {
           firstGetStarted.complete();
-          return Future.value(_promptsResponse(1, 'Original'));
+          return Future.syncValue(_promptsResponse(1, 'Original'));
         }
-        return Future.value(_promptsResponse(99, 'Stale refresh'));
+        return Future.syncValue(_promptsResponse(99, 'Stale refresh'));
       }
 
       putStarted.complete();

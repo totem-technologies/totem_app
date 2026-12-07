@@ -494,7 +494,7 @@ void main() {
     final pending = Completer<RoomState>();
     h.perform = (command, version) => command == 'reorder'
         ? pending.future
-        : Future.value(_room(version: 12, speaker: 'other'));
+        : Future.syncValue(_room(version: 12, speaker: 'other'));
     final reorder = h.service.reorder(['participant']);
     await h.service.end();
     check(h.requests).deepEquals([('reorder', 10), ('end', 10)]);

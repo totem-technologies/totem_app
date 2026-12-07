@@ -77,6 +77,7 @@ dev_dependencies:
   checks: ^0.3.2
   leak_tracker_flutter_testing: any
 
+  fake_async: any
 dependency_overrides:
   # https://github.com/Sub6Resources/flutter_html/issues/1522
   html: 0.15.6

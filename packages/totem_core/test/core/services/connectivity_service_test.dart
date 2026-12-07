@@ -81,7 +81,7 @@ void main() {
       final harness = _ConnectivityHarness(
         checkConnectivity: () {
           if (checks++ == 0) return initialCheck.future;
-          return Future.value(const [ConnectivityResult.wifi]);
+          return Future.syncValue(const [ConnectivityResult.wifi]);
         },
       );
       addTearDown(harness.dispose);
@@ -176,7 +176,7 @@ void main() {
       final harness = _ConnectivityHarness(
         checkConnectivity: () {
           if (checks++ == 0) {
-            return Future.value(const [ConnectivityResult.wifi]);
+            return Future.syncValue(const [ConnectivityResult.wifi]);
           }
           return confirmation.future;
         },
@@ -259,7 +259,7 @@ void main() {
           checkConnectivity: () {
             checks++;
             if (checks < 3) {
-              return Future.value(const [ConnectivityResult.none]);
+              return Future.syncValue(const [ConnectivityResult.none]);
             }
             return resumedCheck.future;
           },
