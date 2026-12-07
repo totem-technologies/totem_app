@@ -11,11 +11,13 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/media/room_media.dart';
 import 'package:totem_core/features/sessions/media/room_media_providers.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
+import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/participant_control_button.dart';
 import 'package:totem_core/features/sessions/widgets/participant_overlay_metrics.dart';
@@ -31,6 +33,7 @@ import '../media/fake_room_media.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
+import '../transport/fake_session_transport.dart';
 
 class _PendingRemovalKeeper extends Fake implements SessionKeeperController {
   final completion = Completer<void>();
@@ -49,6 +52,26 @@ class _PendingRemovalSession extends FakeSessionController {
 
   @override
   SessionKeeperController get keeper => pendingKeeper;
+}
+
+class _MessagingSession extends FakeSessionController {
+  late final SessionMessagingController messagingController;
+
+  @override
+  SessionMessagingController get messaging => messagingController;
+
+  @override
+  SessionDetailSchema? session;
+}
+
+class _HeldTransport extends FakeSessionTransport {
+  final hold = Completer<void>();
+
+  @override
+  Future<void> publish(SessionTransportPacket packet) async {
+    await hold.future;
+    await super.publish(packet);
+  }
 }
 
 void main() {
@@ -758,6 +781,316 @@ void main() {
       );
       check(unmutedButton.onPressed).isNotNull();
     });
+
+    SessionRoomState speakingState({
+      required DateTime turnStartedAt,
+      String? speaker,
+    }) {
+      return SessionRoomState(
+        connection: fakeSessionState.mockState.connection,
+        participants: ParticipantsState(
+          participants: [
+            testParticipant('keeper-1', name: 'Keeper', isLocal: true),
+            remoteParticipant,
+          ],
+        ),
+        turn: SessionTurnState(
+          roomState: RoomState(
+            keeper: 'keeper-1',
+            nextSpeaker: const Omittable(''),
+            currentSpeaker: Omittable(speaker ?? remoteParticipant.identity),
+            status: RoomStatus.active,
+            turnState: TurnState.idle,
+            sessionSlug: 'test-session',
+            statusDetail: const RoomStateStatusDetailWaitingRoom(
+              WaitingRoomDetail(),
+            ),
+            talkingOrder: const [],
+            version: 1,
+            roundNumber: 1,
+          ),
+        ),
+        turnStartedAt: turnStartedAt,
+      );
+    }
+
+    List<Object?> reminderOverrides(
+      _MessagingSession session, {
+      required DateTime turnStartedAt,
+    }) {
+      return [
+        currentSessionProvider.overrideWith((ref) => session),
+        currentSessionStateProvider.overrideWithValue(
+          speakingState(turnStartedAt: turnStartedAt),
+        ),
+        featuredTurnStartTimeProvider.overrideWithValue(turnStartedAt),
+        isCurrentUserKeeperProvider.overrideWith((ref) => true),
+      ];
+    }
+
+    _MessagingSession messagingSession({FakeSessionTransport? transport}) {
+      final session = _MessagingSession()
+        ..isCurrentUserKeeperValue = true
+        ..mockTransport =
+            transport ??
+            (FakeSessionTransport()
+              ..localIdentity = 'keeper-1'
+              ..connectionState = SessionTransportConnectionState.connected
+              ..participants = [
+                testParticipant('keeper-1', name: 'Keeper', isLocal: true),
+                remoteParticipant,
+              ]);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      session.messagingController = container.read(
+        sessionMessagingControllerProvider(session).notifier,
+      );
+      return session;
+    }
+
+    Future<void> openControlMenu(WidgetTester tester) async {
+      await tester.tap(find.byType(ParticipantControlButton));
+      await tester.pumpAndSettle();
+    }
+
+    MenuItemButton menuItem(WidgetTester tester, String label) {
+      return tester.widget<MenuItemButton>(
+        find.ancestor(
+          of: find.text(label),
+          matching: find.byType(MenuItemButton),
+        ),
+      );
+    }
+
+    Future<void> activateMenuItem(WidgetTester tester, String label) async {
+      await openControlMenu(tester);
+      menuItem(tester, label).onPressed?.call();
+      await tester.pump();
+    }
+
+    testWidgets(
+      'sends a private time reminder to the current speaker',
+      (tester) async {
+        final turnStartedAt = DateTime.now().subtract(
+          const Duration(minutes: 3),
+        );
+        final session = messagingSession();
+        await pumpWidget(
+          tester,
+          authState: AuthState.unauthenticated(),
+          overrides: reminderOverrides(session, turnStartedAt: turnStartedAt),
+          viewSize: const Size(800, 1200),
+          child: ActionFeedbackHost(
+            child: _MenuCloseTestWrapper(participant: remoteParticipant),
+          ),
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ParticipantControlButton)),
+        );
+        await activateMenuItem(tester, 'Send time reminder');
+        await tester.pumpAndSettle();
+
+        check(session.addedChatMessages).length.equals(1);
+        check(
+          session.addedChatMessages.single.recipientIdentity,
+        ).equals(remoteParticipant.identity);
+        check(session.addedChatMessages.single.message).contains('3 minutes');
+        check(
+          (session.mockTransport! as FakeSessionTransport)
+              .publications
+              .single
+              .recipients,
+        ).deepEquals([remoteParticipant.identity]);
+        check(
+          find.text('Time reminder sent to John Doe').evaluate(),
+        ).isNotEmpty();
+        check(
+          container.read(sessionPresentationProvider).panel,
+        ).equals(SessionPanel.none);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+      experimentalLeakTesting: LeakTesting.settings.withIgnored(
+        classes: <String>['TextPainter'],
+      ),
+    );
+
+    testWidgets('hides the time reminder for someone who is not speaking', (
+      tester,
+    ) async {
+      final other = testParticipant('user-3', name: 'Maya');
+      final session = messagingSession();
+      await pumpWidget(
+        tester,
+        authState: AuthState.unauthenticated(),
+        overrides: [
+          currentSessionProvider.overrideWith((ref) => session),
+          currentSessionStateProvider.overrideWithValue(
+            speakingState(
+              turnStartedAt: DateTime.now().subtract(
+                const Duration(minutes: 3),
+              ),
+            ),
+          ),
+          featuredTurnStartTimeProvider.overrideWithValue(
+            DateTime.now().subtract(const Duration(minutes: 3)),
+          ),
+          isCurrentUserKeeperProvider.overrideWith((ref) => true),
+        ],
+        viewSize: const Size(800, 1200),
+        child: _MenuCloseTestWrapper(participant: other),
+      );
+      await openControlMenu(tester);
+      check(find.text('Send time reminder').evaluate()).isEmpty();
+      check(find.text('Message privately').evaluate()).isNotEmpty();
+    });
+
+    testWidgets("Message privately opens that person's chat thread", (
+      tester,
+    ) async {
+      final session = messagingSession();
+      await pumpWidget(
+        tester,
+        authState: AuthState.unauthenticated(),
+        overrides: reminderOverrides(
+          session,
+          turnStartedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+        ),
+        viewSize: const Size(800, 1200),
+        child: _MenuCloseTestWrapper(participant: remoteParticipant),
+      );
+      final context = tester.element(find.byType(ParticipantControlButton));
+      final container = ProviderScope.containerOf(context);
+      await activateMenuItem(tester, 'Message privately');
+      await tester.pumpAndSettle();
+
+      check(
+        container.read(sessionChatThreadTargetProvider),
+      ).equals(remoteParticipant.identity);
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.chat);
+    });
+
+    testWidgets(
+      'shows a failure banner when the recipient is gone',
+      (tester) async {
+        final session = messagingSession();
+        (session.mockTransport! as FakeSessionTransport).participants = [
+          testParticipant('keeper-1', name: 'Keeper', isLocal: true),
+        ];
+        await pumpWidget(
+          tester,
+          authState: AuthState.unauthenticated(),
+          overrides: reminderOverrides(
+            session,
+            turnStartedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+          ),
+          viewSize: const Size(800, 1200),
+          child: ActionFeedbackHost(
+            child: _MenuCloseTestWrapper(participant: remoteParticipant),
+          ),
+        );
+        await activateMenuItem(tester, 'Send time reminder');
+        await tester.pumpAndSettle();
+        check(session.addedChatMessages).isEmpty();
+        check(
+          find.text('John Doe is no longer in the session').evaluate(),
+        ).isNotEmpty();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+      experimentalLeakTesting: LeakTesting.settings.withIgnored(
+        classes: <String>['TextPainter'],
+      ),
+    );
+
+    testWidgets(
+      'does not send a reminder after the turn has passed',
+      (tester) async {
+        final turnStartedAt = DateTime.now().subtract(
+          const Duration(minutes: 3),
+        );
+        final session = messagingSession();
+        var state = speakingState(turnStartedAt: turnStartedAt);
+        await pumpWidget(
+          tester,
+          authState: AuthState.unauthenticated(),
+          overrides: [
+            currentSessionProvider.overrideWith((ref) => session),
+            currentSessionStateProvider.overrideWith((ref) => state),
+            featuredTurnStartTimeProvider.overrideWith(
+              (ref) => state.turnStartedAt,
+            ),
+            isCurrentUserKeeperProvider.overrideWith((ref) => true),
+          ],
+          viewSize: const Size(800, 1200),
+          child: ActionFeedbackHost(
+            child: _MenuCloseTestWrapper(participant: remoteParticipant),
+          ),
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(ParticipantControlButton)),
+        );
+        await openControlMenu(tester);
+        check(find.text('Send time reminder').evaluate()).isNotEmpty();
+        state = speakingState(turnStartedAt: turnStartedAt, speaker: 'user-3');
+        container.invalidate(currentSessionStateProvider);
+        container.invalidate(featuredTurnStartTimeProvider);
+        await tester.pump();
+        check(find.text('Send time reminder').evaluate()).isNotEmpty();
+        menuItem(tester, 'Send time reminder').onPressed?.call();
+        await tester.pumpAndSettle();
+        check(session.addedChatMessages).isEmpty();
+        check(
+          find.text('John Doe is no longer speaking').evaluate(),
+        ).isNotEmpty();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+      experimentalLeakTesting: LeakTesting.settings.withIgnored(
+        classes: <String>['TextPainter'],
+      ),
+    );
+
+    testWidgets(
+      'a second tap while a send is in flight does not send twice',
+      (tester) async {
+        final transport = _HeldTransport()
+          ..localIdentity = 'keeper-1'
+          ..connectionState = SessionTransportConnectionState.connected
+          ..participants = [
+            testParticipant('keeper-1', name: 'Keeper', isLocal: true),
+            remoteParticipant,
+          ];
+        final session = messagingSession(transport: transport);
+        await pumpWidget(
+          tester,
+          authState: AuthState.unauthenticated(),
+          overrides: reminderOverrides(
+            session,
+            turnStartedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+          ),
+          viewSize: const Size(800, 1200),
+          child: ActionFeedbackHost(
+            child: _MenuCloseTestWrapper(participant: remoteParticipant),
+          ),
+        );
+        await activateMenuItem(tester, 'Send time reminder');
+        // onPressed is invoked directly, so the menu stays open and the
+        // item is disabled for the in-flight send.
+        check(menuItem(tester, 'Send time reminder').onPressed).isNull();
+        check(transport.publications).isEmpty();
+        transport.hold.complete();
+        await tester.pumpAndSettle();
+        check(session.addedChatMessages).length.equals(1);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+      experimentalLeakTesting: LeakTesting.settings.withIgnored(
+        classes: <String>['TextPainter'],
+      ),
+    );
 
     testWidgets('closes menu when unmounted', (tester) async {
       await pumpWidget(

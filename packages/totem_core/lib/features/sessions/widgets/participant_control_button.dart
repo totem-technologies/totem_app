@@ -1,12 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/media/room_media.dart';
 import 'package:totem_core/features/sessions/media/room_media_providers.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
+import 'package:totem_core/features/sessions/presentation/session_time_reminder.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/services/session_commands.dart';
 import 'package:totem_core/features/sessions/widgets/participant_overlay_metrics.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -51,6 +55,8 @@ class _ParticipantControlButtonState
     extends ConsumerState<ParticipantControlButton>
     with WidgetsBindingObserver {
   final _menuController = MenuController();
+  bool _sendingReminder = false;
+  bool _showTimeReminderItem = false;
 
   static final ButtonStyle _menuItemStyle = MenuItemButton.styleFrom(
     backgroundColor: Colors.transparent,
@@ -84,12 +90,28 @@ class _ParticipantControlButtonState
     final media = ref.watch(
       participantMediaProvider(widget.participant.identity),
     );
+    final speakingNow = ref.watch(
+      currentSessionStateProvider.select((state) => state?.speakingNow),
+    );
+    final turnStart = ref.watch(featuredTurnStartTimeProvider);
+    final liveCanSendTimeReminder =
+        speakingNow == widget.participant.identity && turnStart != null;
+    final canSendTimeReminder = _menuController.isOpen
+        ? _showTimeReminderItem
+        : liveCanSendTimeReminder;
 
     return MenuAnchor(
       controller: _menuController,
       clipBehavior: Clip.hardEdge,
       alignmentOffset: Offset(0, widget.menuVerticalOffset),
-      menuChildren: _buildMenuItems(context, media),
+      onOpen: () {
+        _showTimeReminderItem = liveCanSendTimeReminder;
+      },
+      menuChildren: _buildMenuItems(
+        context,
+        media,
+        canSendTimeReminder: canSendTimeReminder,
+      ),
       animated: true,
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(
@@ -110,6 +132,13 @@ class _ParticipantControlButtonState
             if (controller.isOpen) {
               controller.close();
             } else {
+              final speakingNow = ref
+                  .read(currentSessionStateProvider)
+                  ?.speakingNow;
+              final turnStart = ref.read(featuredTurnStartTimeProvider);
+              _showTimeReminderItem =
+                  speakingNow == widget.participant.identity &&
+                  turnStart != null;
               controller.open();
             }
           },
@@ -137,9 +166,37 @@ class _ParticipantControlButtonState
 
   List<Widget> _buildMenuItems(
     BuildContext context,
-    ParticipantMediaState media,
-  ) {
+    ParticipantMediaState media, {
+    required bool canSendTimeReminder,
+  }) {
     return [
+      if (canSendTimeReminder)
+        MenuItemButton(
+          style: _menuItemStyle,
+          onPressed: _sendingReminder ? null : _onSendTimeReminder,
+          leadingIcon: const TotemIcon(
+            TotemIcons.clockCircle,
+            size: 18,
+            color: Colors.white,
+          ),
+          child: const Text(
+            'Send time reminder',
+            style: ParticipantControlButton._menuTextStyle,
+          ),
+        ),
+      MenuItemButton(
+        style: _menuItemStyle,
+        onPressed: _onMessagePrivately,
+        leadingIcon: const TotemIcon(
+          TotemIcons.chat,
+          size: 18,
+          color: Colors.white,
+        ),
+        child: const Text(
+          'Message privately',
+          style: ParticipantControlButton._menuTextStyle,
+        ),
+      ),
       if (media.hasMicrophone)
         MenuItemButton(
           style: _menuItemStyle,
@@ -199,6 +256,101 @@ class _ParticipantControlButtonState
         ),
       ),
     ];
+  }
+
+  void _onMessagePrivately() {
+    ref.read(sessionChatThreadTargetProvider.notifier).target =
+        widget.participant.identity;
+    ref.read(sessionPresentationProvider.notifier).openPanel(SessionPanel.chat);
+  }
+
+  Future<void> _onSendTimeReminder() async {
+    if (_sendingReminder) return;
+    final name = widget.participant.name;
+    final identity = widget.participant.identity;
+    final feedback = ref.read(sessionActionFeedbackProvider.notifier);
+    final speakingNow = ref.read(currentSessionStateProvider)?.speakingNow;
+    final turnStart = ref.read(featuredTurnStartTimeProvider);
+    if (turnStart == null || speakingNow != identity) {
+      feedback.reportInfo(
+        title: '$name is no longer speaking',
+        message: 'The time reminder was not sent.',
+        subject: name,
+      );
+      return;
+    }
+
+    setState(() => _sendingReminder = true);
+    late final ChatSendOutcome outcome;
+    try {
+      final session = ref.read(currentSessionProvider);
+      if (session == null) {
+        outcome = ChatSendOutcome.disconnected;
+      } else {
+        outcome = await session.messaging.send(
+          sessionTimeReminderMessage(DateTime.now().difference(turnStart)),
+          recipientIdentity: identity,
+        );
+      }
+    } catch (error, stackTrace) {
+      feedback.report(
+        SessionAction.sendTimeReminder,
+        error,
+        subject: name,
+        stackTrace: stackTrace,
+      );
+      return;
+    } finally {
+      if (mounted) setState(() => _sendingReminder = false);
+    }
+
+    switch (outcome) {
+      case ChatSendOutcome.sent:
+        feedback.reportSuccess(
+          title: 'Time reminder sent to $name',
+          message: 'Sent in your private chat.',
+          subject: name,
+        );
+      case ChatSendOutcome.invalidRecipient:
+        feedback.reportCopy(SessionAction.sendTimeReminder, (
+          title: '$name is no longer in the session',
+          message: 'The time reminder was not sent.',
+        ), subject: name);
+      case ChatSendOutcome.disconnected:
+      case ChatSendOutcome.failed:
+        feedback.reportCopy(
+          SessionAction.sendTimeReminder,
+          sessionActionErrorCopy(
+            SessionAction.sendTimeReminder,
+            const SessionCommandFailure(
+              SessionCommandFailureKind.network,
+              'chat send failed',
+            ),
+            subject: name,
+          )!,
+          subject: name,
+        );
+      case ChatSendOutcome.unauthorized:
+      case ChatSendOutcome.invalidMessage:
+        ErrorHandler.report(
+          StateError('Unexpected time-reminder send: $outcome'),
+          message: 'Session action failed: sendTimeReminder (${outcome.name})',
+          incidentKey: 'session-action-sendTimeReminder',
+        );
+        feedback.reportCopy(
+          SessionAction.sendTimeReminder,
+          sessionActionErrorCopy(
+            SessionAction.sendTimeReminder,
+            const SessionCommandFailure(
+              SessionCommandFailureKind.unexpected,
+              'unexpected chat send',
+            ),
+            subject: name,
+          )!,
+          subject: name,
+          kind: SessionCommandFailureKind.unexpected,
+        );
+    }
   }
 
   /// The banner is room-level, so the dialog can close either way.
