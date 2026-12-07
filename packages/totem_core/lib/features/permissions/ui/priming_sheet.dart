@@ -254,13 +254,15 @@ class _CircleCheckbox extends StatelessWidget {
     return Container(
       width: 20,
       height: 20,
+      alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: isChecked ? AppTheme.mauve : Colors.transparent,
         border: isChecked ? null : Border.all(color: AppTheme.gray, width: 1.5),
       ),
       child: isChecked
-          ? const TotemIcon(TotemIcons.checkmark, size: 14, color: Colors.white)
+          ? const TotemIcon(TotemIcons.checkmark, size: 12, color: Colors.white)
           : null,
     );
   }
