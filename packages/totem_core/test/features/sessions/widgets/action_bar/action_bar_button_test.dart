@@ -52,6 +52,81 @@ void main() {
     check(taps).equals(1);
   });
 
+  testWidgets('disabling a pressed action cancels it and allows later taps', (
+    tester,
+  ) async {
+    var taps = 0;
+    Widget button(bool enabled) => ActionBarButton(
+      onPressed: enabled ? () => taps++ : null,
+      child: const Icon(Icons.message),
+    );
+
+    await pumpBar(tester, child: button(true));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(ActionBarButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    await pumpBar(tester, child: button(false));
+    check(tester.takeException()).isNull();
+    await gesture.up();
+    await tester.pump();
+    check(taps).equals(0);
+    check(tester.takeException()).isNull();
+
+    await pumpBar(tester, child: button(true));
+    await tester.tap(find.byType(ActionBarButton));
+    await tester.pump();
+    check(taps).equals(1);
+    check(tester.takeException()).isNull();
+  });
+
+  testWidgets('cancelling a press does not activate the action', (
+    tester,
+  ) async {
+    var taps = 0;
+    await pumpBar(
+      tester,
+      child: ActionBarButton(
+        onPressed: () => taps++,
+        child: const Icon(Icons.message),
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(ActionBarButton)),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+    await gesture.cancel();
+    await tester.pump();
+    check(taps).equals(0);
+    await tester.tap(find.byType(ActionBarButton));
+    await tester.pump();
+    check(taps).equals(1);
+    check(tester.takeException()).isNull();
+  });
+
+  testWidgets('removing a hovered, pressed action is safe', (tester) async {
+    var taps = 0;
+    await pumpBar(
+      tester,
+      child: ActionBarButton(
+        onPressed: () => taps++,
+        child: const Icon(Icons.message),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final position = tester.getCenter(find.byType(ActionBarButton));
+    await mouse.addPointer(location: position);
+    await tester.pump();
+    await mouse.down(position);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await mouse.up();
+    await mouse.removePointer();
+    await tester.pump();
+    check(taps).equals(0);
+    check(tester.takeException()).isNull();
+  });
+
   for (final scenario in [
     (name: 'phone', size: const Size(390, 844), constrained: false, row: false),
     (
