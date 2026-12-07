@@ -32,6 +32,7 @@ import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/listening_turn_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
@@ -48,6 +49,7 @@ import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../media/test_room_transport.dart';
 
 class _PresentationPrompts extends SessionPromptsController {
   @override
@@ -612,7 +614,20 @@ void main() {
       devices = MockSessionDeviceController();
       final localParticipant = _buildMockParticipant('user-1');
 
-      when(() => session.room).thenReturn(FakeRoom(localParticipant));
+      final room = FakeRoom(localParticipant);
+      final transport = TestRoomTransport(room);
+      addTearDown(transport.dispose);
+      when(() => session.room).thenReturn(room);
+      when(() => session.transport).thenReturn(transport);
+      final chat = SessionChatService(
+        sessionSlug: testSessionOptions.sessionSlug,
+        transport: () => transport,
+        keeperIdentity: () => session.state.roomState.keeper,
+        isKeeper: session.isCurrentUserKeeper,
+        isChatOpen: () => session.state.roomState.status != RoomStatus.ended,
+      );
+      addTearDown(chat.dispose);
+      when(() => session.chat).thenReturn(chat);
       when(
         () => localParticipant.setCameraEnabled(false),
       ).thenAnswer((_) async => null);
@@ -2586,7 +2601,11 @@ void main() {
       );
 
       final localParticipant = _buildMockParticipant('user-1');
-      when(() => session.room).thenReturn(FakeRoom(localParticipant));
+      final room = FakeRoom(localParticipant);
+      final transport = TestRoomTransport(room);
+      addTearDown(transport.dispose);
+      when(() => session.room).thenReturn(room);
+      when(() => session.transport).thenReturn(transport);
       when(() => session.devices).thenReturn(devices);
       when(() => session.options).thenReturn(testSessionOptions);
       when(() => devices.isCameraEnabled).thenReturn(false);

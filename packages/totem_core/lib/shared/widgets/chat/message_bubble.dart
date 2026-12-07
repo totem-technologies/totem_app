@@ -1,6 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        PipelineOwner,
+        RenderAbstractViewport,
+        RenderProxyBox;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -14,12 +20,22 @@ class MessageBubble extends StatefulWidget {
     required this.text,
     required this.timestamp,
     required this.isOwn,
+    this.action,
+    this.actionOpen = false,
+    this.actionSuppressed = false,
+    this.onActionHoverChanged,
+    this.onLongPress,
     super.key,
   });
 
   final String text;
   final String timestamp;
   final bool isOwn;
+  final Widget? action;
+  final bool actionOpen;
+  final bool actionSuppressed;
+  final ValueChanged<bool>? onActionHoverChanged;
+  final VoidCallback? onLongPress;
 
   static const double _ownMaxWidthFactor = 0.84;
   static const double _receivedMaxWidthFactor = 0.86;
@@ -37,6 +53,8 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   late List<_MessageAction> _actions;
   late List<TapGestureRecognizer> _recognizers;
+  bool _hovered = false;
+  bool _actionFocused = false;
 
   @override
   void initState() {
@@ -169,6 +187,18 @@ class _MessageBubbleState extends State<MessageBubble> {
         : spans;
   }
 
+  Widget _footer() {
+    return Text(
+      widget.timestamp,
+      textAlign: TextAlign.end,
+      style: TextStyle(
+        color: widget.isOwn ? AppTheme.messagePurple : AppTheme.textMuted,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w400,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Align(
@@ -183,7 +213,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ? MessageBubble._ownMaxWidthFactor
                   : MessageBubble._receivedMaxWidthFactor);
 
-          return ConstrainedBox(
+          final bubble = ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxBubbleWidth),
             child: IntrinsicWidth(
               child: DecoratedBox(
@@ -224,26 +254,180 @@ class _MessageBubbleState extends State<MessageBubble> {
                         textWidthBasis: TextWidthBasis.longestLine,
                       ),
                       SizedBox(height: widget.isOwn ? 11 : 5),
-                      Text(
-                        widget.timestamp,
-                        textAlign: TextAlign.end,
-                        style: TextStyle(
-                          color: widget.isOwn
-                              ? AppTheme.messagePurple
-                              : AppTheme.textMuted,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w400,
-                        ),
-                      ),
+                      _footer(),
                     ],
                   ),
                 ),
               ),
             ),
           );
+          final action = widget.action;
+          if (action == null) return bubble;
+          final onLongPress = widget.onLongPress;
+          final showAction =
+              !widget.actionSuppressed &&
+              (widget.actionOpen || _hovered || _actionFocused);
+          final pressableBubble = onLongPress == null
+              ? bubble
+              : Semantics(
+                  onLongPress: onLongPress,
+                  child: Stack(
+                    children: [
+                      bubble,
+                      // The translucent layer gets first chance at touch long presses,
+                      // without blocking taps, drags, or mouse selection on the text.
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          supportedDevices: const {
+                            PointerDeviceKind.touch,
+                            PointerDeviceKind.stylus,
+                          },
+                          excludeFromSemantics: true,
+                          onLongPress: onLongPress,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+          return MouseRegion(
+            onEnter: (event) {
+              if (event.kind == PointerDeviceKind.mouse) {
+                setState(() => _hovered = true);
+                widget.onActionHoverChanged?.call(true);
+              }
+            },
+            onExit: (event) {
+              if (event.kind == PointerDeviceKind.mouse) {
+                setState(() => _hovered = false);
+                widget.onActionHoverChanged?.call(false);
+              }
+            },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                _VisibleBubbleAction(
+                  position: Scrollable.maybeOf(
+                    context,
+                    axis: Axis.vertical,
+                  )?.position,
+                  child: Focus(
+                    canRequestFocus: false,
+                    onFocusChange: (focused) =>
+                        setState(() => _actionFocused = focused),
+                    child: IgnorePointer(
+                      ignoring: !showAction,
+                      child: AnimatedOpacity(
+                        opacity: showAction ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
+                        curve: Curves.easeOut,
+                        child: action,
+                      ),
+                    ),
+                  ),
+                ),
+                Flexible(child: pressableBubble),
+              ],
+            ),
+          );
         },
       ),
     );
+  }
+}
+
+class _VisibleBubbleAction extends SingleChildRenderObjectWidget {
+  const _VisibleBubbleAction({required this.position, required super.child});
+
+  final ScrollPosition? position;
+
+  @override
+  _RenderVisibleBubbleAction createRenderObject(BuildContext context) =>
+      _RenderVisibleBubbleAction(position);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderVisibleBubbleAction renderObject,
+  ) {
+    renderObject.updatePosition(position);
+  }
+}
+
+class _RenderVisibleBubbleAction extends RenderProxyBox {
+  _RenderVisibleBubbleAction(this._position);
+
+  ScrollPosition? _position;
+  void updatePosition(ScrollPosition? value) {
+    if (identical(value, _position)) return;
+    if (attached) _position?.removeListener(_onScroll);
+    _position = value;
+    if (attached) _position?.addListener(_onScroll);
+    _onScroll();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _position?.addListener(_onScroll);
+  }
+
+  @override
+  void detach() {
+    _position?.removeListener(_onScroll);
+    super.detach();
+  }
+
+  void _onScroll() {
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  // The row has been positioned by the sliver when painting or mapping its
+  // coordinates to the overlay. Use the same offset for paint and hit testing.
+  Offset get _translation {
+    final row = parent;
+    if (row is! RenderBox || !row.hasSize || !hasSize) return Offset.zero;
+    final viewport = RenderAbstractViewport.maybeOf(row);
+    if (viewport == null) return Offset.zero;
+    final bounds = Offset.zero & row.size;
+    final visible = bounds.intersect(
+      MatrixUtils.transformRect(
+        viewport.getTransformTo(row),
+        viewport.paintBounds,
+      ),
+    );
+    final limit = (row.size.height - size.height) / 2;
+    if (visible.isEmpty || !visible.isFinite || limit <= 0) return Offset.zero;
+    return Offset(
+      0,
+      (visible.center.dy - bounds.center.dy).clamp(-limit, limit),
+    );
+  }
+
+  @override
+  Rect get paintBounds => super.paintBounds.shift(_translation);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      super.paint(context, offset + _translation);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      result.addWithPaintOffset(
+        offset: _translation,
+        position: position,
+        hitTest: (result, position) =>
+            super.hitTest(result, position: position),
+      );
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final offset = _translation;
+    transform.translateByDouble(offset.dx, offset.dy, 0, 1);
   }
 }
 

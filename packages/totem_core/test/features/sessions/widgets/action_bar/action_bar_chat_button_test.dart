@@ -16,19 +16,21 @@ import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
 
-class _TestLastMessageNotifier extends Notifier<SessionChatMessage?> {
+class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
-  SessionChatMessage? build() => null;
+  List<SessionChatMessage> build() => const [];
 
-  // ignore: use_setters_to_change_properties
-  void set(SessionChatMessage? message) {
-    state = message;
+  void set(SessionChatMessage message) {
+    if (!state.contains(message)) state = [...state, message];
   }
+
+  void remove(SessionChatMessage message) =>
+      state = state.where((entry) => entry != message).toList();
 }
 
-final _testLastMessageProvider =
-    NotifierProvider<_TestLastMessageNotifier, SessionChatMessage?>(
-      _TestLastMessageNotifier.new,
+final _testMessagesProvider =
+    NotifierProvider<_TestMessagesNotifier, List<SessionChatMessage>>(
+      _TestMessagesNotifier.new,
     );
 
 Finder findPendingBadge() {
@@ -70,6 +72,55 @@ void main() {
     );
   }
 
+  testWidgets(
+    'unsending unread messages clears only the matching notification and unread state',
+    (tester) async {
+      await pumpWidget(
+        tester,
+        child: const ActionBarChatButton(),
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.unauthenticated()),
+          ),
+          sessionMessagesProvider.overrideWith(
+            (ref) => ref.watch(_testMessagesProvider),
+          ),
+          isCurrentUserKeeperProvider.overrideWith((ref) => false),
+          currentSessionEventProvider.overrideWith((ref) => null),
+        ],
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ActionBarChatButton)),
+      );
+      final messages = container.read(_testMessagesProvider.notifier);
+      const first = SessionChatMessage(
+        id: 'first',
+        message: 'Earlier message',
+        timestamp: 1,
+        sender: false,
+      );
+      const second = SessionChatMessage(
+        id: 'second',
+        message: 'Unsent message',
+        timestamp: 2,
+        sender: false,
+      );
+      messages.set(first);
+      await tester.pump();
+      messages.set(second);
+      await tester.pump();
+      messages.remove(second);
+      await tester.pumpAndSettle();
+      check(find.text('Unsent message').evaluate()).isEmpty();
+      check(find.text('Earlier message').evaluate()).isEmpty();
+      check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
+      messages.remove(first);
+      await tester.pump();
+      check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('shows pending badge and opens chat via the shared flag', (
     tester,
   ) async {
@@ -80,10 +131,9 @@ void main() {
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.unauthenticated()),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => false),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -92,7 +142,7 @@ void main() {
     final context = tester.element(find.byType(ActionBarChatButton));
     final container = ProviderScope.containerOf(context, listen: false);
     container
-        .read(_testLastMessageProvider.notifier)
+        .read(_testMessagesProvider.notifier)
         .set(
           const SessionChatMessage(
             id: 'msg-1',
@@ -153,10 +203,9 @@ void main() {
           authControllerProvider.overrideWith(
             () => FakeAuthController(testAuthenticatedState(slug: 'lucas')),
           ),
-          lastSessionMessageProvider.overrideWith(
-            (ref) => ref.watch(_testLastMessageProvider),
+          sessionMessagesProvider.overrideWith(
+            (ref) => ref.watch(_testMessagesProvider),
           ),
-          sessionMessagesProvider.overrideWith((ref) => const [message]),
           sessionParticipantsProvider.overrideWith(
             (ref) => [
               testParticipant('keeper-1', name: 'Heather'),
@@ -178,7 +227,7 @@ void main() {
         check(
           container.read(sessionChatThreadTargetProvider),
         ).equals('keeper-1');
-        container.read(_testLastMessageProvider.notifier).set(message);
+        container.read(_testMessagesProvider.notifier).set(message);
         await tester.pump();
         check(
           container.read(sessionChatUnreadThreadsProvider).contains(null),
@@ -221,10 +270,9 @@ void main() {
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.unauthenticated()),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => false),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -239,9 +287,9 @@ void main() {
 
     final context = tester.element(find.byType(ActionBarChatButton));
     final container = ProviderScope.containerOf(context, listen: false);
-    container.read(_testLastMessageProvider.notifier).set(message);
+    container.read(_testMessagesProvider.notifier).set(message);
     await tester.pump();
-    container.read(_testLastMessageProvider.notifier).set(message);
+    container.read(_testMessagesProvider.notifier).set(message);
     await tester.pump();
 
     check(
@@ -257,10 +305,9 @@ void main() {
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.unauthenticated()),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => false),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -274,7 +321,7 @@ void main() {
     await tester.pump();
 
     container
-        .read(_testLastMessageProvider.notifier)
+        .read(_testMessagesProvider.notifier)
         .set(
           const SessionChatMessage(
             id: 'msg-3',
@@ -299,10 +346,9 @@ void main() {
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.unauthenticated()),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => true),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -318,7 +364,7 @@ void main() {
 
     // ...when a private support request arrives on another thread.
     container
-        .read(_testLastMessageProvider.notifier)
+        .read(_testMessagesProvider.notifier)
         .set(
           SessionChatMessage(
             id: 'msg-dm',
@@ -359,10 +405,9 @@ void main() {
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.unauthenticated()),
           ),
-          lastSessionMessageProvider.overrideWith(
-            (ref) => ref.watch(_testLastMessageProvider),
+          sessionMessagesProvider.overrideWith(
+            (ref) => ref.watch(_testMessagesProvider),
           ),
-          sessionMessagesProvider.overrideWith((ref) => const []),
           isCurrentUserKeeperProvider.overrideWith((ref) => true),
           currentSessionEventProvider.overrideWith((ref) => null),
         ],
@@ -376,7 +421,7 @@ void main() {
       await tester.pump();
 
       container
-          .read(_testLastMessageProvider.notifier)
+          .read(_testMessagesProvider.notifier)
           .set(
             SessionChatMessage(
               id: 'msg-docked-dm',
@@ -423,10 +468,9 @@ void main() {
             ),
           ),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => true),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -435,7 +479,7 @@ void main() {
     final context = tester.element(find.byType(ActionBarChatButton));
     final container = ProviderScope.containerOf(context, listen: false);
     container
-        .read(_testLastMessageProvider.notifier)
+        .read(_testMessagesProvider.notifier)
         .set(
           SessionChatMessage(
             id: 'msg-dm',
@@ -480,10 +524,9 @@ void main() {
             ),
           ),
         ),
-        lastSessionMessageProvider.overrideWith(
-          (ref) => ref.watch(_testLastMessageProvider),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
         ),
-        sessionMessagesProvider.overrideWith((ref) => const []),
         isCurrentUserKeeperProvider.overrideWith((ref) => false),
         currentSessionEventProvider.overrideWith((ref) => null),
       ],
@@ -492,7 +535,7 @@ void main() {
     final context = tester.element(find.byType(ActionBarChatButton));
     final container = ProviderScope.containerOf(context, listen: false);
     container
-        .read(_testLastMessageProvider.notifier)
+        .read(_testMessagesProvider.notifier)
         .set(
           SessionChatMessage(
             id: 'msg-from-keeper',

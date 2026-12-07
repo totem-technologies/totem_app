@@ -600,7 +600,7 @@ final class LocalParticipantIdentityProvider
 }
 
 String _$localParticipantIdentityHash() =>
-    r'e9c38305025a419d96cb8986654d8d5b19c178b4';
+    r'571dd56dbab1c035396f78d7e84614b68ad77345';
 
 @ProviderFor(resolveCurrentScreen)
 final resolveCurrentScreenProvider = ResolveCurrentScreenProvider._();
@@ -1670,7 +1670,7 @@ final class SessionChatUnreadThreadsProvider
 }
 
 String _$sessionChatUnreadThreadsHash() =>
-    r'8ed42d43bf584e177216368881b80bd834ac3f7b';
+    r'b32426b809dcdf177184fadb72c7fca9e13845e7';
 
 /// Threads with messages the user has not viewed in a mounted chat panel.
 

@@ -25,13 +25,12 @@ import '../../controllers/features/session_device_controller_mock.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
 
-class _TestLastMessageNotifier extends Notifier<SessionChatMessage?> {
+class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
-  SessionChatMessage? build() => null;
+  List<SessionChatMessage> build() => const [];
 
-  // ignore: use_setters_to_change_properties
-  void set(SessionChatMessage? message) {
-    state = message;
+  void receive(SessionChatMessage message) {
+    state = [...state, message];
   }
 }
 
@@ -106,9 +105,9 @@ SessionDetailSchema _createSessionEvent() {
   );
 }
 
-final _testLastMessageProvider =
-    NotifierProvider<_TestLastMessageNotifier, SessionChatMessage?>(
-      _TestLastMessageNotifier.new,
+final _testMessagesProvider =
+    NotifierProvider<_TestMessagesNotifier, List<SessionChatMessage>>(
+      _TestMessagesNotifier.new,
     );
 
 void main() {
@@ -230,10 +229,9 @@ void main() {
           localParticipantIdentityProvider.overrideWith(
             (ref) => hasIdentity ? 'user-2' : null,
           ),
-          lastSessionMessageProvider.overrideWith(
-            (ref) => ref.watch(_testLastMessageProvider),
+          sessionMessagesProvider.overrideWith(
+            (ref) => ref.watch(_testMessagesProvider),
           ),
-          sessionMessagesProvider.overrideWith((ref) => const []),
           currentSessionStateProvider.overrideWith(
             (ref) => _createSessionState(),
           ),
@@ -425,8 +423,8 @@ void main() {
             ? 'Read this notification'
             : 'Open this chat';
         container
-            .read(_testLastMessageProvider.notifier)
-            .set(
+            .read(_testMessagesProvider.notifier)
+            .receive(
               SessionChatMessage(
                 id: fromNotification ? 'notification' : 'chat-button',
                 sender: false,

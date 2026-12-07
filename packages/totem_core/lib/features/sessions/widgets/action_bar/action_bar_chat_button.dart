@@ -20,6 +20,7 @@ class ActionBarChatButton extends ConsumerStatefulWidget {
 class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
   final _notificationController = NotificationController();
   NotificationRequest? _notification;
+  SessionChatMessage? _announcedMessage;
 
   String _notificationTitle(SessionChatMessage message) {
     final participant = message.participant;
@@ -77,24 +78,40 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
       sessionChatUnreadThreadsProvider.select((threads) => threads.isNotEmpty),
     );
 
-    ref.listen(lastSessionMessageProvider, (previous, next) {
-      if (next == null || identical(previous, next)) return;
-      if (!mounted || next.sender) return;
-      final thread = next.threadTargetFor(_localIdentity());
+    ref.listen(sessionMessagesProvider, (previous, next) {
+      if (!mounted) return;
+      final local = _localIdentity();
+      final unread = ref.read(sessionChatUnreadThreadsProvider.notifier);
+      if (previous != null) {
+        final remaining = next.toSet();
+        for (final message in previous) {
+          if (remaining.contains(message)) continue;
+          unread.removeMessage(message.threadTargetFor(local), message);
+          if (identical(_announcedMessage, message)) {
+            _notification?.dismissActive();
+            _announcedMessage = null;
+          }
+        }
+      }
+      if (next.isEmpty) return;
+      final message = next.last;
+      if (message.sender || (previous?.contains(message) ?? false)) return;
+      final thread = message.threadTargetFor(local);
       // Only the thread on screen is already "read"; anything else still
       // needs to be announced even while the panel is open.
       if (isChatOpen && thread == visibleThread) return;
       _notification?.dismissActive();
+      _announcedMessage = message;
       _notification = _notificationController.showTimed(
         context,
         icon: TotemIcons.chat,
-        title: _notificationTitle(next),
-        message: next.message,
+        title: _notificationTitle(message),
+        message: message.message,
         onTap: () {
           _toggleChat(thread: thread, fromUnread: true);
         },
       );
-      ref.read(sessionChatUnreadThreadsProvider.notifier).markUnread(thread);
+      unread.markUnread(thread, message: message);
     });
 
     return ActionBarTooltip(

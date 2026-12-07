@@ -18,31 +18,43 @@ enum ChatSendOutcome {
   failed,
 }
 
+typedef _MessageKey = (String? sender, String id, String? recipient);
+
 /// Session-local chat authority; panel selection and unread state are UI state.
 class SessionChatService extends ChangeNotifier {
   SessionChatService({
+    required this.sessionSlug,
     required this.transport,
     required this.keeperIdentity,
     required this.isKeeper,
+    required this.isChatOpen,
     DateTime Function()? now,
     String Function()? createId,
   }) : _now = now ?? DateTime.now,
        _createId = createId ?? const Uuid().v4;
 
+  final String sessionSlug;
   final SessionTransport? Function() transport;
   final String Function() keeperIdentity;
   final bool Function() isKeeper;
+  final bool Function() isChatOpen;
   final DateTime Function() _now;
   final String Function() _createId;
-  final Set<String> _ids = {};
+  // Seen keys are retained after removal; adding a key before delivery also
+  // prevents an out-of-order original from appearing.
+  final Set<_MessageKey> _seen = {};
+  final Map<SessionChatMessage, Future<ChatSendOutcome>> _unsending = {};
   List<SessionChatMessage> _messages = const [];
   List<SessionChatMessage> get messages => _messages;
   Object? lastError;
   bool _disposed = false;
   int _generation = 0;
 
+  _MessageKey _key(SessionChatMessage message) =>
+      (message.senderIdentity, message.id, message.recipientIdentity);
+
   void add(SessionChatMessage message) {
-    if (_disposed || !_ids.add(message.id)) return;
+    if (_disposed || !_seen.add(_key(message))) return;
     // Preserve reliable arrival order. Peer timestamps are display data, not
     // authority to reorder history or unread-message arrivals.
     _messages = List.unmodifiable([..._messages, message]);
@@ -50,17 +62,38 @@ class SessionChatService extends ChangeNotifier {
   }
 
   void receive(SessionTransportPacket packet) {
-    if (_disposed || packet.topic != SessionCommunicationTopics.chat.topic) {
+    final unsend = packet.topic == SessionCommunicationTopics.chatUnsend.topic;
+    if (_disposed ||
+        (!unsend && packet.topic != SessionCommunicationTopics.chat.topic)) {
       return;
     }
     try {
       final map = jsonDecode(utf8.decode(packet.bytes)) as Map<String, dynamic>;
-      final message = SessionChatMessage.fromMap(map, packet.sender);
-      if (message.id.isEmpty || message.message.trim().isEmpty) return;
-      final sender = packet.sender?.identity;
+      final sender = packet.senderIdentity;
       final keeper = keeperIdentity();
       final local = transport()?.localIdentity;
       if (sender == null || keeper.isEmpty) return;
+      if (unsend) {
+        if (map case {'sessionSlug': final String slug, 'id': final String id}
+            when isChatOpen() &&
+                sender == keeper &&
+                local != null &&
+                local != sender &&
+                slug == sessionSlug &&
+                id.isNotEmpty) {
+          final recipient = map['recipientIdentity'];
+          if (recipient == null || recipient == local) {
+            _remove((sender, id, recipient == null ? null : local));
+          }
+        }
+        return;
+      }
+      final message = SessionChatMessage.fromMap(
+        map,
+        packet.sender,
+        senderIdentity: sender,
+      );
+      if (message.id.isEmpty || message.message.trim().isEmpty) return;
       if (message.isEveryoneThread) {
         if (sender != keeper) return;
       } else {
@@ -108,23 +141,88 @@ class SessionChatService extends ChangeNotifier {
         return ChatSendOutcome.invalidRecipient;
       }
     }
-    final generation = _generation;
     final message = SessionChatMessage(
       message: text,
       timestamp: _now().millisecondsSinceEpoch,
       id: _createId(),
       sender: true,
+      senderIdentity: local,
       participant: connection.participants
           .where((p) => p.identity == local)
           .firstOrNull,
       recipientIdentity: recipient,
     );
+    return await _publish(
+      connection,
+      SessionCommunicationTopics.chat,
+      message.toMap(),
+      recipient,
+      () => add(message),
+    );
+  }
+
+  bool canUnsend(SessionChatMessage message) {
+    final local = transport()?.localIdentity;
+    return !_disposed &&
+        isChatOpen() &&
+        isKeeper() &&
+        local == keeperIdentity() &&
+        message.isOwnedBy(local) &&
+        _messages.contains(message);
+  }
+
+  Future<ChatSendOutcome> unsend(SessionChatMessage message) async {
+    final connection = transport();
+    if (_disposed ||
+        connection == null ||
+        connection.connectionState !=
+            SessionTransportConnectionState.connected) {
+      return ChatSendOutcome.disconnected;
+    }
+    if (!canUnsend(message)) return ChatSendOutcome.unauthorized;
+    return await _unsending.putIfAbsent(
+      message,
+      () =>
+          _publish(
+            connection,
+            SessionCommunicationTopics.chatUnsend,
+            {
+              'sessionSlug': sessionSlug,
+              'id': message.id,
+              'recipientIdentity': ?message.recipientIdentity,
+            },
+            message.recipientIdentity,
+            () => _remove(_key(message)),
+          ).whenComplete(() {
+            _unsending.remove(message);
+          }),
+    );
+  }
+
+  void _remove(_MessageKey key) {
+    _seen.add(key);
+    final remaining = _messages
+        .where((message) => _key(message) != key)
+        .toList();
+    if (remaining.length == _messages.length) return;
+    _messages = List.unmodifiable(remaining);
+    notifyListeners();
+  }
+
+  Future<ChatSendOutcome> _publish(
+    SessionTransport connection,
+    SessionCommunicationTopics topic,
+    Map<String, dynamic> payload,
+    String? recipient,
+    VoidCallback onPublished,
+  ) async {
+    final generation = _generation;
     try {
       await connection
           .publish(
             SessionTransportPacket(
-              bytes: utf8.encode(message.toJson()),
-              topic: SessionCommunicationTopics.chat.topic,
+              bytes: utf8.encode(jsonEncode(payload)),
+              topic: topic.topic,
               reliable: true,
               recipients: recipient == null ? const [] : [recipient],
             ),
@@ -132,11 +230,12 @@ class SessionChatService extends ChangeNotifier {
           .timeout(const Duration(seconds: 5));
       if (_disposed ||
           generation != _generation ||
-          !identical(transport(), connection)) {
+          !identical(transport(), connection) ||
+          (topic == SessionCommunicationTopics.chatUnsend && !isChatOpen())) {
         return ChatSendOutcome.disconnected;
       }
       lastError = null;
-      add(message);
+      onPublished();
       return ChatSendOutcome.sent;
     } catch (error) {
       if (!_disposed && generation == _generation) lastError = error;
@@ -153,6 +252,9 @@ class SessionChatService extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     cancelPending();
+    _seen.clear();
+    _unsending.clear();
+    _messages = const [];
     super.dispose();
   }
 }

@@ -4,15 +4,19 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter/physics.dart';
+
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
@@ -22,6 +26,17 @@ import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 const _headerHorizontalPadding = 20.0;
 const _recipientMenuRadius = 20.0;
+const _chatPopupDecoration = BoxDecoration(
+  color: AppTheme.white,
+  borderRadius: BorderRadius.all(Radius.circular(_recipientMenuRadius)),
+  boxShadow: [
+    BoxShadow(
+      color: Color.fromRGBO(0, 0, 0, 0.12),
+      blurRadius: 24,
+      offset: Offset(0, 8),
+    ),
+  ],
+);
 
 /// Horizontal inset from the menu card edges.
 const _recipientRowInset = 6.0;
@@ -75,6 +90,37 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
       widget.scrollController ?? (_localController ??= ScrollController());
 
   var _dropdownOpen = false;
+  SessionChatMessage? _openMessageMenu;
+  SessionChatMessage? _hoveredMessage;
+
+  bool _openMenuFor(SessionChatMessage message) {
+    if (_openMessageMenu == message) return true;
+    if (_openMessageMenu != null) return false;
+    setState(() => _openMessageMenu = message);
+    return true;
+  }
+
+  void _closeMenuFor(SessionChatMessage message) {
+    if (_openMessageMenu == message) setState(() => _openMessageMenu = null);
+  }
+
+  void _setMessageHovered(SessionChatMessage message, bool hovered) {
+    if (hovered) {
+      setState(() => _hoveredMessage = message);
+    } else if (_hoveredMessage == message) {
+      setState(() => _hoveredMessage = null);
+    }
+  }
+
+  void _clearMessageActions(SessionChatMessage message) {
+    if (_openMessageMenu != message && _hoveredMessage != message) return;
+    // Slivers can unmount a message during layout, so clear the lock after it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _closeMenuFor(message);
+      _setMessageHovered(message, false);
+    });
+  }
 
   /// Critically damped spring so the recipient menu can be grabbed mid-flight.
   late final AnimationController _dropdownController;
@@ -168,8 +214,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
       // switch no longer counts as an arrival, and two threads of equal length
       // no longer mask one.
       ..listen(sessionMessagesProvider, (previous, next) {
-        if (next.length <= (previous?.length ?? 0)) return;
+        if (next.isEmpty) return;
         final message = next.last;
+        if (previous?.contains(message) ?? false) return;
         final belongs = message.belongsToThread(
           localIdentity: _localIdentity(),
           threadTarget: ref.read(sessionChatThreadTargetProvider),
@@ -184,11 +231,19 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
         });
       });
 
+    final session = ref.watch(currentSessionProvider);
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
+    // Reevaluate the chat service's authorization on room lifecycle changes.
+    ref.watch(roomStatusProvider);
     final threadTarget = ref.watch(sessionChatThreadTargetProvider);
     final participants = ref.watch(sessionParticipantsProvider);
     final user = ref.watch(authControllerProvider.select((auth) => auth.user));
-    final roomIdentity = ref.watch(localParticipantIdentityProvider);
+    final roomIdentity = ref.watch(
+      currentSessionStateProvider.select(
+        (_) => session?.transport?.localIdentity,
+      ),
+    );
+    final chat = session?.transport == null ? null : session?.chat;
     final localIdentity = sessionChatLocalIdentity(
       roomIdentity: roomIdentity,
       userSlug: user?.slug.value,
@@ -249,6 +304,18 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
       );
       if (accepted) unawaited(_scrollToBottom());
       return accepted;
+    }
+
+    Future<void> unsend(SessionChatMessage message) async {
+      final chat = ref.read(currentSessionProvider)?.chat;
+      if (chat == null) return;
+      final outcome = await chat.unsend(message);
+      if (!context.mounted ||
+          outcome == ChatSendOutcome.sent ||
+          !identical(ref.read(currentSessionProvider)?.chat, chat)) {
+        return;
+      }
+      ErrorHandler.showErrorSnackBar(context, 'Couldn’t unsend the message.');
     }
 
     return Padding(
@@ -318,23 +385,63 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                   padding: _messageListPadding,
                                   sliver: SliverList.separated(
                                     itemCount: threadMessages.length,
+                                    findItemIndexCallback: (key) {
+                                      final index = threadMessages.indexOf(
+                                        (key as ObjectKey).value!
+                                            as SessionChatMessage,
+                                      );
+                                      return index < 0 ? null : index;
+                                    },
                                     separatorBuilder: (_, _) =>
                                         const SizedBox(height: 14),
                                     itemBuilder: (context, index) {
                                       final message = threadMessages[index];
-                                      final isOwn =
-                                          message.sender ||
-                                          (localIdentity != null &&
-                                              message.participant?.identity ==
-                                                  localIdentity);
-                                      return MessageBubble(
+                                      final actionOwner =
+                                          _openMessageMenu ?? _hoveredMessage;
+                                      final timestamp = timeFormat.format(
+                                        DateTime.fromMillisecondsSinceEpoch(
+                                          message.timestamp,
+                                        ).toLocal(),
+                                      );
+                                      MessageBubble bubble({
+                                        Widget? action,
+                                        bool actionOpen = false,
+                                        VoidCallback? onLongPress,
+                                      }) => MessageBubble(
+                                        key: ObjectKey(message),
                                         text: message.message,
-                                        timestamp: timeFormat.format(
-                                          DateTime.fromMillisecondsSinceEpoch(
-                                            message.timestamp,
-                                          ).toLocal(),
-                                        ),
-                                        isOwn: isOwn,
+                                        timestamp: timestamp,
+                                        isOwn: message.sender,
+                                        action: action,
+                                        actionOpen: actionOpen,
+                                        actionSuppressed:
+                                            actionOwner != null &&
+                                            actionOwner != message,
+                                        onActionHoverChanged: action == null
+                                            ? null
+                                            : (hovered) => _setMessageHovered(
+                                                message,
+                                                hovered,
+                                              ),
+                                        onLongPress: onLongPress,
+                                      );
+                                      if (chat?.canUnsend(message) != true) {
+                                        return bubble();
+                                      }
+                                      return _MessageActions(
+                                        key: ObjectKey(message),
+                                        onOpen: () => _openMenuFor(message),
+                                        onClose: () => _closeMenuFor(message),
+                                        onRemoved: () =>
+                                            _clearMessageActions(message),
+                                        onUnsend: () =>
+                                            unawaited(unsend(message)),
+                                        builder: (action, openMenu, isOpen) =>
+                                            bubble(
+                                              action: action,
+                                              actionOpen: isOpen,
+                                              onLongPress: openMenu,
+                                            ),
                                       );
                                     },
                                   ),
@@ -466,6 +573,192 @@ String _composerHint({
     return 'Message $name privately';
   }
   return 'Type a message...';
+}
+
+class _MessageActions extends StatefulWidget {
+  const _MessageActions({
+    required this.onUnsend,
+    required this.onOpen,
+    required this.onClose,
+    required this.onRemoved,
+    required this.builder,
+    super.key,
+  });
+
+  final VoidCallback onUnsend;
+  final bool Function() onOpen;
+  final VoidCallback onClose;
+  final VoidCallback onRemoved;
+  final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)
+  builder;
+
+  @override
+  State<_MessageActions> createState() => _MessageActionsState();
+}
+
+class _MessageActionsState extends State<_MessageActions> {
+  final _portal = OverlayPortalController();
+  final _triggerFocus = FocusNode();
+  final _optionFocus = FocusNode();
+
+  @override
+  void dispose() {
+    widget.onRemoved();
+    _optionFocus.dispose();
+    _triggerFocus.dispose();
+    super.dispose();
+  }
+
+  void _show() {
+    if (widget.onOpen()) setState(_portal.show);
+  }
+
+  void _dismiss({bool restoreFocus = false}) {
+    if (!_portal.isShowing) return;
+    setState(_portal.hide);
+    widget.onClose();
+    if (restoreFocus) _triggerFocus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trigger = TextFieldTapRegion(
+      child: OverlayPortal.overlayChildLayoutBuilder(
+        controller: _portal,
+        overlayChildBuilder: (context, info) {
+          final anchor = MatrixUtils.transformRect(
+            info.childPaintTransform,
+            Offset.zero & info.childSize,
+          );
+          return CustomSingleChildLayout(
+            delegate: _MessagePopupPosition(
+              anchor: anchor,
+              bottomInset: MediaQuery.viewInsetsOf(context).bottom,
+              rtl: Directionality.of(context) == TextDirection.rtl,
+            ),
+            child: TapRegion(
+              groupId: _portal,
+              onTapOutside: (_) => _dismiss(),
+              child: TextFieldTapRegion(
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): () =>
+                        _dismiss(restoreFocus: true),
+                  },
+                  child: DecoratedBox(
+                    decoration: _chatPopupDecoration,
+                    child: Material(
+                      color: AppTheme.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: _chatPopupDecoration.borderRadius!,
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.all(_recipientRowInset),
+                        child: TextButton(
+                          focusNode: _optionFocus,
+                          onPressed: () {
+                            _dismiss();
+                            widget.onUnsend();
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppTheme.errorColor,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: _recipientRowHorizontalPadding,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                _recipientRowRadius,
+                              ),
+                            ),
+                          ),
+                          child: const Text(
+                            'Unsend',
+                            style: TextStyle(decoration: TextDecoration.none),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+        child: TapRegion(
+          groupId: _portal,
+          child: IconButton(
+            key: const ValueKey('session-message-more'),
+            focusNode: _triggerFocus,
+
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              if (_portal.isShowing) {
+                _dismiss();
+                return;
+              }
+              _show();
+              if (_portal.isShowing && _triggerFocus.hasFocus) {
+                _optionFocus.requestFocus();
+              }
+            },
+            color: AppTheme.slate,
+            icon: Semantics(
+              label: 'More message actions',
+              child: const RotatedBox(
+                quarterTurns: 1,
+                child: TotemIcon(TotemIcons.more, size: 14),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return widget.builder(trigger, _show, _portal.isShowing);
+  }
+}
+
+class _MessagePopupPosition extends SingleChildLayoutDelegate {
+  _MessagePopupPosition({
+    required this.anchor,
+    required this.bottomInset,
+    required this.rtl,
+  });
+
+  final Rect anchor;
+  final double bottomInset;
+  final bool rtl;
+  static const _margin = 8.0;
+  static const _gap = 4.0;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        maxWidth: math.max(0, constraints.maxWidth - 2 * _margin),
+        maxHeight: math.max(
+          0,
+          constraints.maxHeight - bottomInset - 2 * _margin,
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxX = math.max(_margin, size.width - childSize.width - _margin);
+    final maxY = math.max(
+      _margin,
+      size.height - bottomInset - childSize.height - _margin,
+    );
+    final below = anchor.bottom + _gap;
+    final y = below <= maxY ? below : anchor.top - _gap - childSize.height;
+    final x = rtl ? anchor.right - childSize.width : anchor.left;
+    return Offset(x.clamp(_margin, maxX), y.clamp(_margin, maxY));
+  }
+
+  @override
+  bool shouldRelayout(_MessagePopupPosition oldDelegate) =>
+      anchor != oldDelegate.anchor ||
+      bottomInset != oldDelegate.bottomInset ||
+      rtl != oldDelegate.rtl;
 }
 
 class _SessionChatHeader extends StatelessWidget {
@@ -919,17 +1212,7 @@ class _RecipientDropdownOverlay extends StatelessWidget {
         );
       },
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppTheme.white,
-          borderRadius: BorderRadius.circular(_recipientMenuRadius),
-          boxShadow: const [
-            BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.12),
-              blurRadius: 24,
-              offset: Offset(0, 8),
-            ),
-          ],
-        ),
+        decoration: _chatPopupDecoration,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(_recipientMenuRadius),
           child: Material(

@@ -34,6 +34,7 @@ import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../media/test_room_transport.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 
@@ -165,16 +166,6 @@ class _MutableSessionState extends Notifier<SessionRoomState> {
   set value(SessionRoomState value) => state = value;
 }
 
-class _TestLastMessageNotifier extends Notifier<SessionChatMessage?> {
-  @override
-  SessionChatMessage? build() => null;
-}
-
-final _testLastMessageProvider =
-    NotifierProvider<_TestLastMessageNotifier, SessionChatMessage?>(
-      _TestLastMessageNotifier.new,
-    );
-
 void main() {
   late MockSessionController session;
   late MockSessionDeviceController devices;
@@ -194,6 +185,9 @@ void main() {
     room = FakeRoom(localParticipant);
 
     when(() => session.room).thenReturn(room);
+    final transport = TestRoomTransport(room);
+    addTearDown(transport.dispose);
+    when(() => session.transport).thenReturn(transport);
     when(() => session.devices).thenReturn(devices);
     when(() => session.options).thenReturn(testSessionOptions);
     when(() => session.messaging).thenReturn(messaging);
@@ -303,9 +297,6 @@ void main() {
                 ? RoomScreen.speaking
                 : RoomScreen.listening;
           }),
-          lastSessionMessageProvider.overrideWith(
-            (ref) => ref.watch(_testLastMessageProvider),
-          ),
           sessionMessagesProvider.overrideWith((ref) => const []),
         ],
         child: MaterialApp(

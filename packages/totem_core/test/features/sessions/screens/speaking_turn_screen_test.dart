@@ -35,6 +35,7 @@ import '../controllers/core/session_controller_mock.dart';
 import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../media/test_room_transport.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
@@ -188,6 +189,9 @@ void main() {
     room = FakeRoom(localParticipant);
 
     when(() => session.room).thenReturn(room);
+    final transport = TestRoomTransport(room);
+    addTearDown(transport.dispose);
+    when(() => session.transport).thenReturn(transport);
     when(() => session.keeper).thenReturn(keeper);
     when(() => keeper.silenceIfNoLongerSpeaking()).thenAnswer((_) async {});
     when(() => session.devices).thenReturn(devices);
