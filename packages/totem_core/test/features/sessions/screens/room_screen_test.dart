@@ -432,7 +432,7 @@ class _TestSessionCuesService extends SessionCuesService {
   }
 
   @override
-  Future<void> pulseSwipeCompletion() async {}
+  Future<void> pulseActionCompletion() async {}
 
   @override
   void dispose() {}
