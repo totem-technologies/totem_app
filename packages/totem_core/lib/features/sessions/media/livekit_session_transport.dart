@@ -209,7 +209,8 @@ class LiveKitSessionTransport implements SessionTransport {
         ? switch (error.reason) {
             sdk.ConnectionErrorReason.NotAllowed =>
               SessionTransportConnectionFailure.notAllowed,
-            sdk.ConnectionErrorReason.InternalError =>
+            sdk.ConnectionErrorReason.InternalError ||
+            sdk.ConnectionErrorReason.ServiceNotFound =>
               SessionTransportConnectionFailure.internal,
             sdk.ConnectionErrorReason.Timeout =>
               SessionTransportConnectionFailure.timeout,

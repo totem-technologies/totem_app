@@ -196,7 +196,7 @@ List<Object?> _sharedOverrides({
     isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
     resolveCurrentScreenProvider.overrideWith((ref) => currentScreen),
     userProfileProvider.overrideWith(
-      (ref, slug) => Future.value(
+      (ref, slug) => Future.syncValue(
         PublicUserSchema(
           slug: Omittable(slug),
           name: Omittable(slug == 'keeper-1' ? 'Heather' : 'Mocked User $slug'),

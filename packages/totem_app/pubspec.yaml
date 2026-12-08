@@ -50,7 +50,7 @@ dependencies:
   shimmer: ^4.0.0
   collection: ^1.19.1
   meta: any
-  upgrader: ^13.7.0
+  upgrader: ^14.0.0
   flutter_image_compress: ^2.5.1
 
 dev_dependencies:
@@ -76,6 +76,7 @@ dev_dependencies:
   flutter_native_splash: ^2.4.7
   checks: ^0.3.2
   leak_tracker_flutter_testing: any
+  fake_async: any
 
 dependency_overrides:
   # https://github.com/Sub6Resources/flutter_html/issues/1522

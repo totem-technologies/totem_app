@@ -80,7 +80,7 @@ void main() {
             () => FakeAuthController(authState),
           ),
           userProfileProvider.overrideWith(
-            (ref, slug) => Future.value(
+            (ref, slug) => Future.syncValue(
               PublicUserSchema(
                 slug: Omittable(slug),
                 name: Omittable('Mocked User $slug'),
