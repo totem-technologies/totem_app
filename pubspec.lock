@@ -855,7 +855,7 @@ packages:
     description:
       path: "."
       ref: "fix/android-track-lifecycle"
-      resolved-ref: "1e7c4db7e9d0a0fc30388eae3eacff217f983076"
+      resolved-ref: a3f885710f364d0a9d0fae07a042283a3005b8b3
       url: "https://github.com/totem-technologies/flutter-webrtc"
     source: git
     version: "1.7.0"
@@ -1146,7 +1146,7 @@ packages:
     description:
       path: "."
       ref: "fix/android-audio-visualizer"
-      resolved-ref: "0eee6619415e1e98f19c93c659a5d5377b796e71"
+      resolved-ref: "5b499e8782a307f0dc9d6f4cb31ade17215696f1"
       url: "https://github.com/totem-technologies/client-sdk-flutter"
     source: git
     version: "2.15.0"
@@ -1194,10 +1194,10 @@ packages:
     dependency: transitive
     description:
       name: material_ui
-      sha256: "222670e8b0340f8dd873b21e7a5fcc7fd1872402faa3b21848cd6d96366a3c88"
+      sha256: a18af9f26adffed477925df0217e9a34e0ec932c5a67cc5588a7fa1e21e1cad7
       url: "https://pub.dev"
     source: hosted
-    version: "1.12.0"
+    version: "1.13.0"
   meta:
     dependency: "direct dev"
     description:
@@ -1226,10 +1226,10 @@ packages:
     dependency: transitive
     description:
       name: mockito
-      sha256: "6c1970612452260366064d4df80fdb3eece1ec5e52610ae34a0e51f2f3d8e64f"
+      sha256: "6f7c2be55f1f80ce6b601274c20d38fe23c40de540826a58d404278aa108e50c"
       url: "https://pub.dev"
     source: hosted
-    version: "5.8.1"
+    version: "5.9.0"
   mocktail:
     dependency: transitive
     description:
@@ -1402,10 +1402,10 @@ packages:
     dependency: transitive
     description:
       name: permission_handler_windows
-      sha256: e7300ba3302b5962686bc31b03941507aa270346d2e5a39fc391d060898201cd
+      sha256: c508eefdb8525d975a89e4e17d889d0ec6b37540229a81557ae6feda6adf5244
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.7"
+    version: "0.2.8"
   petitparser:
     dependency: transitive
     description:
