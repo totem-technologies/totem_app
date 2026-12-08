@@ -14,9 +14,7 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
-
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
-
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';

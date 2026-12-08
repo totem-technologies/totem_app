@@ -310,7 +310,6 @@ void main() {
     WidgetTester tester, {
     Object? tokenError,
     bool sessionEnded = false,
-
     bool alreadyPresent = false,
     bool successfulJoin = false,
     bool pendingJoin = false,
@@ -322,7 +321,6 @@ void main() {
         AdmissionKeeperAvailability.checking,
     AdmissionStatus? terminalAdmissionStatus,
     Object? terminalAdmissionError,
-
     Future<JoinResponse> Function()? getSessionToken,
     Future<SessionDetailSchema> Function()? getSession,
     Future<bool> Function()? confirmRsvp,
@@ -423,23 +421,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
   }
-
-  testWidgets('opens pre-join without requesting a token until joining', (
-    tester,
-  ) async {
-    var tokenRequests = 0;
-    await pumpScreen(
-      tester,
-      getSessionToken: () async {
-        tokenRequests++;
-        return const JoinResponse(token: 'token', isAlreadyPresent: false);
-      },
-    );
-
-    check(tokenRequests).equals(0);
-    check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-    check(tester.takeException()).isNull();
-  });
 
   for (final (label, cause, note) in <(String, Object?, String)>[
     (
@@ -668,32 +649,6 @@ void main() {
           .enabled,
     ).isTrue();
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-  });
-
-  testWidgets('media initialization does not request a join automatically', (
-    tester,
-  ) async {
-    var tokenRequests = 0;
-    final factory = _DelayedTrackFactory();
-    await pumpScreen(
-      tester,
-      trackFactory: factory,
-      getSessionToken: () async {
-        tokenRequests++;
-        return const JoinResponse(token: 'token', isAlreadyPresent: true);
-      },
-    );
-
-    check(tokenRequests).equals(0);
-    factory.cameraGate.complete();
-    await tester.pump();
-    await tester.pump();
-
-    check(tokenRequests).equals(0);
-    check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-    check(tester.takeException()).isNull();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
@@ -1136,7 +1091,7 @@ void main() {
   testWidgets('pre-join preview defers the token until Join', (tester) async {
     var tokenRequests = 0;
     final token = Completer<JoinResponse>();
-    final factory = _TrackFactory();
+    final factory = _DelayedTrackFactory();
     await pumpScreen(
       tester,
       trackFactory: factory,
@@ -1146,11 +1101,11 @@ void main() {
       },
     );
 
-    check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-    check(find.byType(LocalParticipantCard).evaluate()).isNotEmpty();
     check(tokenRequests).equals(0);
-    check(factory.videoTracks).length.equals(1);
-    check(factory.audioTracks).length.equals(1);
+    factory.cameraGate.complete();
+    await tester.pump();
+    await tester.pump();
+    check(tokenRequests).equals(0);
 
     final joining = tester
         .widget<ActionSliderButton>(find.byType(ActionSliderButton))

@@ -61,6 +61,8 @@ class SpaceDetailScreen extends ConsumerStatefulWidget {
   /// The slug used to get a specific session. If null, the session will be the
   /// next upcoming session.
   final String? sessionSlug;
+
+  /// Attempts to open pre-join once the session details are ready and eligible.
   final bool continueToPrejoin;
 
   @override
@@ -543,7 +545,8 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
   bool _attending = false;
   bool _loading = false;
   bool _joined = false;
-  bool _continuedToPrejoin = false;
+  bool _continuationAttempted = false;
+  bool _continuationIneligible = false;
   bool _continuationPending = false;
   Animation<double>? _routeAnimation;
   AnimationStatusListener? _routeAnimationListener;
@@ -579,11 +582,12 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
   void dispose() {
     _timer?.cancel();
     _removeRouteAnimationListener();
+    _notificationController.dispose();
     super.dispose();
   }
 
   void _schedulePrejoinContinuation(SessionDetailSchema session) {
-    if (_continuationPending || _continuedToPrejoin) return;
+    if (_continuationPending || _continuationAttempted) return;
     _continuationPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -616,28 +620,30 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
 
   void _tryContinueToPrejoin(SessionDetailSchema session) {
     _continuationPending = false;
+    if (!mounted) return;
     final route = ModalRoute.of(context);
-    if (!mounted ||
-        _continuedToPrejoin ||
+    if (_continuationAttempted ||
         route?.isCurrent != true ||
         session.slug != widget.sessionSlug) {
       return;
     }
-
     final currentSession = ref
         .read(sessionProvider(session.slug))
         .maybeWhen(data: (value) => value, orElse: () => null);
-    if (currentSession == null ||
-        currentSession.slug != widget.sessionSlug ||
+    if (currentSession == null) return;
+    _continuationAttempted = true;
+    if (currentSession.slug != widget.sessionSlug ||
         currentSession.meetingProvider != MeetingProviderEnum.livekit) {
       return;
     }
     _syncFromSession(currentSession);
     if (_computeState(currentSession, ref.read(authControllerProvider).user) !=
         SpaceJoinCardState.joinable) {
+      if (!_continuationIneligible) {
+        setState(() => _continuationIneligible = true);
+      }
       return;
     }
-    _continuedToPrejoin = true;
     _joinLivekit(currentSession);
   }
 
@@ -682,7 +688,7 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
 
     widget.sessionAsync?.whenData((session) {
       _syncFromSession(session);
-      if (widget.continueToPrejoin && !_continuedToPrejoin) {
+      if (widget.continueToPrejoin && !_continuationAttempted) {
         _schedulePrejoinContinuation(session);
       }
     });
@@ -759,6 +765,18 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
               loading: () => const SizedBox(height: 44),
               error: (_, _) => const SizedBox.shrink(),
             ),
+            if (_continuationIneligible) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                key: const ValueKey('rejoin-ineligible-message'),
+                label:
+                    'Session is not available to join. Check the session details for your available options.',
+                liveRegion: true,
+                child: const Text(
+                  'Session is not available to join. Check the session details for your available options.',
+                ),
+              ),
+            ],
           ],
         ],
       ),

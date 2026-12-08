@@ -571,6 +571,52 @@ void main() {
         TotemRouter.instance = FakeTotemRouter();
       });
 
+      testWidgets('centers the content when there is no next session', (
+        tester,
+      ) async {
+        await _pumpDisconnectedScreen(
+          tester,
+          size: const Size(1000, 700),
+          session: null,
+          recommended: const [],
+        );
+
+        final actionButton = tester.getRect(find.byType(TextButton).first);
+        check((actionButton.center.dx - 500).abs() < 1).isTrue();
+      });
+
+      testWidgets(
+        'disables rejoin while navigation is pending and resets when it completes',
+        (tester) async {
+          final router = _DelayedRejoinRouter();
+          TotemRouter.instance = router;
+          await _pumpDisconnectedScreen(
+            tester,
+            size: const Size(390, 844),
+            reason: SessionDisconnectedReason.movedToAnotherDevice,
+            session: _sessionWithNextEvent(ended: false),
+          );
+
+          final rejoin = find.text('Rejoin Here');
+          await tester.ensureVisible(rejoin);
+          await tester.tap(rejoin);
+          await tester.pump();
+
+          TextButton button() => tester.widget<TextButton>(
+            find.ancestor(of: rejoin, matching: find.byType(TextButton)).first,
+          );
+
+          check(button().onPressed).isNull();
+          router.completer.complete();
+          await tester.pump();
+          await tester.pump();
+          check(button().onPressed).isNotNull();
+        },
+        experimentalLeakTesting: LeakTesting.settings.withIgnored(
+          classes: <String>['TextPainter'],
+        ),
+      );
+
       testWidgets(
         'shows an error and allows retry after rejoin fails',
         (tester) async {
@@ -587,6 +633,15 @@ void main() {
           await tester.ensureVisible(rejoin);
           await tester.tap(rejoin);
           await tester.pump();
+          check(
+            tester
+                .widget<TextButton>(
+                  find
+                      .ancestor(of: rejoin, matching: find.byType(TextButton))
+                      .first,
+                )
+                .onPressed,
+          ).isNull();
           router.completer.completeError(Exception('rejoin failed'));
           await tester.pump();
           await tester.pump();
@@ -634,7 +689,7 @@ void main() {
         testWidgets(
           '$reason ignores repeated taps after successful navigation starts',
           (tester) async {
-            final router = _DelayedRejoinRouter()..completeImmediately = true;
+            final router = _DelayedRejoinRouter();
             TotemRouter.instance = router;
             await _pumpDisconnectedScreen(
               tester,
@@ -661,11 +716,11 @@ void main() {
                         .first,
                   )
                   .onPressed,
-            ).isNotNull();
+            ).isNull();
             check(find.byType(CircularProgressIndicator).evaluate()).isEmpty();
 
+            router.completer.complete();
             await tester.pump();
-            await tester.tap(rejoin);
             await tester.pump();
             check(
               router.destinations,

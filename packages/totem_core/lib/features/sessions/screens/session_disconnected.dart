@@ -185,12 +185,11 @@ class _SessionDisconnectedScreenState
   void _rejoin() {
     final session = widget.session;
     if (session == null || _isRejoining) return;
-    _isRejoining = true;
+    setState(() => _isRejoining = true);
     unawaited(
       TotemRouter.instance
           .toSpaceSessionForRejoin(context, session.space.slug, session.slug)
           .catchError((Object error, StackTrace stackTrace) {
-            _isRejoining = false;
             ErrorHandler.logError(
               error,
               stackTrace: stackTrace,
@@ -202,6 +201,9 @@ class _SessionDisconnectedScreenState
                 ErrorHandler.getUserFriendlyErrorMessage(error),
               );
             }
+          })
+          .whenComplete(() {
+            if (mounted) setState(() => _isRejoining = false);
           }),
     );
   }
@@ -317,7 +319,7 @@ class _SessionDisconnectedScreenState
               ? (message) => _sendDislike(session, message)
               : null,
           onGoHome: _goHome,
-          onRejoin: session == null ? null : _rejoin,
+          onRejoin: session == null || _isRejoining ? null : _rejoin,
         ),
       ),
     );
@@ -663,6 +665,24 @@ class _TwoColumnLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final feedback = this.feedback;
     final nextSession = this.nextSession;
+    final firstColumn = ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: _InteractiveFeedbackWidget.maxWidth,
+      ),
+      child: _CenteredScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 20,
+          children: [
+            if (!compact) _MediumStatusIcon(reason: reason),
+            _SessionHeader(reason: reason),
+            _SessionSubheader(reason: reason),
+            ?feedback,
+            actions,
+          ],
+        ),
+      ),
+    );
 
     final content = LayoutBuilder(
       builder: (context, constraints) {
@@ -677,41 +697,21 @@ class _TwoColumnLayout extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 40,
+            spacing: nextSession == null ? 0 : 40,
             children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _InteractiveFeedbackWidget.maxWidth,
-                  ),
-                  child: _CenteredScrollView(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 20,
-                      children: [
-                        if (!compact) _MediumStatusIcon(reason: reason),
-                        _SessionHeader(reason: reason),
-                        _SessionSubheader(reason: reason),
-                        ?feedback,
-                        actions,
-                      ],
+              if (nextSession == null)
+                firstColumn
+              else
+                Flexible(child: firstColumn),
+              if (nextSession != null)
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: _NextSessionsSection.maxWidth,
                     ),
+                    child: _NextSessionsSection.fitted(promo: nextSession),
                   ),
                 ),
-              ),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _NextSessionsSection.maxWidth,
-                  ),
-                  child: nextSession != null
-                      ? _NextSessionsSection.fitted(
-                          promo: nextSession,
-                          footer: null,
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ),
             ],
           ),
         );
@@ -1107,21 +1107,14 @@ class _InteractiveFeedbackWidgetState
 class _NextSessionsSection extends StatelessWidget {
   /// Sizes the card from its width. The surrounding page scrolls when the
   /// card doesn't fit.
-  const _NextSessionsSection({required this.promo})
-    : fitHeight = false,
-      footer = null;
+  const _NextSessionsSection({required this.promo}) : fitHeight = false;
 
   /// Shrinks the card, down to its minimum height, to fit the available
-  /// height alongside [footer]. Scrolls only when even the smallest card
-  /// doesn't fit.
-  const _NextSessionsSection.fitted({required this.promo, this.footer})
-    : fitHeight = true;
+  /// height. Scrolls only when even the smallest card doesn't fit.
+  const _NextSessionsSection.fitted({required this.promo}) : fitHeight = true;
 
   final NextSessionPromo promo;
   final bool fitHeight;
-
-  /// Shown below the card in the fitted layout.
-  final _ActionButtons? footer;
 
   /// Max width of the section in layouts wider than a phone in portrait.
   static const double maxWidth = 320;
@@ -1167,12 +1160,10 @@ class _NextSessionsSection extends StatelessWidget {
           );
         }
 
-        final footer = this.footer;
         final minHeight =
             _measureTextHeight(context, title, titleStyle, width) +
             _spacing +
-            minCardHeight +
-            (footer != null ? _spacing + footer.height(context, width) : 0);
+            minCardHeight;
         return SingleChildScrollView(
           primary: false,
           child: SizedBox(
@@ -1184,7 +1175,6 @@ class _NextSessionsSection extends StatelessWidget {
               children: [
                 header,
                 Flexible(child: card),
-                if (footer != null) Center(child: footer),
               ],
             ),
           ),
@@ -1231,9 +1221,6 @@ class _ActionButtons extends StatelessWidget {
       action != _DisconnectedAction.upcomingSessions
       ? _buttonHeight(context, maxWidth) + _spacing
       : 0;
-
-  double height(BuildContext context, double maxWidth) =>
-      _buttonHeight(context, maxWidth) + extraHeight(context, maxWidth);
 
   @override
   Widget build(BuildContext context) {
