@@ -70,11 +70,71 @@ void main() {
   });
   final desktop = TargetPlatformVariant.only(TargetPlatform.macOS);
 
-  cardTest('touch actions join, pass, receive, and start exactly once', (
+  cardTest('touch join button joins exactly once on tap', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    check(find.byType(ActionSlider).evaluate()).isEmpty();
+    check(find.byKey(ActionSlider.thumbKey).evaluate()).isEmpty();
+    await tester.tap(find.text('Join'));
+    await tester.pump();
+    check(actions).equals(1);
+  }, variant: phones);
+
+  cardTest('join button joins on space bar', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    check(actions).equals(1);
+  }, variant: TargetPlatformVariant.all());
+
+  cardTest('disabled join button is dimmed and ignores taps', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        enabled: false,
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    final opacities = tester
+        .widgetList<Opacity>(
+          find.descendant(
+            of: find.byType(ActionButton),
+            matching: find.byType(Opacity),
+          ),
+        )
+        .map((o) => o.opacity)
+        .toList();
+    check(opacities).contains(0.5);
+    await tester.tap(find.text('Join'));
+    await tester.pump();
+    check(actions).equals(0);
+  }, variant: phones);
+
+  cardTest('touch actions pass, receive, and start exactly once', (
     tester,
   ) async {
     final cards = <Widget Function(AsyncValueGetter<bool>)>[
-      (action) => JoinTransitionCard(onActionPressed: action),
       (action) => PassTransitionCard(onActionPressed: action),
       (action) => ReceiveTransitionCard(onActionPressed: action),
       (action) => StartTransitionCard(onActionPressed: action),

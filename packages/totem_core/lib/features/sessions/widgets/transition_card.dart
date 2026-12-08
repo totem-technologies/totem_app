@@ -440,7 +440,7 @@ class JoinTransitionCard extends StatelessWidget {
                       style: SessionButtonStyle.outlined(),
                       child: const Text('Leave waiting room'),
                     )
-                  : ActionSliderButton(
+                  : ActionButton(
                       text: 'Join',
                       onActionCompleted: onActionPressed,
                       keepLoadingOnSuccess: keepActionLoadingOnSuccess,

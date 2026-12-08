@@ -95,7 +95,8 @@ class _ActionSliderButtonState extends State<ActionSliderButton> {
   }
 }
 
-@visibleForTesting
+/// Click-to-activate action button, used by the pre-join Join card on every
+/// platform and by the in-session transition cards on desktop.
 class ActionButton extends StatefulWidget {
   const ActionButton({
     required this.text,
@@ -203,59 +204,69 @@ class _ActionButtonState extends State<ActionButton> {
     // Flat mauve fill (DecoratedBox) plus light overlays. Desktop/web focus
     // mode otherwise paints a dark traditional focus ring that reads as a
     // black border on the CTA.
-    return SizedBox(
-      height: widget.height,
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: backgroundColor, borderRadius: radius),
-        child: Theme(
-          data: theme.copyWith(
-            focusColor: AppTheme.white.withValues(alpha: 0.28),
-            hoverColor: AppTheme.white.withValues(alpha: 0.10),
-            highlightColor: Colors.transparent,
-            splashColor: AppTheme.white.withValues(alpha: 0.14),
+    // Dim like the touch slider's disabled track so a disabled Join reads the
+    // same on every platform.
+    return Opacity(
+      opacity: widget.enabled ? 1.0 : 0.5,
+      child: SizedBox(
+        height: widget.height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: backgroundColor,
+            borderRadius: radius,
           ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              autofocus: widget.autofocus,
-              focusNode: _effectiveFocusNode,
-              onTap: onPressed,
-              borderRadius: radius,
-              overlayColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.pressed)) {
-                  return AppTheme.white.withValues(alpha: 0.14);
-                }
-                if (states.contains(WidgetState.hovered)) {
-                  return AppTheme.white.withValues(alpha: 0.10);
-                }
-                if (states.contains(WidgetState.focused)) {
-                  return AppTheme.white.withValues(alpha: 0.08);
-                }
-                return Colors.transparent;
-              }),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.symmetric(horizontal: 24),
-                child: Center(
-                  child: effectiveLoading
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator.adaptive(
-                            strokeWidth: 2,
-                            strokeCap: StrokeCap.round,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              foregroundColor,
+          child: Theme(
+            data: theme.copyWith(
+              focusColor: AppTheme.white.withValues(alpha: 0.28),
+              hoverColor: AppTheme.white.withValues(alpha: 0.10),
+              highlightColor: Colors.transparent,
+              splashColor: AppTheme.white.withValues(alpha: 0.14),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                autofocus: widget.autofocus,
+                focusNode: _effectiveFocusNode,
+                onTap: onPressed,
+                borderRadius: radius,
+                overlayColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.pressed)) {
+                    return AppTheme.white.withValues(alpha: 0.14);
+                  }
+                  if (states.contains(WidgetState.hovered)) {
+                    return AppTheme.white.withValues(alpha: 0.10);
+                  }
+                  if (states.contains(WidgetState.focused)) {
+                    return AppTheme.white.withValues(alpha: 0.08);
+                  }
+                  return Colors.transparent;
+                }),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: 24,
+                  ),
+                  child: Center(
+                    child: effectiveLoading
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator.adaptive(
+                              strokeWidth: 2,
+                              strokeCap: StrokeCap.round,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                foregroundColor,
+                              ),
                             ),
+                          )
+                        : AutoSizeText(
+                            widget.text,
+                            maxLines: 1,
+                            style:
+                                (widget.labelStyle ??
+                                        SessionButtonStyle.heroLabel)
+                                    .copyWith(color: foregroundColor),
                           ),
-                        )
-                      : AutoSizeText(
-                          widget.text,
-                          maxLines: 1,
-                          style:
-                              (widget.labelStyle ??
-                                      SessionButtonStyle.heroLabel)
-                                  .copyWith(color: foregroundColor),
-                        ),
+                  ),
                 ),
               ),
             ),
