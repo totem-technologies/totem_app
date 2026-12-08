@@ -14,7 +14,9 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -276,6 +278,15 @@ class AppTotemRouter extends TotemRouter {
     String spaceSlug,
     String sessionSlug,
   ) async {
+    final container = ProviderScope.containerOf(context);
+    final session = container.read(currentSessionProvider);
+    final mediaProvider = preJoinMediaControllerProvider(sessionSlug);
+    final media = container.read(mediaProvider.exists)
+        ? container.read(mediaProvider.notifier)
+        : null;
+    if (session != null) await session.leave();
+    await media?.releaseForTerminalOutcome();
+    if (!context.mounted) return;
     context.pushReplacement(
       RouteNames.spaceSession(spaceSlug, sessionSlug),
       extra: true,

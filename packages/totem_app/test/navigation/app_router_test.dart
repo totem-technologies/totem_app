@@ -17,6 +17,9 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
+import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
+import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
@@ -76,6 +79,35 @@ class _FakeMobileAuthController extends MobileAuthController {
         user: _testUser(slug: 'user', name: 'Alex'),
       ),
     );
+  }
+}
+
+class _FakePreJoinMediaController extends PreJoinMediaController {
+  _FakePreJoinMediaController(this.releaseCompletion);
+
+  final Completer<void> releaseCompletion;
+  final releaseStarted = Completer<void>();
+
+  @override
+  PreJoinMediaState build(String sessionSlug) => const PreJoinMediaState();
+
+  @override
+  Future<void> releaseForTerminalOutcome() {
+    if (!releaseStarted.isCompleted) releaseStarted.complete();
+    return releaseCompletion.future;
+  }
+}
+
+class _FakeSessionController extends SessionController {
+  _FakeSessionController(this.leaveCompletion);
+
+  final Completer<void> leaveCompletion;
+  final leaveStarted = Completer<void>();
+
+  @override
+  Future<void> leave() {
+    if (!leaveStarted.isCompleted) leaveStarted.complete();
+    return leaveCompletion.future;
   }
 }
 
@@ -480,6 +512,146 @@ void main() {
 
       check(router.state.uri.path).equals(RouteNames.home);
     });
+  });
+
+  testWidgets(
+    'rejoin waits for the active session to leave before navigating',
+    (tester) async {
+      final leaveCompletion = Completer<void>();
+      final activeSession = _FakeSessionController(leaveCompletion);
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        currentSession: activeSession,
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final context = tester.element(find.byType(Scaffold).first);
+      final initialPath = router.state.uri.path;
+
+      final navigation = owner.toSpaceSessionForRejoin(
+        context,
+        'garden',
+        'gathering',
+      );
+      await tester.pump();
+
+      check(activeSession.leaveStarted.isCompleted).isTrue();
+      check(router.state.uri.path).equals(initialPath);
+
+      leaveCompletion.complete();
+      await navigation;
+      await tester.pump();
+
+      check(
+        router.state.uri.path,
+      ).equals(RouteNames.spaceSession('garden', 'gathering'));
+    },
+  );
+
+  testWidgets('rejoin propagates leave failure without navigating', (
+    tester,
+  ) async {
+    final leaveCompletion = Completer<void>();
+    final activeSession = _FakeSessionController(leaveCompletion);
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      currentSession: activeSession,
+    );
+    final owner = TotemRouter.instance as AppTotemRouter;
+    final context = tester.element(find.byType(Scaffold).first);
+    final initialPath = router.state.uri.path;
+    final navigation = owner.toSpaceSessionForRejoin(
+      context,
+      'garden',
+      'gathering',
+    );
+    await activeSession.leaveStarted.future;
+
+    leaveCompletion.completeError(StateError('leave failed'));
+    await check(navigation).throws<StateError>();
+    await tester.pump();
+
+    check(router.state.uri.path).equals(initialPath);
+  });
+
+  testWidgets(
+    'rejoin does not navigate if the host is disposed while leaving',
+    (tester) async {
+      final leaveCompletion = Completer<void>();
+      final activeSession = _FakeSessionController(leaveCompletion);
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        currentSession: activeSession,
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final context = tester.element(find.byType(Scaffold).first);
+      final initialPath = router.state.uri.path;
+      final navigation = owner.toSpaceSessionForRejoin(
+        context,
+        'garden',
+        'gathering',
+      );
+      await activeSession.leaveStarted.future;
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      leaveCompletion.complete();
+      await navigation;
+
+      check(router.state.uri.path).equals(initialPath);
+    },
+  );
+
+  testWidgets('rejoin waits for preview release before navigating', (
+    tester,
+  ) async {
+    const sessionSlug = 'gathering';
+    final releaseCompletion = Completer<void>();
+    final preview = _FakePreJoinMediaController(releaseCompletion);
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      extraOverrides: [
+        ..._notificationRouteOverrides(),
+        preJoinMediaControllerProvider(sessionSlug).overrideWith(() => preview),
+      ],
+    );
+    final owner = TotemRouter.instance as AppTotemRouter;
+    final context = tester.element(find.byType(Scaffold).first);
+    final container = ProviderScope.containerOf(context);
+    container.read(preJoinMediaControllerProvider(sessionSlug).notifier);
+    final initialPath = router.state.uri.path;
+
+    final navigation = owner.toSpaceSessionForRejoin(
+      context,
+      'garden',
+      sessionSlug,
+    );
+    await preview.releaseStarted.future;
+    await tester.pump();
+
+    check(router.state.uri.path).equals(initialPath);
+
+    releaseCompletion.complete();
+    await navigation;
+    await tester.pump();
+
+    check(
+      router.state.uri.path,
+    ).equals(RouteNames.spaceSession('garden', sessionSlug));
   });
 
   testWidgets('rejoin opens the session screen in prejoin mode', (
