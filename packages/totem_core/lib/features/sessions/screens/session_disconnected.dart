@@ -134,7 +134,7 @@ class _SessionDisconnectedScreenState
     extends ConsumerState<SessionDisconnectedScreen> {
   Timer? _confettiTimer;
   Timer? _spacesSummaryRefreshTimer;
-  bool _rejoining = false;
+  bool _isRejoining = false;
 
   @override
   void initState() {
@@ -184,14 +184,25 @@ class _SessionDisconnectedScreenState
 
   void _rejoin() {
     final session = widget.session;
-    if (session == null || _rejoining) return;
-    setState(() => _rejoining = true);
+    if (session == null || _isRejoining) return;
+    _isRejoining = true;
     unawaited(
-      TotemRouter.instance.rejoinSession(context, session.slug).whenComplete(
-        () {
-          if (mounted) setState(() => _rejoining = false);
-        },
-      ),
+      TotemRouter.instance
+          .toSpaceSessionForRejoin(context, session.space.slug, session.slug)
+          .catchError((Object error, StackTrace stackTrace) {
+            _isRejoining = false;
+            ErrorHandler.logError(
+              error,
+              stackTrace: stackTrace,
+              message: 'Failed to rejoin session',
+            );
+            if (mounted) {
+              ErrorHandler.showErrorSnackBar(
+                context,
+                ErrorHandler.getUserFriendlyErrorMessage(error),
+              );
+            }
+          }),
     );
   }
 
@@ -306,7 +317,7 @@ class _SessionDisconnectedScreenState
               ? (message) => _sendDislike(session, message)
               : null,
           onGoHome: _goHome,
-          onRejoin: session == null || _rejoining ? null : _rejoin,
+          onRejoin: session == null ? null : _rejoin,
         ),
       ),
     );
@@ -385,7 +396,11 @@ class _SessionDisconnectedViewState extends State<SessionDisconnectedView> {
     final onGoHome = widget.onGoHome;
     final (action, onPressed) = switch (reason) {
       SessionDisconnectedReason.movedToAnotherDevice => (
-        _DisconnectedAction.rejoin,
+        _DisconnectedAction.rejoinHere,
+        widget.onRejoin,
+      ),
+      SessionDisconnectedReason.removed => (
+        _DisconnectedAction.rejoinSession,
         widget.onRejoin,
       ),
       _ => (_DisconnectedAction.upcomingSessions, onGoHome),
@@ -600,8 +615,8 @@ class _PortraitLayout extends StatelessWidget {
             _SessionHeader(reason: reason),
             _SessionSubheader(reason: reason),
             ?feedback,
-            if (nextSession != null) _NextSessionsSection(promo: nextSession),
             actions,
+            if (nextSession != null) _NextSessionsSection(promo: nextSession),
           ],
         ),
       ),
@@ -678,7 +693,7 @@ class _TwoColumnLayout extends StatelessWidget {
                         _SessionHeader(reason: reason),
                         _SessionSubheader(reason: reason),
                         ?feedback,
-                        if (compact && nextSession != null) actions,
+                        actions,
                       ],
                     ),
                   ),
@@ -692,9 +707,9 @@ class _TwoColumnLayout extends StatelessWidget {
                   child: nextSession != null
                       ? _NextSessionsSection.fitted(
                           promo: nextSession,
-                          footer: compact ? null : actions,
+                          footer: null,
                         )
-                      : _CenteredScrollView(child: Center(child: actions)),
+                      : const SizedBox.shrink(),
                 ),
               ),
             ],
@@ -769,6 +784,7 @@ class _MediumSmallLayout extends StatelessWidget {
                     _wrapConstrained(_SessionSubheader(reason: reason)),
                     const Divider(color: Color(0x0FFFFFFF)),
                     if (feedback != null) _wrapConstrained(feedback),
+                    actions,
                     if (nextSession != null)
                       ConstrainedBox(
                         constraints: const BoxConstraints(
@@ -776,7 +792,6 @@ class _MediumSmallLayout extends StatelessWidget {
                         ),
                         child: _NextSessionsSection(promo: nextSession),
                       ),
-                    actions,
                   ],
                 ),
               ),
@@ -847,6 +862,7 @@ class _MediumPlusLayout extends StatelessWidget {
                       ),
                       child: feedback,
                     ),
+                  actions,
                   if (nextSession != null)
                     ConstrainedBox(
                       constraints: const BoxConstraints(
@@ -854,7 +870,6 @@ class _MediumPlusLayout extends StatelessWidget {
                       ),
                       child: _NextSessionsSection(promo: nextSession),
                     ),
-                  actions,
                 ],
               ),
             ),
@@ -1180,7 +1195,8 @@ class _NextSessionsSection extends StatelessWidget {
 }
 
 enum _DisconnectedAction {
-  rejoin('Rejoin Here'),
+  rejoinHere('Rejoin Here'),
+  rejoinSession('Rejoin Session'),
   upcomingSessions('See all upcoming sessions');
 
   const _DisconnectedAction(this.label);
@@ -1212,7 +1228,7 @@ class _ActionButtons extends StatelessWidget {
   }
 
   double extraHeight(BuildContext context, double maxWidth) =>
-      action == _DisconnectedAction.rejoin
+      action != _DisconnectedAction.upcomingSessions
       ? _buttonHeight(context, maxWidth) + _spacing
       : 0;
 
@@ -1236,7 +1252,9 @@ class _ActionButtons extends StatelessWidget {
           child: Text(action.label, style: const TextStyle(fontFeatures: [])),
         );
 
-    if (action != _DisconnectedAction.rejoin) return button(action, onPressed);
+    if (action == _DisconnectedAction.upcomingSessions) {
+      return button(action, onPressed);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: _spacing,

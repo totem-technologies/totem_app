@@ -49,13 +49,19 @@ enum SpaceJoinCardState {
 }
 
 class SpaceDetailScreen extends ConsumerStatefulWidget {
-  const SpaceDetailScreen({required this.slug, this.sessionSlug, super.key});
+  const SpaceDetailScreen({
+    required this.slug,
+    this.sessionSlug,
+    this.continueToPrejoin = false,
+    super.key,
+  });
 
   final String slug;
 
   /// The slug used to get a specific session. If null, the session will be the
   /// next upcoming session.
   final String? sessionSlug;
+  final bool continueToPrejoin;
 
   @override
   ConsumerState<SpaceDetailScreen> createState() => _SpaceDetailScreenState();
@@ -313,6 +319,10 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                             child: _SessionInfoCard(
                               space: space,
                               sessionAsync: sessionAsync,
+                              sessionSlug: effectiveSessionSlug,
+                              continueToPrejoin:
+                                  widget.continueToPrejoin &&
+                                  widget.sessionSlug == effectiveSessionSlug,
                             ),
                           ),
 
@@ -510,10 +520,17 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
 // ─────────────────────────────────────────────────────────────
 
 class _SessionInfoCard extends ConsumerStatefulWidget {
-  const _SessionInfoCard({required this.space, required this.sessionAsync});
+  const _SessionInfoCard({
+    required this.space,
+    required this.sessionAsync,
+    required this.sessionSlug,
+    required this.continueToPrejoin,
+  });
 
   final MobileSpaceDetailSchema space;
   final AsyncValue<SessionDetailSchema>? sessionAsync;
+  final String? sessionSlug;
+  final bool continueToPrejoin;
 
   @override
   ConsumerState<_SessionInfoCard> createState() => _SessionInfoCardState();
@@ -526,6 +543,10 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
   bool _attending = false;
   bool _loading = false;
   bool _joined = false;
+  bool _continuedToPrejoin = false;
+  bool _continuationPending = false;
+  Animation<double>? _routeAnimation;
+  AnimationStatusListener? _routeAnimationListener;
   String? _syncedSessionSlug;
   bool? _syncedAttending;
   DateTime? _syncedStart;
@@ -557,7 +578,77 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
   @override
   void dispose() {
     _timer?.cancel();
+    _removeRouteAnimationListener();
     super.dispose();
+  }
+
+  void _schedulePrejoinContinuation(SessionDetailSchema session) {
+    if (_continuationPending || _continuedToPrejoin) return;
+    _continuationPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route == null) {
+        _continuationPending = false;
+        return;
+      }
+      final animation = route.animation;
+      if (animation == null || animation.status == AnimationStatus.completed) {
+        _tryContinueToPrejoin(session);
+        return;
+      }
+
+      _routeAnimation = animation;
+      _routeAnimationListener = (status) {
+        if (status == AnimationStatus.completed) {
+          _removeRouteAnimationListener();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _tryContinueToPrejoin(session);
+          });
+        } else if (status == AnimationStatus.dismissed) {
+          _removeRouteAnimationListener();
+          _continuationPending = false;
+        }
+      };
+      animation.addStatusListener(_routeAnimationListener!);
+    });
+  }
+
+  void _tryContinueToPrejoin(SessionDetailSchema session) {
+    _continuationPending = false;
+    final route = ModalRoute.of(context);
+    if (!mounted ||
+        _continuedToPrejoin ||
+        route?.isCurrent != true ||
+        session.slug != widget.sessionSlug) {
+      return;
+    }
+
+    final currentSession = ref
+        .read(sessionProvider(session.slug))
+        .maybeWhen(data: (value) => value, orElse: () => null);
+    if (currentSession == null ||
+        currentSession.slug != widget.sessionSlug ||
+        currentSession.meetingProvider != MeetingProviderEnum.livekit) {
+      return;
+    }
+    _syncFromSession(currentSession);
+    if (_computeState(currentSession, ref.read(authControllerProvider).user) !=
+        SpaceJoinCardState.joinable) {
+      return;
+    }
+    _continuedToPrejoin = true;
+    _joinLivekit(currentSession);
+  }
+
+  void _removeRouteAnimationListener() {
+    final animation = _routeAnimation;
+    final listener = _routeAnimationListener;
+    if (animation != null && listener != null) {
+      animation.removeStatusListener(listener);
+    }
+    _routeAnimation = null;
+    _routeAnimationListener = null;
   }
 
   SpaceJoinCardState _computeState(
@@ -589,7 +680,12 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
       symbol: r'USD $',
     );
 
-    widget.sessionAsync?.whenData(_syncFromSession);
+    widget.sessionAsync?.whenData((session) {
+      _syncFromSession(session);
+      if (widget.continueToPrejoin && !_continuedToPrejoin) {
+        _schedulePrejoinContinuation(session);
+      }
+    });
 
     return Container(
       decoration: BoxDecoration(

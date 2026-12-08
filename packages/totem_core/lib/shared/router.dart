@@ -91,14 +91,18 @@ abstract class TotemRouter {
 
   Future<void> toKeeperProfile(BuildContext context, String userSlug);
 
-  Future<void> rejoinSession(BuildContext context, String sessionSlug);
-
   Future<void> toSpaceSession(
     BuildContext context,
     String spaceSlug,
     String? sessionSlug, [
     bool replacement = false,
   ]);
+
+  Future<void> toSpaceSessionForRejoin(
+    BuildContext context,
+    String spaceSlug,
+    String sessionSlug,
+  ) => toSpaceSession(context, spaceSlug, sessionSlug, true);
 
   GoRouter createRouter(WidgetRef ref);
 
