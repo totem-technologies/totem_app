@@ -49,7 +49,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / { print $2; exit }')
+        xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / { print $2 }')
         sdk_version=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-version)
         printf 'Selected Xcode version: %s\niPhoneOS SDK version: %s\n' "$xcode_version" "$sdk_version"
         xcode_major=${xcode_version%%.*}
