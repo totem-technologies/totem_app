@@ -18,7 +18,7 @@ import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
-import 'package:totem_core/features/sessions/screens/options/end_session_confirmation_dialog.dart';
+
 import 'package:totem_core/features/sessions/screens/options/force_pass_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/session_start_confirmation_dialog.dart';
@@ -157,7 +157,7 @@ class MoreOptions extends ConsumerWidget {
               },
             ),
             MoreOptionsTile<void>(
-              title: 'Leave session',
+              title: isKeeper ? 'End session' : 'Leave session',
               icon: TotemIcons.leaveCall,
               type: MoreOptionsTileType.destructive,
               onTap: () async {
@@ -300,19 +300,7 @@ class MoreOptions extends ConsumerWidget {
                   }
                 },
               ),
-              if (state.roomState.status != mobile_api.RoomStatus.waitingRoom &&
-                  state.roomState.status != mobile_api.RoomStatus.ended)
-                MoreOptionsTile<void>(
-                  title: 'End session',
-                  icon: TotemIcons.cameraOff,
-                  type: MoreOptionsTileType.destructive,
-                  onTap: state.roomState.status == mobile_api.RoomStatus.active
-                      ? () {
-                          Navigator.of(context).pop();
-                          _onEndSession(context, currentSession);
-                        }
-                      : null,
-                ),
+
               Text(
                 'Session State',
                 style: theme.textTheme.titleMedium?.copyWith(
@@ -440,17 +428,6 @@ class MoreOptions extends ConsumerWidget {
       useRootNavigator: false,
       builder: (context) =>
           SessionStartConfirmationDialog(onStart: session.keeper.startSession),
-    );
-  }
-
-  static Future<void> _onEndSession(
-    BuildContext context,
-    SessionController session,
-  ) {
-    return showDialog<void>(
-      context: sessionNavigatorContext(context),
-      useRootNavigator: false,
-      builder: (context) => EndSessionConfirmationDialog(session: session),
     );
   }
 }
