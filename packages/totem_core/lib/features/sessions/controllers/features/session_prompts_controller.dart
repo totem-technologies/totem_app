@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/services/api_service.dart';
+import 'package:totem_core/features/sessions/repositories/session_prompts_repository.dart';
 
 part 'session_prompts_controller.g.dart';
 
@@ -67,11 +67,9 @@ class SessionPromptsController extends _$SessionPromptsController {
       message: () => null,
     );
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiGetSessionPrompts(eventSlug: sessionSlug);
-      final snapshot = response.dataOrThrow;
+      final snapshot = await ref
+          .read(sessionPromptsRepositoryProvider.notifier)
+          .getPrompts(sessionSlug);
       if (generation != _generation) return;
       state = SessionPromptsState(snapshot: snapshot);
     } catch (error) {
@@ -152,14 +150,9 @@ class SessionPromptsController extends _$SessionPromptsController {
     );
 
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiUpdateSessionPrompts(
-            eventSlug: sessionSlug,
-            body: body,
-          );
-      final confirmed = response.dataOrThrow;
+      final confirmed = await ref
+          .read(sessionPromptsRepositoryProvider.notifier)
+          .updatePrompts(sessionSlug, body);
       if (generation != _generation) return;
       state = SessionPromptsState(snapshot: confirmed);
     } on ApiError<dynamic, dynamic> catch (error) {
@@ -188,13 +181,12 @@ class SessionPromptsController extends _$SessionPromptsController {
     SessionPromptsFailure failure,
   ) async {
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiGetSessionPrompts(eventSlug: sessionSlug);
+      final snapshot = await ref
+          .read(sessionPromptsRepositoryProvider.notifier)
+          .getPrompts(sessionSlug);
       if (generation != _generation) return;
       state = SessionPromptsState(
-        snapshot: response.dataOrThrow,
+        snapshot: snapshot,
         failure: failure,
         message: _messageForFailure(failure),
       );
@@ -209,13 +201,15 @@ class SessionPromptsController extends _$SessionPromptsController {
     }
   }
 
-  SessionPromptsFailure _failureFor(Object error) => switch (error) {
-    ApiError(:final statusCode) when statusCode == 409 =>
-      SessionPromptsFailure.conflict,
-    ApiError(:final statusCode) when statusCode >= 400 && statusCode < 500 =>
-      SessionPromptsFailure.validation,
-    _ => SessionPromptsFailure.network,
-  };
+  SessionPromptsFailure _failureFor(Object error) {
+    if (error is ApiError) {
+      if (error.statusCode == 409) return SessionPromptsFailure.conflict;
+      if (error.statusCode >= 400 && error.statusCode < 500) {
+        return SessionPromptsFailure.validation;
+      }
+    }
+    return SessionPromptsFailure.network;
+  }
 
   String _messageFor(Object error) => _messageForFailure(_failureFor(error));
 

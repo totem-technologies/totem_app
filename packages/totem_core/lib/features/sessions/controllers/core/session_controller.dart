@@ -536,12 +536,11 @@ class SessionController extends _$SessionController {
     if (state.connectionState != RoomConnectionState.connected) return;
 
     try {
-      final roomState = await ref.read(
-        roomStateProvider(
-          options.sessionSlug,
-          attemptReconcile: attemptReconcile,
-        ).future,
-      );
+      final roomState = attemptReconcile
+          ? await ref
+                .read(sessionRepositoryProvider)
+                .reconcileRoom(options.sessionSlug)
+          : await ref.read(roomStateProvider(options.sessionSlug).future);
       if (!ref.mounted ||
           !identical(_runtime, owner) ||
           connectionGeneration != owner.generation) {

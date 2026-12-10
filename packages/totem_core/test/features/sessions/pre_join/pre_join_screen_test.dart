@@ -48,6 +48,26 @@ import '../livekit_mocks.dart';
 
 const _slug = 'pre-join-screen-test';
 
+class _FakeSessionRepository extends SessionRepository {
+  _FakeSessionRepository(super.ref, this.join);
+  final Future<JoinResponse> Function() join;
+
+  @override
+  Future<JoinResponse> joinSession(String slug) => join();
+}
+
+class _FakeSpaceRepository extends SpaceRepository {
+  _FakeSpaceRepository(this.confirm);
+
+  final Future<bool> Function() confirm;
+
+  @override
+  void build() {}
+
+  @override
+  Future<bool> confirmRsvp(String sessionSlug) => confirm();
+}
+
 class _TrackFactory extends PreJoinPreviewTrackFactory {
   final videoTracks = <MockLocalVideoTrack>[];
   final audioTracks = <MockLocalAudioTrack>[];
@@ -359,19 +379,21 @@ void main() {
           ),
           getRecommendedSessionsProvider(limit: 1).overrideWith((_) => []),
           if (confirmRsvp != null)
-            rsvpConfirmProvider(
-              'next-session',
-            ).overrideWith((_) => confirmRsvp()),
-          sessionTokenProvider(_slug).overrideWith((_) {
-            if (getSessionToken != null) return getSessionToken();
-            // ApiError is the generated client's failure value and deliberately
-            // does not implement Exception.
-            // ignore: only_throw_errors
-            if (tokenError != null) throw tokenError;
-            return Future.syncValue(
-              JoinResponse(token: 'token', isAlreadyPresent: alreadyPresent),
-            );
-          }),
+            spaceRepositoryProvider.overrideWith(
+              () => _FakeSpaceRepository(confirmRsvp),
+            ),
+          sessionRepositoryProvider.overrideWith(
+            (ref) => _FakeSessionRepository(ref, () {
+              if (getSessionToken != null) return getSessionToken();
+              // ApiError is the generated client's failure value and deliberately
+              // does not implement Exception.
+              // ignore: only_throw_errors
+              if (tokenError != null) throw tokenError;
+              return Future.syncValue(
+                JoinResponse(token: 'token', isAlreadyPresent: alreadyPresent),
+              );
+            }),
+          ),
           sessionProvider(_slug).overrideWith(
             (_) =>
                 getSession?.call() ??

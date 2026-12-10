@@ -246,143 +246,56 @@ final class ListSubscribedSpacesProvider
 String _$listSubscribedSpacesHash() =>
     r'fb3688c7eb419bc4142ed03b31fb4cc0e4f74fba';
 
-@ProviderFor(subscribeToSpace)
-final subscribeToSpaceProvider = SubscribeToSpaceFamily._();
+@ProviderFor(SpaceRepository)
+final spaceRepositoryProvider = SpaceRepositoryProvider._();
 
-final class SubscribeToSpaceProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  SubscribeToSpaceProvider._({
-    required SubscribeToSpaceFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'subscribeToSpaceProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$subscribeToSpaceHash();
+final class SpaceRepositoryProvider
+    extends $NotifierProvider<SpaceRepository, void> {
+  SpaceRepositoryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'spaceRepositoryProvider',
+        isAutoDispose: false,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
 
   @override
-  String toString() {
-    return r'subscribeToSpaceProvider'
-        ''
-        '($argument)';
-  }
+  String debugGetCreateSourceHash() => _$spaceRepositoryHash();
 
   @$internal
   @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
+  SpaceRepository create() => SpaceRepository();
 
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as String;
-    return subscribeToSpace(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is SubscribeToSpaceProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(void value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<void>(value),
+    );
   }
 }
 
-String _$subscribeToSpaceHash() => r'b6cb7df45e47b4a5d62171cf9b4bf6d0461cd7b3';
+String _$spaceRepositoryHash() => r'aa609de08a89abbc38f3a11831736b4a0bd2f6f1';
 
-final class SubscribeToSpaceFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, String> {
-  SubscribeToSpaceFamily._()
-    : super(
-        retry: null,
-        name: r'subscribeToSpaceProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  SubscribeToSpaceProvider call(String spaceSlug) =>
-      SubscribeToSpaceProvider._(argument: spaceSlug, from: this);
-
+abstract class _$SpaceRepository extends $Notifier<void> {
+  void build();
+  @$mustCallSuper
   @override
-  String toString() => r'subscribeToSpaceProvider';
-}
-
-@ProviderFor(unsubscribeFromSpace)
-final unsubscribeFromSpaceProvider = UnsubscribeFromSpaceFamily._();
-
-final class UnsubscribeFromSpaceProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  UnsubscribeFromSpaceProvider._({
-    required UnsubscribeFromSpaceFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'unsubscribeFromSpaceProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$unsubscribeFromSpaceHash();
-
-  @override
-  String toString() {
-    return r'unsubscribeFromSpaceProvider'
-        ''
-        '($argument)';
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<void, void>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<void, void>,
+              void,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
   }
-
-  @$internal
-  @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as String;
-    return unsubscribeFromSpace(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is UnsubscribeFromSpaceProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$unsubscribeFromSpaceHash() =>
-    r'0a36eeab5f3fabce3447068d758b22450a70c624';
-
-final class UnsubscribeFromSpaceFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, String> {
-  UnsubscribeFromSpaceFamily._()
-    : super(
-        retry: null,
-        name: r'unsubscribeFromSpaceProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  UnsubscribeFromSpaceProvider call(String spaceSlug) =>
-      UnsubscribeFromSpaceProvider._(argument: spaceSlug, from: this);
-
-  @override
-  String toString() => r'unsubscribeFromSpaceProvider';
 }
 
 @ProviderFor(listSpacesByKeeper)
@@ -642,215 +555,3 @@ final class SpacesSummaryProvider
 }
 
 String _$spacesSummaryHash() => r'a7405178005b5bea4f7fd4fe784810203d501655';
-
-@ProviderFor(rsvpConfirm)
-final rsvpConfirmProvider = RsvpConfirmFamily._();
-
-final class RsvpConfirmProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  RsvpConfirmProvider._({
-    required RsvpConfirmFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: _noRetry,
-         name: r'rsvpConfirmProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$rsvpConfirmHash();
-
-  @override
-  String toString() {
-    return r'rsvpConfirmProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as String;
-    return rsvpConfirm(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is RsvpConfirmProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$rsvpConfirmHash() => r'2f925b0b3ee833a4cbcf010e508d62ed626cf267';
-
-final class RsvpConfirmFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, String> {
-  RsvpConfirmFamily._()
-    : super(
-        retry: _noRetry,
-        name: r'rsvpConfirmProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  RsvpConfirmProvider call(String sessionSlug) =>
-      RsvpConfirmProvider._(argument: sessionSlug, from: this);
-
-  @override
-  String toString() => r'rsvpConfirmProvider';
-}
-
-@ProviderFor(rsvpCancel)
-final rsvpCancelProvider = RsvpCancelFamily._();
-
-final class RsvpCancelProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  RsvpCancelProvider._({
-    required RsvpCancelFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'rsvpCancelProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$rsvpCancelHash();
-
-  @override
-  String toString() {
-    return r'rsvpCancelProvider'
-        ''
-        '($argument)';
-  }
-
-  @$internal
-  @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as String;
-    return rsvpCancel(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is RsvpCancelProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$rsvpCancelHash() => r'660625f95950ee9787f003518f344c3b29d2c5cd';
-
-final class RsvpCancelFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, String> {
-  RsvpCancelFamily._()
-    : super(
-        retry: null,
-        name: r'rsvpCancelProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  RsvpCancelProvider call(String sessionSlug) =>
-      RsvpCancelProvider._(argument: sessionSlug, from: this);
-
-  @override
-  String toString() => r'rsvpCancelProvider';
-}
-
-@ProviderFor(rsvpForceConfirm)
-final rsvpForceConfirmProvider = RsvpForceConfirmFamily._();
-
-final class RsvpForceConfirmProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  RsvpForceConfirmProvider._({
-    required RsvpForceConfirmFamily super.from,
-    required (String, List<String>) super.argument,
-  }) : super(
-         retry: null,
-         name: r'rsvpForceConfirmProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$rsvpForceConfirmHash();
-
-  @override
-  String toString() {
-    return r'rsvpForceConfirmProvider'
-        ''
-        '$argument';
-  }
-
-  @$internal
-  @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
-
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as (String, List<String>);
-    return rsvpForceConfirm(ref, argument.$1, argument.$2);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is RsvpForceConfirmProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
-  }
-}
-
-String _$rsvpForceConfirmHash() => r'01796e9ec4ce56e74a9d71ae076be2ecefe7dd47';
-
-final class RsvpForceConfirmFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, (String, List<String>)> {
-  RsvpForceConfirmFamily._()
-    : super(
-        retry: null,
-        name: r'rsvpForceConfirmProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  RsvpForceConfirmProvider call(
-    String sessionSlug,
-    List<String> conflictingSessionSlugs,
-  ) => RsvpForceConfirmProvider._(
-    argument: (sessionSlug, conflictingSessionSlugs),
-    from: this,
-  );
-
-  @override
-  String toString() => r'rsvpForceConfirmProvider';
-}

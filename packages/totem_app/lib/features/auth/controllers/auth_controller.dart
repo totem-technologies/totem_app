@@ -129,7 +129,7 @@ class MobileAuthController extends AuthController {
       );
       await _clearTokens();
       if (refreshToken != null) {
-        _authRepository.logout(refreshToken);
+        await _authRepository.logout(refreshToken);
       }
       _analyticsService.logLogout();
       _setState(AuthState.unauthenticated());

@@ -614,6 +614,35 @@ void main() {
       },
     );
 
+    test('logout waits for the remote mutation before completing', () async {
+      await authenticateUser();
+
+      final logoutResponse = Completer<MessageResponse>();
+      final logoutStarted = Completer<void>();
+      when(
+        () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
+      ).thenAnswer((_) async => 'refresh_token');
+      when(
+        () => mockSecureStorage.delete(key: any(named: 'key')),
+      ).thenAnswer((_) async {});
+      when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
+      when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
+      when(() => mockAuthRepository.logout('refresh_token')).thenAnswer((_) {
+        logoutStarted.complete();
+        return logoutResponse.future;
+      });
+      when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+
+      var completed = false;
+      final logout = getController().logout().then((_) => completed = true);
+      await logoutStarted.future;
+
+      check(completed).equals(false);
+      logoutResponse.complete(MessageResponse(message: 'OK'));
+      await logout;
+      check(completed).equals(true);
+    });
+
     test('logout successfully clears tokens and resets state', () async {
       await authenticateUser();
 

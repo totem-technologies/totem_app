@@ -23,6 +23,18 @@ Finder _totemIcon(String icon) => find.byWidgetPredicate(
   (widget) => widget is TotemIcon && widget.icon == icon,
 );
 
+class _FakeSpaceRepository extends SpaceRepository {
+  _FakeSpaceRepository({required this.confirm});
+
+  final Future<bool> Function(String slug) confirm;
+
+  @override
+  void build() {}
+
+  @override
+  Future<bool> confirmRsvp(String sessionSlug) => confirm(sessionSlug);
+}
+
 final class _FakeAuthController extends AuthController {
   @override
   AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
@@ -466,11 +478,13 @@ void main() {
             sessionProvider(
               newSession.slug,
             ).overrideWith((_) async => newSession),
-            rsvpConfirmProvider(newSession.slug).overrideWith(
-              (_) async => throw RsvpConflictException(
-                SessionConflictSchema(
-                  message: 'Conflict',
-                  conflictingSessions: [existingSession],
+            spaceRepositoryProvider.overrideWith(
+              () => _FakeSpaceRepository(
+                confirm: (_) async => throw RsvpConflictException(
+                  SessionConflictSchema(
+                    message: 'Conflict',
+                    conflictingSessions: [existingSession],
+                  ),
                 ),
               ),
             ),
@@ -529,7 +543,9 @@ void main() {
         authControllerProvider.overrideWith(_FakeAuthController.new),
         spaceProvider(space.slug).overrideWith((_) async => space),
         sessionProvider(session.slug).overrideWith((_) async => session),
-        rsvpConfirmProvider(session.slug).overrideWith((_) async => true),
+        spaceRepositoryProvider.overrideWith(
+          () => _FakeSpaceRepository(confirm: (_) async => true),
+        ),
         spacesSummaryProvider.overrideWith((_) async {
           summaryLoads++;
           return _emptySummary;

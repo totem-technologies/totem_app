@@ -105,9 +105,9 @@ class PreJoinFlowController extends _$PreJoinFlowController {
     _cancelRequested = false;
 
     try {
-      final response = await ref.refresh(
-        sessionTokenProvider(sessionSlug).future,
-      );
+      final response = await ref
+          .read(sessionRepositoryProvider)
+          .joinSession(sessionSlug);
       if (!ref.mounted || _cancelRequested) return PreJoinJoinOutcome.ignored;
       if (response.isAlreadyPresent &&
           sessionSlug.isNotEmpty &&

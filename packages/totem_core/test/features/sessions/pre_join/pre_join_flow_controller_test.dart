@@ -491,6 +491,14 @@ class _AdmissionFlow extends _DefaultFlow {
   }
 }
 
+class _PreJoinSessionRepository extends SessionRepository {
+  _PreJoinSessionRepository(super.ref, this.join);
+  final Future<JoinResponse> Function() join;
+
+  @override
+  Future<JoinResponse> joinSession(String slug) => join();
+}
+
 class _AlreadyEndedFlow extends _AdmissionFlow {
   @override
   Future<void> connectAdmissionRoom(Room room, String token) async {
@@ -525,9 +533,12 @@ ProviderContainer _container({
         ),
         preJoinPreviewTrackFactoryProvider.overrideWithValue(factory),
 
-        sessionTokenProvider(
-          _slug,
-        ).overrideWith((_) => getToken?.call() ?? Future.syncValue(response)),
+        sessionRepositoryProvider.overrideWith(
+          (ref) => _PreJoinSessionRepository(
+            ref,
+            () => getToken?.call() ?? Future.syncValue(response),
+          ),
+        ),
         if (stableSession) ...[
           sessionProvider(_slug).overrideWithValue(
             AsyncData(

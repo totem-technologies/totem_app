@@ -29,6 +29,21 @@ import '../../../../setup.dart';
 import '../../livekit_mocks.dart';
 import '../../transport/fake_session_transport.dart';
 
+class _ControllerSessionRepository extends SessionRepository {
+  _ControllerSessionRepository(
+    super.ref, {
+    required this.fallback,
+    this.reconcile,
+  });
+
+  final RoomState fallback;
+  final Future<RoomState> Function()? reconcile;
+
+  @override
+  Future<RoomState> reconcileRoom(String slug) =>
+      reconcile?.call() ?? Future.value(fallback);
+}
+
 class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
   final values = <String, String>{};
 
@@ -117,10 +132,9 @@ ProviderContainer _createContainerWithEventOverride(
         () => FakeAuthController(AuthState.unauthenticated()),
       ),
       roomStateProvider(eventSlug).overrideWith((_) async => waitingRoom),
-      roomStateProvider(
-        eventSlug,
-        attemptReconcile: true,
-      ).overrideWith((_) async => waitingRoom),
+      sessionRepositoryProvider.overrideWith(
+        (ref) => _ControllerSessionRepository(ref, fallback: waitingRoom),
+      ),
     ],
   );
 }
@@ -2604,12 +2618,16 @@ void main() {
               eventSlug,
             ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
             roomStateProvider(eventSlug).overrideWith((_) async => roomState),
-            roomStateProvider(eventSlug, attemptReconcile: true).overrideWith((
-              _,
-            ) async {
-              reconcilePolls++;
-              return roomState;
-            }),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControllerSessionRepository(
+                ref,
+                fallback: roomState,
+                reconcile: () async {
+                  reconcilePolls++;
+                  return roomState;
+                },
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);

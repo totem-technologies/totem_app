@@ -3,33 +3,100 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_app/features/messages/screens/compose_to_participants_screen.dart';
 import 'package:totem_app/features/messages/screens/new_message_screen.dart';
-import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/is_current_user_keeper_provider.dart';
 import 'package:totem_core/shared/router.dart';
 
+SessionDetailSchema _composeSession() => SessionDetailSchema(
+  slug: 'same-session',
+  title: 'Test session',
+  space: MobileSpaceDetailSchema(
+    slug: 'test-space',
+    title: 'Test Space',
+    imageLink: null,
+    shortDescription: '',
+    content: '',
+    category: null,
+    recurring: null,
+    author: PublicUserSchema(
+      profileAvatarType: ProfileAvatarTypeEnum.td,
+      dateCreated: DateTime(2024),
+      name: Omittable('Keeper'),
+      slug: Omittable('keeper'),
+      profileAvatarSeed: 'seed',
+    ),
+    subscribers: 0,
+    price: 0,
+    nextEvents: const [],
+  ),
+  content: '',
+  seatsLeft: 5,
+  duration: 60,
+  start: DateTime(2025),
+  attending: false,
+  open: true,
+  started: false,
+  cancelled: false,
+  joinable: false,
+  ended: false,
+  rsvpUrl: '',
+  joinUrl: null,
+  subscribeUrl: '',
+  calLink: '',
+  subscribed: null,
+  userTimezone: null,
+  meetingProvider: MeetingProviderEnum.livekit,
+);
+
 void main() {
-  test(
-    'compose provider seeds recipients once, toggles selection, and sends',
-    () async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final provider = composeToParticipantsProvider('session');
-      final subscription = container.listen(provider, (_, _) {});
-      addTearDown(subscription.close);
-      final notifier = container.read(provider.notifier);
+  testWidgets(
+    'simultaneous compose screens for one session keep recipient selection local',
+    (tester) async {
+      final session = _composeSession();
+      var activeScreen = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                return Column(
+                  children: [
+                    TextButton(
+                      onPressed: () => setState(() => activeScreen = 1),
+                      child: const Text('Second compose screen'),
+                    ),
+                    Expanded(
+                      child: IndexedStack(
+                        index: activeScreen,
+                        children: [
+                          ComposeToParticipantsScreen(session: session),
+                          ComposeToParticipantsScreen(session: session),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
 
-      notifier.seedRecipients(['one', 'two']);
-      notifier.seedRecipients(['ignored']);
-      check(container.read(provider).selected).deepEquals({'one', 'two'});
+      await tester.tap(find.text('Emily').first);
+      await tester.pump();
 
-      notifier.toggleRecipient('one');
-      check(container.read(provider).selected).deepEquals({'two'});
+      check(
+        tester.widgetList(find.text('Send to 7 participants')),
+      ).length.equals(1);
 
-      final sending = notifier.send('hello');
-      check(container.read(provider).isSending).isTrue();
-      check(await sending).isTrue();
-      check(container.read(provider).isSending).isFalse();
+      await tester.tap(find.text('Second compose screen'));
+      await tester.pump();
+
+      check(
+        tester.widgetList(find.text('Send to 8 participants')),
+      ).length.equals(1);
     },
   );
 

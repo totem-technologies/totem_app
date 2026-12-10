@@ -264,20 +264,16 @@ class _SessionDisconnectedScreenState
   }
 
   Future<void> _sendLike(SessionDetailSchema session) async {
-    await ref.read(
-      sessionFeedbackProvider(session.slug, SessionFeedbackOptions.up).future,
-    );
+    await ref
+        .read(sessionRepositoryProvider)
+        .sendFeedback(session.slug, SessionFeedbackOptions.up);
     await SessionDisconnectedScreen.incrementSessionLikedCount();
   }
 
   Future<void> _sendDislike(SessionDetailSchema session, String message) {
-    return ref.read(
-      sessionFeedbackProvider(
-        session.slug,
-        SessionFeedbackOptions.down,
-        message,
-      ).future,
-    );
+    return ref
+        .read(sessionRepositoryProvider)
+        .sendFeedback(session.slug, SessionFeedbackOptions.down, message);
   }
 
   @override

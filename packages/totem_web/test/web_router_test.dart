@@ -11,6 +11,7 @@ import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/models/join_response.dart';
 import 'package:totem_core/core/api/api_client/models/profile_avatar_type_enum.dart';
 import 'package:totem_core/core/api/api_client/models/user_schema.dart';
 import 'package:totem_core/core/config/app_config.dart';
@@ -75,6 +76,14 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
   }
 }
 
+class _FakeSessionRepository extends SessionRepository {
+  _FakeSessionRepository(super.ref);
+
+  @override
+  Future<JoinResponse> joinSession(String slug) =>
+      Future.error(Exception('test'));
+}
+
 class _FakePreJoinMediaController extends PreJoinMediaController {
   @override
   PreJoinMediaState build(String sessionSlug) => const PreJoinMediaState(
@@ -128,7 +137,7 @@ final _fakeUser = UserSchema(
 );
 
 List<dynamic> _sessionRouteOverrides(String slug) => [
-  sessionTokenProvider(slug).overrideWith((_) async => throw Exception('test')),
+  sessionRepositoryProvider.overrideWith(_FakeSessionRepository.new),
   sessionProvider(slug).overrideWith((_) async => throw Exception('test')),
   preJoinMediaControllerProvider(
     slug,
