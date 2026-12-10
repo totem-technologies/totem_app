@@ -76,6 +76,9 @@ SessionDetailSchema _session({
   required MobileSpaceDetailSchema space,
   required bool attending,
   DateTime? start,
+  bool joinable = false,
+  bool ended = false,
+  MeetingProviderEnum meetingProvider = MeetingProviderEnum.livekit,
 }) {
   return SessionDetailSchema(
     slug: slug,
@@ -89,15 +92,15 @@ SessionDetailSchema _session({
     open: true,
     started: false,
     cancelled: false,
-    joinable: false,
-    ended: false,
+    joinable: joinable,
+    ended: ended,
     rsvpUrl: '/rsvp/$slug',
     joinUrl: null,
     subscribeUrl: '/subscribe/$slug',
     calLink: '/calendar/$slug',
     subscribed: true,
     userTimezone: 'UTC',
-    meetingProvider: MeetingProviderEnum.livekit,
+    meetingProvider: meetingProvider,
   );
 }
 
@@ -159,6 +162,268 @@ void main() {
     setupAppConfig();
     silenceLogger();
     TotemRouter.instance = FakeTotemRouter();
+  });
+
+  Future<GoRouter> pumpRejoinFlow(
+    WidgetTester tester,
+    MobileSpaceDetailSchema space,
+    SessionDetailSchema session, {
+    ProviderContainer? container,
+  }) async {
+    final router = GoRouter(
+      initialLocation: '/spaces/${space.slug}/session/${session.slug}',
+      routes: [
+        GoRoute(
+          path: '/spaces/:spaceSlug/session/:sessionSlug',
+          builder: (context, state) => SpaceDetailScreen(
+            slug: state.pathParameters['spaceSlug']!,
+            sessionSlug: state.pathParameters['sessionSlug'],
+            continueToPrejoin: true,
+          ),
+        ),
+        GoRoute(
+          path: '/session/:slug',
+          builder: (context, state) =>
+              Scaffold(body: Text('Prejoin ${state.pathParameters['slug']}')),
+        ),
+        GoRoute(
+          path: '/other',
+          builder: (context, state) =>
+              const Scaffold(body: Text('Other route')),
+        ),
+      ],
+    );
+    final app = MaterialApp.router(
+      theme: AppTheme.lightTheme,
+      routerConfig: router,
+    );
+    await tester.pumpWidget(
+      container == null
+          ? ProviderScope(
+              overrides: [
+                authControllerProvider.overrideWith(_FakeAuthController.new),
+                spaceProvider(space.slug).overrideWith((_) async => space),
+                sessionProvider(
+                  session.slug,
+                ).overrideWith((_) async => session),
+              ],
+              child: app,
+            )
+          : UncontrolledProviderScope(container: container, child: app),
+    );
+    return router;
+  }
+
+  testWidgets(
+    'rejoin continues through the join action for an eligible session',
+    (tester) async {
+      final space = _space('rejoin-space', 'Rejoin Space');
+      final session = _session(
+        slug: 'rejoin-session',
+        title: 'Rejoin Session',
+        space: space,
+        attending: true,
+        start: DateTime.now().subtract(const Duration(minutes: 1)),
+        joinable: true,
+      );
+      final router = await pumpRejoinFlow(tester, space, session);
+      addTearDown(router.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        tester.binding.imageCache.clearLiveImages();
+        tester.binding.imageCache.clear();
+      });
+
+      await tester.pumpAndSettle();
+
+      check(find.text('Prejoin ${session.slug}').evaluate()).isNotEmpty();
+    },
+  );
+
+  testWidgets('rejoin does not continue when the session is not joinable', (
+    tester,
+  ) async {
+    final space = _space('rejoin-space', 'Rejoin Space');
+    final session = _session(
+      slug: 'rejoin-session',
+      title: 'Rejoin Session',
+      space: space,
+      attending: true,
+      start: DateTime.now().subtract(const Duration(minutes: 1)),
+    );
+    final router = await pumpRejoinFlow(tester, space, session);
+    addTearDown(router.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+
+    await tester.pumpAndSettle();
+
+    check(find.text('Prejoin ${session.slug}').evaluate()).isEmpty();
+    final message = tester.widget<Semantics>(
+      find.byKey(const ValueKey('rejoin-ineligible-message')),
+    );
+    check(message.properties.label).equals(
+      'Session is not available to join. Check the session details for your available options.',
+    );
+    check(message.properties.liveRegion).equals(true);
+  });
+
+  testWidgets(
+    'rejoin clears unavailable message after session becomes joinable without retrying',
+    (tester) async {
+      final space = _space('rejoin-space', 'Rejoin Space');
+      var currentSession = _session(
+        slug: 'rejoin-session',
+        title: 'Rejoin Session',
+        space: space,
+        attending: true,
+        start: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_FakeAuthController.new),
+          spaceProvider(space.slug).overrideWith((_) async => space),
+          sessionProvider(
+            currentSession.slug,
+          ).overrideWith((_) async => currentSession),
+        ],
+      );
+      addTearDown(container.dispose);
+      final router = await pumpRejoinFlow(
+        tester,
+        space,
+        currentSession,
+        container: container,
+      );
+      addTearDown(router.dispose);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        tester.binding.imageCache.clearLiveImages();
+        tester.binding.imageCache.clear();
+      });
+
+      await tester.pumpAndSettle();
+      check(find.text('Prejoin ${currentSession.slug}').evaluate()).isEmpty();
+      final unavailableMessage = find.byKey(
+        const ValueKey('rejoin-ineligible-message'),
+      );
+      check(unavailableMessage.evaluate()).length.equals(1);
+
+      container.invalidate(sessionProvider(currentSession.slug));
+      await tester.pumpAndSettle();
+      check(unavailableMessage.evaluate()).length.equals(1);
+
+      currentSession = _session(
+        slug: 'rejoin-session',
+        title: 'Refreshed but still unavailable',
+        space: space,
+        attending: true,
+        start: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      container.invalidate(sessionProvider(currentSession.slug));
+      await tester.pumpAndSettle();
+      check(unavailableMessage.evaluate()).length.equals(1);
+
+      currentSession = _session(
+        slug: 'rejoin-session',
+        title: 'Rejoin Session',
+        space: space,
+        attending: true,
+        start: DateTime.now().subtract(const Duration(minutes: 1)),
+        joinable: true,
+      );
+      container.invalidate(sessionProvider(currentSession.slug));
+      await tester.pumpAndSettle();
+
+      check(find.text('Prejoin ${currentSession.slug}').evaluate()).isEmpty();
+      check(find.text('Rejoin Space').evaluate()).isNotEmpty();
+      check(unavailableMessage.evaluate()).isEmpty();
+    },
+  );
+
+  testWidgets('rejoin stays on another route after session refresh', (
+    tester,
+  ) async {
+    final space = _space('rejoin-space', 'Rejoin Space');
+    var currentSession = _session(
+      slug: 'rejoin-session',
+      title: 'Rejoin Session',
+      space: space,
+      attending: true,
+      start: DateTime.now().subtract(const Duration(minutes: 1)),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_FakeAuthController.new),
+        spaceProvider(space.slug).overrideWith((_) async => space),
+        sessionProvider(
+          currentSession.slug,
+        ).overrideWith((_) async => currentSession),
+      ],
+    );
+    addTearDown(container.dispose);
+    final router = await pumpRejoinFlow(
+      tester,
+      space,
+      currentSession,
+      container: container,
+    );
+    addTearDown(router.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+
+    await tester.pumpAndSettle();
+    router.push<void>('/other');
+    await tester.pumpAndSettle();
+
+    currentSession = _session(
+      slug: 'rejoin-session',
+      title: 'Rejoin Session',
+      space: space,
+      attending: true,
+      start: DateTime.now().subtract(const Duration(minutes: 1)),
+      joinable: true,
+    );
+    container.invalidate(sessionProvider(currentSession.slug));
+    await tester.pumpAndSettle();
+
+    check(find.text('Other route').evaluate()).length.equals(1);
+    check(find.text('Prejoin ${currentSession.slug}').evaluate()).isEmpty();
+  });
+
+  testWidgets('rejoin does not bypass a non-LiveKit meeting provider', (
+    tester,
+  ) async {
+    final space = _space('rejoin-space', 'Rejoin Space');
+    final session = _session(
+      slug: 'rejoin-session',
+      title: 'Rejoin Session',
+      space: space,
+      attending: true,
+      start: DateTime.now().subtract(const Duration(minutes: 1)),
+      joinable: true,
+      meetingProvider: MeetingProviderEnum.googleMeet,
+    );
+    final router = await pumpRejoinFlow(tester, space, session);
+    addTearDown(router.dispose);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+
+    await tester.pumpAndSettle();
+
+    check(find.text('Prejoin ${session.slug}').evaluate()).isEmpty();
   });
 
   testWidgets(

@@ -222,26 +222,6 @@ void main() {
     });
   });
 
-  testWidgets('rejoining a session reloads the browser page', (tester) async {
-    final browser = _FakeBrowserEnvironment();
-    final router = WebTotemRouter(browser: browser);
-    router.setTabCloseConfirmationEnabled(true);
-    late BuildContext context;
-    await tester.pumpWidget(
-      Builder(
-        builder: (buildContext) {
-          context = buildContext;
-          return const SizedBox.shrink();
-        },
-      ),
-    );
-
-    await router.rejoinSession(context, 'session');
-
-    check(browser.tabCloseConfirmationEnabled).isFalse();
-    check(browser.reloaded).isTrue();
-  });
-
   test('tab-close confirmation follows the requested state', () {
     final browser = _FakeBrowserEnvironment();
     final router = WebTotemRouter(browser: browser);
@@ -249,6 +229,27 @@ void main() {
     check(browser.tabCloseConfirmationEnabled).isTrue();
     router.setTabCloseConfirmationEnabled(false);
     check(browser.tabCloseConfirmationEnabled).isFalse();
+  });
+
+  testWidgets('rejoining a session disables close confirmation and reloads', (
+    tester,
+  ) async {
+    final browser = _FakeBrowserEnvironment();
+    final router = WebTotemRouter(browser: browser);
+    await tester.pumpWidget(
+      Builder(builder: (context) => const SizedBox.shrink()),
+    );
+
+    router.setTabCloseConfirmationEnabled(true);
+    await router.toSpaceSessionForRejoin(
+      tester.element(find.byType(Builder)),
+      'space',
+      'session',
+    );
+
+    check(browser.tabCloseConfirmationEnabled).isFalse();
+    check(browser.reloaded).isTrue();
+    check(urlLauncher.launches).isEmpty();
   });
 
   test('clearing a page exit handler keeps a newer one', () {

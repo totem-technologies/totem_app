@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,8 +15,6 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
-import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/logger.dart';
@@ -199,8 +198,6 @@ String _loginWithNext(String? next) {
         ).toString();
 }
 
-class _RejoinRouteMarker {}
-
 class AppTotemRouter extends TotemRouter {
   final _navigatorKey = GlobalKey<NavigatorState>();
   GoRouter? _router;
@@ -210,6 +207,9 @@ class AppTotemRouter extends TotemRouter {
   bool _sessionNotificationRequiresConfirmation = false;
   bool _sessionNotificationConfirmationPending = false;
   int _sessionNotificationGeneration = 0;
+  int _routeGeneration = 0;
+  Uri? _observedRouteUri;
+  List<Object?> _observedRoutePageKeys = const [];
   GoRouterRefreshStream? _refreshStream;
 
   final shellNavigatorKey = GlobalKey<StatefulNavigationShellState>();
@@ -250,32 +250,6 @@ class AppTotemRouter extends TotemRouter {
   }
 
   @override
-  Future<void> rejoinSession(BuildContext context, String slug) async {
-    final router = GoRouter.of(context);
-    final container = ProviderScope.containerOf(context);
-    final mediaProvider = preJoinMediaControllerProvider(slug);
-
-    // If invoked from an active room, disconnect it before releasing or
-    // reacquiring mobile capture devices.
-    final session = container.read(currentSessionProvider);
-    if (session != null) await session.leave();
-
-    // Wait for preview capture teardown before invalidation can create a fresh
-    // controller and start another capture (notably important on mobile).
-    if (container.read(mediaProvider.exists)) {
-      await container.read(mediaProvider.notifier).releaseForTerminalOutcome();
-    }
-
-    container
-      ..invalidate(preJoinFlowControllerProvider(slug))
-      ..invalidate(mediaProvider);
-    router.pushReplacement(
-      RouteNames.session(slug),
-      extra: _RejoinRouteMarker(),
-    );
-  }
-
-  @override
   Future<void> toKeeperProfile(BuildContext context, String userSlug) async {
     await context.push(RouteNames.keeperProfile(userSlug));
   }
@@ -302,6 +276,28 @@ class AppTotemRouter extends TotemRouter {
   }
 
   @override
+  Future<void> toSpaceSessionForRejoin(
+    BuildContext context,
+    String spaceSlug,
+    String sessionSlug,
+  ) async {
+    final router = _router;
+    if (router == null) return;
+    final routeGeneration = _routeGeneration;
+    final session = ProviderScope.containerOf(
+      context,
+    ).read(currentSessionProvider);
+    if (session != null) await session.leave();
+    if (!context.mounted || _routeGeneration != routeGeneration) {
+      return;
+    }
+    context.pushReplacement(
+      RouteNames.spaceSession(spaceSlug, sessionSlug),
+      extra: true,
+    );
+  }
+
+  @override
   void dispose() {
     _router?.routerDelegate.removeListener(_onRouteChanged);
     _router = null;
@@ -311,6 +307,8 @@ class AppTotemRouter extends TotemRouter {
     _sessionNotificationRequiresConfirmation = false;
     _sessionNotificationConfirmationPending = false;
     _sessionNotificationGeneration++;
+    _observedRouteUri = null;
+    _observedRoutePageKeys = const [];
   }
 
   @override
@@ -428,12 +426,22 @@ class AppTotemRouter extends TotemRouter {
 
   void _onRouteChanged() {
     final router = _router;
-    final location = _deferredNotificationLocation;
-    if (router == null ||
-        location == null ||
-        router.routerDelegate.currentConfiguration.isEmpty) {
+    if (router == null || router.routerDelegate.currentConfiguration.isEmpty) {
       return;
     }
+    final configuration = router.routerDelegate.currentConfiguration;
+    final pageKeys = configuration.matches
+        .map((match) => match.pageKey)
+        .toList();
+    if (_observedRouteUri != null &&
+        (_observedRouteUri != router.state.uri ||
+            !foundation.listEquals(_observedRoutePageKeys, pageKeys))) {
+      _routeGeneration++;
+    }
+    _observedRouteUri = router.state.uri;
+    _observedRoutePageKeys = pageKeys;
+    final location = _deferredNotificationLocation;
+    if (location == null) return;
     if (_sessionNotificationRequiresConfirmation ||
         _sessionNotificationConfirmationPending ||
         _hasActiveSessionPanels) {
@@ -786,6 +794,7 @@ class AppTotemRouter extends TotemRouter {
               child: SpaceDetailScreen(
                 slug: spaceSlug,
                 sessionSlug: sessionSlug,
+                continueToPrejoin: state.extra == true,
               ),
             );
           },
@@ -814,13 +823,7 @@ class AppTotemRouter extends TotemRouter {
           name: RouteNames.session(':slug'),
           builder: (context, state) {
             final slug = state.pathParameters['slug'] ?? '';
-            final key = switch (state.extra) {
-              final _RejoinRouteMarker marker => ObjectKey(marker),
-              _ => null,
-            };
-            return SentryDisplayWidget(
-              child: PreJoinScreen(key: key, sessionSlug: slug),
-            );
+            return SentryDisplayWidget(child: PreJoinScreen(sessionSlug: slug));
           },
         ),
       ],

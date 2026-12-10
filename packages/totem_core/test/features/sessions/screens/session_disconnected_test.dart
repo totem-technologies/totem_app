@@ -33,12 +33,18 @@ class MockInAppReview extends Mock implements InAppReview {}
 
 class _DelayedRejoinRouter extends FakeTotemRouter {
   final completer = Completer<void>();
-  int rejoinCount = 0;
+  final destinations = <(String, String?, bool)>[];
+  bool completeImmediately = false;
 
   @override
-  Future<void> rejoinSession(BuildContext context, String sessionSlug) {
-    rejoinCount++;
-    return completer.future;
+  Future<void> toSpaceSession(
+    BuildContext context,
+    String spaceSlug,
+    String? sessionSlug, [
+    bool replacement = false,
+  ]) {
+    destinations.add((spaceSlug, sessionSlug, replacement));
+    return completeImmediately ? Future.value() : completer.future;
   }
 }
 
@@ -560,10 +566,27 @@ void main() {
       const keeper = 'Keeper Ada';
       final seeAllSessions = find.text('See all upcoming sessions');
 
-      setUp(() => TotemRouter.instance = FakeTotemRouter());
+      setUp(() {
+        setupAppConfig();
+        TotemRouter.instance = FakeTotemRouter();
+      });
+
+      testWidgets('centers the content when there is no next session', (
+        tester,
+      ) async {
+        await _pumpDisconnectedScreen(
+          tester,
+          size: const Size(1000, 700),
+          session: null,
+          recommended: const [],
+        );
+
+        final actionButton = tester.getRect(find.byType(OutlinedButton).first);
+        check((actionButton.center.dx - 500).abs() < 1).isTrue();
+      });
 
       testWidgets(
-        'ignores another rejoin tap while the first is pending',
+        'disables rejoin while navigation is pending and resets when it completes',
         (tester) async {
           final router = _DelayedRejoinRouter();
           TotemRouter.instance = router;
@@ -578,22 +601,146 @@ void main() {
           await tester.ensureVisible(rejoin);
           await tester.tap(rejoin);
           await tester.pump();
-          check(router.rejoinCount).equals(1);
-          final button = tester.widget<TextButton>(
-            find.ancestor(of: rejoin, matching: find.byType(TextButton)).first,
-          );
-          check(button.onPressed).isNull();
 
-          await tester.tap(rejoin);
-          check(router.rejoinCount).equals(1);
+          ElevatedButton button() => tester.widget<ElevatedButton>(
+            find
+                .ancestor(of: rejoin, matching: find.byType(ElevatedButton))
+                .first,
+          );
+
+          check(button().onPressed).isNull();
           router.completer.complete();
           await tester.pump();
           await tester.pump();
+          check(button().onPressed).isNotNull();
         },
         experimentalLeakTesting: LeakTesting.settings.withIgnored(
           classes: <String>['TextPainter'],
         ),
       );
+
+      testWidgets(
+        'shows an error and allows retry after rejoin fails',
+        (tester) async {
+          final router = _DelayedRejoinRouter();
+          TotemRouter.instance = router;
+          await _pumpDisconnectedScreen(
+            tester,
+            size: const Size(390, 844),
+            reason: SessionDisconnectedReason.movedToAnotherDevice,
+            session: _sessionWithNextEvent(ended: false),
+          );
+
+          final rejoin = find.text('Rejoin Here');
+          await tester.ensureVisible(rejoin);
+          await tester.tap(rejoin);
+          await tester.pump();
+          check(
+            tester
+                .widget<ElevatedButton>(
+                  find
+                      .ancestor(
+                        of: rejoin,
+                        matching: find.byType(ElevatedButton),
+                      )
+                      .first,
+                )
+                .onPressed,
+          ).isNull();
+          router.completer.completeError(Exception('rejoin failed'));
+          await tester.pump();
+          await tester.pump();
+
+          final button = tester.widget<ElevatedButton>(
+            find
+                .ancestor(of: rejoin, matching: find.byType(ElevatedButton))
+                .first,
+          );
+          check(button.onPressed).isNotNull();
+        },
+        experimentalLeakTesting: LeakTesting.settings.withIgnored(
+          classes: <String>['TextPainter'],
+        ),
+      );
+
+      testWidgets(
+        'handles rejoin failure after leaving the screen',
+        (tester) async {
+          final router = _DelayedRejoinRouter();
+          TotemRouter.instance = router;
+          await _pumpDisconnectedScreen(
+            tester,
+            size: const Size(390, 844),
+            reason: SessionDisconnectedReason.movedToAnotherDevice,
+            session: _sessionWithNextEvent(ended: false),
+          );
+
+          final rejoin = find.text('Rejoin Here');
+          await tester.ensureVisible(rejoin);
+          await tester.tap(rejoin);
+          await tester.pump();
+          await tester.pumpWidget(const SizedBox.shrink());
+          router.completer.completeError(Exception('rejoin failed'));
+          await tester.pump();
+          check(tester.takeException()).isNull();
+        },
+        experimentalLeakTesting: LeakTesting.settings.withIgnored(
+          classes: <String>['TextPainter'],
+        ),
+      );
+
+      for (final (reason, actionLabel) in [
+        (SessionDisconnectedReason.movedToAnotherDevice, 'Rejoin Here'),
+        (SessionDisconnectedReason.removed, 'Rejoin Session'),
+      ]) {
+        testWidgets(
+          '$reason ignores repeated taps after successful navigation starts',
+          (tester) async {
+            final router = _DelayedRejoinRouter();
+            TotemRouter.instance = router;
+            await _pumpDisconnectedScreen(
+              tester,
+              size: const Size(390, 844),
+              reason: reason,
+              session: _sessionWithNextEvent(ended: false),
+            );
+
+            final rejoin = find.text(actionLabel);
+            await tester.ensureVisible(rejoin);
+            await tester.tap(rejoin);
+            await tester.pump();
+            await tester.tap(rejoin);
+            await tester.pump();
+
+            check(
+              router.destinations,
+            ).deepEquals([('test-space', 'ended-session', true)]);
+            check(
+              tester
+                  .widget<ElevatedButton>(
+                    find
+                        .ancestor(
+                          of: rejoin,
+                          matching: find.byType(ElevatedButton),
+                        )
+                        .first,
+                  )
+                  .onPressed,
+            ).isNull();
+            check(find.byType(CircularProgressIndicator).evaluate()).isEmpty();
+
+            router.completer.complete();
+            await tester.pump();
+            await tester.pump();
+            check(
+              router.destinations,
+            ).deepEquals([('test-space', 'ended-session', true)]);
+          },
+          experimentalLeakTesting: LeakTesting.settings.withIgnored(
+            classes: <String>['TextPainter'],
+          ),
+        );
+      }
 
       for (final size in const [Size(390, 844), Size(906, 339)]) {
         testWidgets(
@@ -652,6 +799,61 @@ void main() {
         check(seeAllSessions.evaluate()).isNotEmpty();
         await tester.tap(seeAllSessions);
         check(goesHome).equals(1);
+      });
+
+      testWidgets('removed session offers rejoin before upcoming sessions', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(390, 844)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var rejoins = 0;
+        var goesHome = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SessionDisconnectedView(
+                reason: SessionDisconnectedReason.removed,
+                onRejoin: () => rejoins++,
+                onGoHome: () => goesHome++,
+              ),
+            ),
+          ),
+        );
+
+        final rejoin = find.text('Rejoin Session');
+        check(rejoin.evaluate()).isNotEmpty();
+        await tester.tap(rejoin);
+        check(rejoins).equals(1);
+        check(goesHome).equals(0);
+        await tester.tap(seeAllSessions);
+        check(goesHome).equals(1);
+      });
+
+      testWidgets('banned and ended reasons do not offer rejoin', (
+        tester,
+      ) async {
+        for (final reason in [
+          SessionDisconnectedReason.banned,
+          SessionDisconnectedReason.keeperEnded,
+        ]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SessionDisconnectedView(
+                  reason: reason,
+                  onRejoin: () {},
+                  onGoHome: () {},
+                ),
+              ),
+            ),
+          );
+          check(find.text('Rejoin Here').evaluate()).isEmpty();
+          check(find.text('Rejoin Session').evaluate()).isEmpty();
+          check(seeAllSessions.evaluate()).isNotEmpty();
+        }
       });
 
       testWidgets('other reasons keep the upcoming sessions action', (

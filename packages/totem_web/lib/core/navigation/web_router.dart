@@ -138,12 +138,6 @@ class WebTotemRouter extends TotemRouter {
   }
 
   @override
-  Future<void> rejoinSession(BuildContext context, String slug) async {
-    _browser.setTabCloseConfirmationEnabled(false);
-    _browser.reload();
-  }
-
-  @override
   Future<void> toKeeperProfile(BuildContext context, String userSlug) async {
     final container = ProviderScope.containerOf(context);
     final profile = await container.read(
@@ -170,6 +164,16 @@ class WebTotemRouter extends TotemRouter {
         webOnlyWindowName: '_self',
       );
     }
+  }
+
+  @override
+  Future<void> toSpaceSessionForRejoin(
+    BuildContext context,
+    String spaceSlug,
+    String sessionSlug,
+  ) async {
+    setTabCloseConfirmationEnabled(false);
+    _browser.reload();
   }
 }
 

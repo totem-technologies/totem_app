@@ -321,7 +321,6 @@ void main() {
         AdmissionKeeperAvailability.checking,
     AdmissionStatus? terminalAdmissionStatus,
     Object? terminalAdmissionError,
-
     Future<JoinResponse> Function()? getSessionToken,
     Future<SessionDetailSchema> Function()? getSession,
     Future<bool> Function()? confirmRsvp,
@@ -642,6 +641,43 @@ void main() {
       tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isTrue();
 
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('opening the participant window does not join automatically', (
+    tester,
+  ) async {
+    var now = DateTime(2030, 1, 1, 12);
+    final start = now.add(const Duration(minutes: 11));
+    var tokenRequests = 0;
+    await pumpScreen(
+      tester,
+      earlyParticipant: true,
+      now: () => now,
+      getSession: () async => _event(start: start).copyWith(started: false),
+      getSessionToken: () async {
+        tokenRequests++;
+        return const JoinResponse(token: 'token', isAlreadyPresent: true);
+      },
+    );
+
+    check(tokenRequests).equals(0);
+    check(
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
+    ).isFalse();
+
+    now = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump();
+    await tester.pump();
+
+    check(tokenRequests).equals(0);
+    check(find.byType(PreJoinView).evaluate()).isNotEmpty();
+    check(
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
+    ).isTrue();
+    check(tester.takeException()).isNull();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
@@ -1041,7 +1077,7 @@ void main() {
   testWidgets('pre-join preview defers the token until Join', (tester) async {
     var tokenRequests = 0;
     final token = Completer<JoinResponse>();
-    final factory = _TrackFactory();
+    final factory = _DelayedTrackFactory();
     await pumpScreen(
       tester,
       trackFactory: factory,
@@ -1051,11 +1087,11 @@ void main() {
       },
     );
 
-    check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-    check(find.byType(LocalParticipantCard).evaluate()).isNotEmpty();
     check(tokenRequests).equals(0);
-    check(factory.videoTracks).length.equals(1);
-    check(factory.audioTracks).length.equals(1);
+    factory.cameraGate.complete();
+    await tester.pump();
+    await tester.pump();
+    check(tokenRequests).equals(0);
 
     final joining = tester
         .widget<ActionButton>(find.byType(ActionButton))

@@ -24,6 +24,7 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/circle_icon_button.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
+import 'package:totem_core/shared/widgets/session_button_style.dart';
 import 'package:totem_core/shared/widgets/space_card.dart';
 import 'package:totem_core/shared/widgets/user_feedback.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
@@ -134,7 +135,7 @@ class _SessionDisconnectedScreenState
     extends ConsumerState<SessionDisconnectedScreen> {
   Timer? _confettiTimer;
   Timer? _spacesSummaryRefreshTimer;
-  bool _rejoining = false;
+  bool _isRejoining = false;
 
   @override
   void initState() {
@@ -184,14 +185,27 @@ class _SessionDisconnectedScreenState
 
   void _rejoin() {
     final session = widget.session;
-    if (session == null || _rejoining) return;
-    setState(() => _rejoining = true);
+    if (session == null || _isRejoining) return;
+    setState(() => _isRejoining = true);
     unawaited(
-      TotemRouter.instance.rejoinSession(context, session.slug).whenComplete(
-        () {
-          if (mounted) setState(() => _rejoining = false);
-        },
-      ),
+      TotemRouter.instance
+          .toSpaceSessionForRejoin(context, session.space.slug, session.slug)
+          .catchError((Object error, StackTrace stackTrace) {
+            ErrorHandler.logError(
+              error,
+              stackTrace: stackTrace,
+              message: 'Failed to rejoin session',
+            );
+            if (mounted) {
+              ErrorHandler.showErrorSnackBar(
+                context,
+                ErrorHandler.getUserFriendlyErrorMessage(error),
+              );
+            }
+          })
+          .whenComplete(() {
+            if (mounted) setState(() => _isRejoining = false);
+          }),
     );
   }
 
@@ -306,7 +320,7 @@ class _SessionDisconnectedScreenState
               ? (message) => _sendDislike(session, message)
               : null,
           onGoHome: _goHome,
-          onRejoin: session == null || _rejoining ? null : _rejoin,
+          onRejoin: session == null || _isRejoining ? null : _rejoin,
         ),
       ),
     );
@@ -385,7 +399,11 @@ class _SessionDisconnectedViewState extends State<SessionDisconnectedView> {
     final onGoHome = widget.onGoHome;
     final (action, onPressed) = switch (reason) {
       SessionDisconnectedReason.movedToAnotherDevice => (
-        _DisconnectedAction.rejoin,
+        _DisconnectedAction.rejoinHere,
+        widget.onRejoin,
+      ),
+      SessionDisconnectedReason.removed => (
+        _DisconnectedAction.rejoinSession,
         widget.onRejoin,
       ),
       _ => (_DisconnectedAction.upcomingSessions, onGoHome),
@@ -600,8 +618,8 @@ class _PortraitLayout extends StatelessWidget {
             _SessionHeader(reason: reason),
             _SessionSubheader(reason: reason),
             ?feedback,
-            if (nextSession != null) _NextSessionsSection(promo: nextSession),
             actions,
+            if (nextSession != null) _NextSessionsSection(promo: nextSession),
           ],
         ),
       ),
@@ -648,6 +666,24 @@ class _TwoColumnLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final feedback = this.feedback;
     final nextSession = this.nextSession;
+    final firstColumn = ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: _InteractiveFeedbackWidget.maxWidth,
+      ),
+      child: _CenteredScrollView(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 20,
+          children: [
+            if (!compact) _MediumStatusIcon(reason: reason),
+            _SessionHeader(reason: reason),
+            _SessionSubheader(reason: reason),
+            ?feedback,
+            actions,
+          ],
+        ),
+      ),
+    );
 
     final content = LayoutBuilder(
       builder: (context, constraints) {
@@ -662,41 +698,21 @@ class _TwoColumnLayout extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 40,
+            spacing: nextSession == null ? 0 : 40,
             children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _InteractiveFeedbackWidget.maxWidth,
-                  ),
-                  child: _CenteredScrollView(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: 20,
-                      children: [
-                        if (!compact) _MediumStatusIcon(reason: reason),
-                        _SessionHeader(reason: reason),
-                        _SessionSubheader(reason: reason),
-                        ?feedback,
-                        if (compact && nextSession != null) actions,
-                      ],
+              if (nextSession == null)
+                firstColumn
+              else
+                Flexible(child: firstColumn),
+              if (nextSession != null)
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: _NextSessionsSection.maxWidth,
                     ),
+                    child: _NextSessionsSection.fitted(promo: nextSession),
                   ),
                 ),
-              ),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _NextSessionsSection.maxWidth,
-                  ),
-                  child: nextSession != null
-                      ? _NextSessionsSection.fitted(
-                          promo: nextSession,
-                          footer: compact ? null : actions,
-                        )
-                      : _CenteredScrollView(child: Center(child: actions)),
-                ),
-              ),
             ],
           ),
         );
@@ -769,6 +785,7 @@ class _MediumSmallLayout extends StatelessWidget {
                     _wrapConstrained(_SessionSubheader(reason: reason)),
                     const Divider(color: Color(0x0FFFFFFF)),
                     if (feedback != null) _wrapConstrained(feedback),
+                    actions,
                     if (nextSession != null)
                       ConstrainedBox(
                         constraints: const BoxConstraints(
@@ -776,7 +793,6 @@ class _MediumSmallLayout extends StatelessWidget {
                         ),
                         child: _NextSessionsSection(promo: nextSession),
                       ),
-                    actions,
                   ],
                 ),
               ),
@@ -847,6 +863,7 @@ class _MediumPlusLayout extends StatelessWidget {
                       ),
                       child: feedback,
                     ),
+                  actions,
                   if (nextSession != null)
                     ConstrainedBox(
                       constraints: const BoxConstraints(
@@ -854,7 +871,6 @@ class _MediumPlusLayout extends StatelessWidget {
                       ),
                       child: _NextSessionsSection(promo: nextSession),
                     ),
-                  actions,
                 ],
               ),
             ),
@@ -1092,21 +1108,14 @@ class _InteractiveFeedbackWidgetState
 class _NextSessionsSection extends StatelessWidget {
   /// Sizes the card from its width. The surrounding page scrolls when the
   /// card doesn't fit.
-  const _NextSessionsSection({required this.promo})
-    : fitHeight = false,
-      footer = null;
+  const _NextSessionsSection({required this.promo}) : fitHeight = false;
 
   /// Shrinks the card, down to its minimum height, to fit the available
-  /// height alongside [footer]. Scrolls only when even the smallest card
-  /// doesn't fit.
-  const _NextSessionsSection.fitted({required this.promo, this.footer})
-    : fitHeight = true;
+  /// height. Scrolls only when even the smallest card doesn't fit.
+  const _NextSessionsSection.fitted({required this.promo}) : fitHeight = true;
 
   final NextSessionPromo promo;
   final bool fitHeight;
-
-  /// Shown below the card in the fitted layout.
-  final _ActionButtons? footer;
 
   /// Max width of the section in layouts wider than a phone in portrait.
   static const double maxWidth = 320;
@@ -1152,12 +1161,10 @@ class _NextSessionsSection extends StatelessWidget {
           );
         }
 
-        final footer = this.footer;
         final minHeight =
             _measureTextHeight(context, title, titleStyle, width) +
             _spacing +
-            minCardHeight +
-            (footer != null ? _spacing + footer.height(context, width) : 0);
+            minCardHeight;
         return SingleChildScrollView(
           primary: false,
           child: SizedBox(
@@ -1169,7 +1176,6 @@ class _NextSessionsSection extends StatelessWidget {
               children: [
                 header,
                 Flexible(child: card),
-                if (footer != null) Center(child: footer),
               ],
             ),
           ),
@@ -1180,7 +1186,8 @@ class _NextSessionsSection extends StatelessWidget {
 }
 
 enum _DisconnectedAction {
-  rejoin('Rejoin Here'),
+  rejoinHere('Rejoin Here'),
+  rejoinSession('Rejoin Session'),
   upcomingSessions('See all upcoming sessions');
 
   const _DisconnectedAction(this.label);
@@ -1197,7 +1204,7 @@ class _ActionButtons extends StatelessWidget {
   final _DisconnectedAction action;
   final VoidCallback? onPressed;
   final VoidCallback onGoHome;
-  static const double _horizontalPadding = 58;
+  static const double _horizontalPadding = 16;
   static const double _spacing = 8;
 
   /// Estimated height of the button laid out in [maxWidth].
@@ -1212,37 +1219,40 @@ class _ActionButtons extends StatelessWidget {
   }
 
   double extraHeight(BuildContext context, double maxWidth) =>
-      action == _DisconnectedAction.rejoin
+      action != _DisconnectedAction.upcomingSessions
       ? _buttonHeight(context, maxWidth) + _spacing
       : 0;
 
-  double height(BuildContext context, double maxWidth) =>
-      _buttonHeight(context, maxWidth) + extraHeight(context, maxWidth);
-
   @override
   Widget build(BuildContext context) {
-    Widget button(_DisconnectedAction action, VoidCallback? callback) =>
-        TextButton(
-          style: TextButton.styleFrom(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: _horizontalPadding,
+    Widget button(
+      _DisconnectedAction action,
+      VoidCallback? callback, {
+      required bool primary,
+    }) => primary
+        ? ElevatedButton(
+            style: SessionButtonStyle.filled(),
+            onPressed: callback,
+            child: Text(action.label),
+          )
+        : OutlinedButton(
+            style: SessionButtonStyle.outlined(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Colors.white),
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(26),
-            ),
-            foregroundColor: Colors.white,
-          ),
-          onPressed: callback,
-          child: Text(action.label, style: const TextStyle(fontFeatures: [])),
-        );
+            onPressed: callback,
+            child: Text(action.label),
+          );
 
-    if (action != _DisconnectedAction.rejoin) return button(action, onPressed);
+    if (action == _DisconnectedAction.upcomingSessions) {
+      return button(action, onPressed, primary: false);
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: _spacing,
       children: [
-        button(action, onPressed),
-        button(_DisconnectedAction.upcomingSessions, onGoHome),
+        button(action, onPressed, primary: true),
+        button(_DisconnectedAction.upcomingSessions, onGoHome, primary: false),
       ],
     );
   }

@@ -21,9 +21,6 @@ class FakeTotemRouter extends TotemRouter {
   Future<void> toKeeperProfile(BuildContext context, String userSlug) async {}
 
   @override
-  Future<void> rejoinSession(BuildContext context, String sessionSlug) async {}
-
-  @override
   Future<void> toSpaceSession(
     BuildContext context,
     String spaceSlug,
