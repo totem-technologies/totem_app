@@ -664,9 +664,7 @@ void main() {
 
     check(tokenRequests).equals(0);
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isFalse();
 
     now = now.add(const Duration(minutes: 1));
@@ -677,9 +675,7 @@ void main() {
     check(tokenRequests).equals(0);
     check(find.byType(PreJoinView).evaluate()).isNotEmpty();
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isTrue();
     check(tester.takeException()).isNull();
     await tester.pumpWidget(const SizedBox.shrink());
