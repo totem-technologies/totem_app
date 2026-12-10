@@ -44,7 +44,7 @@ void main() {
           (ref) async => preferences,
         ),
         userProfileProvider.overrideWith(
-          (ref, slug) => Future.value(
+          (ref, slug) => Future.syncValue(
             PublicUserSchema(
               slug: Omittable(slug),
               name: Omittable('User $slug'),
@@ -104,7 +104,7 @@ void main() {
           (ref) async => preferences,
         ),
         userProfileProvider.overrideWith(
-          (ref, slug) => Future.value(
+          (ref, slug) => Future.syncValue(
             PublicUserSchema(
               slug: Omittable(slug),
               name: Omittable('User $slug'),

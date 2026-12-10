@@ -752,7 +752,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   Future<bool> admitAll() {
     if (!mounted || _detaching || _disconnecting) {
-      return Future<bool>.value(false);
+      return Future<bool>.syncValue(false);
     }
     return _track(_admitAllCommand());
   }

@@ -74,7 +74,7 @@ class _SpeakingTurnState extends ConsumerState<SpeakingTurnScreen> {
           customPrompt: customPrompt,
           sessionPromptId: sessionPromptId,
         );
-        cues.pulseSwipeCompletion();
+        cues.pulseActionCompletion();
         return true;
       } catch (error, stackTrace) {
         // Room state already shows an unconfirmed pass, so nothing failed.
@@ -85,7 +85,7 @@ class _SpeakingTurnState extends ConsumerState<SpeakingTurnScreen> {
           localIdentity: session.transport?.localIdentity,
         )) {
           await session.keeper.silenceIfNoLongerSpeaking();
-          cues.pulseSwipeCompletion();
+          cues.pulseActionCompletion();
           return true;
         }
         feedback.report(SessionAction.passTotem, error, stackTrace: stackTrace);
@@ -93,7 +93,7 @@ class _SpeakingTurnState extends ConsumerState<SpeakingTurnScreen> {
         final passed =
             SessionCommandFailure.from(error).kind ==
             SessionCommandFailureKind.partialSuccess;
-        if (passed) cues.pulseSwipeCompletion();
+        if (passed) cues.pulseActionCompletion();
         return passed;
       }
     }

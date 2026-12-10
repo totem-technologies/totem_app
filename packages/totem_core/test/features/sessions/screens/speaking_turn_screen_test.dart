@@ -24,7 +24,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/speaking_turn_screen.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
@@ -41,11 +41,11 @@ import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 
 class _TestSessionCuesService extends SessionCuesService {
-  int swipePulseCount = 0;
+  int actionPulseCount = 0;
 
   @override
-  Future<void> pulseSwipeCompletion() async {
-    swipePulseCount += 1;
+  Future<void> pulseActionCompletion() async {
+    actionPulseCount += 1;
   }
 
   @override
@@ -427,10 +427,7 @@ void main() {
         );
 
         await tester.enterText(find.byType(TextField), '  A round message  ');
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
@@ -444,12 +441,12 @@ void main() {
         verify(
           () => keeper.passTotem(customPrompt: 'A round message'),
         ).called(1);
-        check(cuesService.swipePulseCount).equals(1);
+        check(cuesService.actionPulseCount).equals(1);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       },
       // auto_size_text's _checkTextFits allocates TextPainters without disposal
-      // when the swipe label changes. The Totem-owned slider is unmounted above.
+      // when the button label changes. The Totem-owned button is unmounted above.
       experimentalLeakTesting: LeakTesting.settings.withIgnored(
         classes: <String>['TextPainter'],
       ),
@@ -468,10 +465,7 @@ void main() {
         await pumpSpeakingTurn(tester, sessionState: state, isKeeper: false);
 
         check(tester.widgetList(find.byType(TextField))).length.equals(0);
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         verify(() => keeper.passTotem()).called(1);
@@ -479,7 +473,7 @@ void main() {
         await tester.pump();
       },
       // auto_size_text's _checkTextFits allocates TextPainters without disposal
-      // when the swipe label changes. The Totem-owned slider is unmounted above.
+      // when the button label changes. The Totem-owned button is unmounted above.
       experimentalLeakTesting: LeakTesting.settings.withIgnored(
         classes: <String>['TextPainter'],
       ),
@@ -495,7 +489,7 @@ void main() {
       (SessionCommandFailureKind.partialSuccess, 'Totem passed', true),
     ]) {
       testWidgets(
-        'a ${kind.name} pass shows "$title" and ${passed ? 'keeps the success cue' : 'lets the speaker swipe again'}',
+        'a ${kind.name} pass shows "$title" and ${passed ? 'keeps the success cue' : 'lets the speaker tap again'}',
         (tester) async {
           final cues = _TestSessionCuesService();
           when(() => keeper.passTotem()).thenThrow(
@@ -511,23 +505,20 @@ void main() {
             isKeeper: false,
             cuesService: cues,
           );
-          Future<void> swipe() async {
-            await tester.drag(
-              find.byKey(ActionSlider.thumbKey),
-              const Offset(800, 0),
-            );
+          Future<void> tapPass() async {
+            await tester.tap(find.byType(ActionButton));
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 300));
           }
 
-          await swipe();
+          await tapPass();
           verify(() => keeper.passTotem()).called(1);
           check(find.text(title).evaluate()).isNotEmpty();
           check(find.text('Developer detail for logs.').evaluate()).isEmpty();
-          check(cues.swipePulseCount).equals(passed ? 1 : 0);
+          check(cues.actionPulseCount).equals(passed ? 1 : 0);
 
-          await swipe();
-          // A handed-off totem keeps the slider busy; a failure resets it.
+          await tapPass();
+          // A handed-off totem keeps the button busy; a failure resets it.
           if (passed) {
             verifyNever(() => keeper.passTotem());
           } else {
@@ -559,10 +550,7 @@ void main() {
           isKeeper: false,
           cuesService: cues,
         );
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
 
         // The pass reaches the room before its response does.
@@ -588,7 +576,7 @@ void main() {
 
         check(find.text('Still passing the totem').evaluate()).isEmpty();
         check(find.text("Couldn't pass the totem").evaluate()).isEmpty();
-        check(cues.swipePulseCount).equals(1);
+        check(cues.actionPulseCount).equals(1);
         verify(() => keeper.silenceIfNoLongerSpeaking()).called(1);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -609,7 +597,7 @@ void main() {
     ]) {
       for (final isKeeper in [true, false]) {
         testWidgets(
-          'keeps the ${isKeeper ? 'keeper' : 'speaker'} pass slider on a $label',
+          'keeps the ${isKeeper ? 'keeper' : 'speaker'} pass button on a $label',
           (tester) async {
             tester.view
               ..physicalSize = size
@@ -633,16 +621,16 @@ void main() {
             );
 
             check(tester.takeException()).isNull();
-            final slider = tester.getRect(find.byType(ActionSlider));
-            check(slider.top).isGreaterOrEqual(0);
-            check(slider.bottom).isLessOrEqual(size.height);
-            check(slider.left).isGreaterOrEqual(0);
-            check(slider.right).isLessOrEqual(size.width);
+            final button = tester.getRect(find.byType(ActionButton));
+            check(button.top).isGreaterOrEqual(0);
+            check(button.bottom).isLessOrEqual(size.height);
+            check(button.left).isGreaterOrEqual(0);
+            check(button.right).isLessOrEqual(size.width);
             check(
-              slider.overlaps(tester.getRect(find.byType(SessionActionBar))),
+              button.overlaps(tester.getRect(find.byType(SessionActionBar))),
             ).isFalse();
             check(
-              find.byKey(ActionSlider.thumbKey).hitTestable().evaluate(),
+              find.byType(ActionButton).hitTestable().evaluate(),
             ).isNotEmpty();
           },
         );
@@ -667,7 +655,7 @@ void main() {
         ),
       ).length.equals(1);
       check(tester.widgetList(find.byType(TextField))).length.equals(0);
-      check(tester.widgetList(find.byType(ActionSlider))).length.equals(0);
+      check(tester.widgetList(find.byType(ActionButton))).length.equals(0);
     });
 
     testWidgets(

@@ -122,7 +122,7 @@ class SessionCuesService {
     return _playAsset(TotemAudioAssets.totemReceivedRingtone);
   }
 
-  Future<void> pulseSwipeCompletion() async {
+  Future<void> pulseActionCompletion() async {
     try {
       await _pulseHaptic();
     } catch (error, stackTrace) {

@@ -77,7 +77,7 @@ jobs:
 
   build_ios_ipa:
     name: iOS IPA (${{ matrix.flavor }})
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     needs: validate_ios_signing
 

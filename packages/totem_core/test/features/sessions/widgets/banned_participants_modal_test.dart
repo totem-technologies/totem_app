@@ -61,7 +61,7 @@ void main() {
           currentSessionProvider.overrideWith((ref) => session),
           currentSessionStateProvider.overrideWith((ref) => state),
           userProfileProvider.overrideWith(
-            (ref, slug) => Future.value(
+            (ref, slug) => Future.syncValue(
               PublicUserSchema(
                 slug: Omittable(slug),
                 name: Omittable('User $slug'),

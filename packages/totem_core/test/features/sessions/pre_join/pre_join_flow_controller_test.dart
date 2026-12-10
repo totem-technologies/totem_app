@@ -527,7 +527,7 @@ ProviderContainer _container({
 
         sessionTokenProvider(
           _slug,
-        ).overrideWith((_) => getToken?.call() ?? Future.value(response)),
+        ).overrideWith((_) => getToken?.call() ?? Future.syncValue(response)),
         if (stableSession) ...[
           sessionProvider(_slug).overrideWithValue(
             AsyncData(

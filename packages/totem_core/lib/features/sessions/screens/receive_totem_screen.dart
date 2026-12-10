@@ -34,7 +34,7 @@ class _ReceiveTotemScreenState extends ConsumerState<ReceiveTotemScreen> {
       final turnBefore = feedback.turnSnapshot();
       try {
         await session.keeper.acceptTotem();
-        cues.pulseSwipeCompletion();
+        cues.pulseActionCompletion();
         return true;
       } catch (error, stackTrace) {
         // Room state already shows an unconfirmed accept, so nothing failed.
@@ -44,7 +44,7 @@ class _ReceiveTotemScreenState extends ConsumerState<ReceiveTotemScreen> {
           action: SessionAction.acceptTotem,
           localIdentity: session.transport?.localIdentity,
         )) {
-          cues.pulseSwipeCompletion();
+          cues.pulseActionCompletion();
           return true;
         }
         feedback.report(
@@ -145,7 +145,7 @@ class _ReceiveTotemScreenState extends ConsumerState<ReceiveTotemScreen> {
                     Expanded(
                       flex: 2,
                       // Short landscape screens scroll the note and prompt
-                      // and keep the pill and dock pinned, so the slider
+                      // and keep the pill and dock pinned, so the button
                       // never leaves the screen (TOT-983).
                       child: Column(
                         spacing: 16,

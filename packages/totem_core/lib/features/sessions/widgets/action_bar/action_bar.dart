@@ -173,6 +173,12 @@ class _ActionBarButtonState extends State<ActionBarButton> {
 
   bool get _enabled => widget.onPressed != null;
 
+  @override
+  void didUpdateWidget(covariant ActionBarButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_enabled) _pressed = false;
+  }
+
   void _setHovered(bool value) {
     if (_hovered == value) return;
     setState(() => _hovered = value);
