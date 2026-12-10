@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -143,7 +144,7 @@ class _MediaRecoveryDialogState extends ConsumerState<MediaRecoveryDialog> {
     }
   }
 
-  Future<void> _act(Future<void> Function() action) async {
+  Future<void> _act(AsyncCallback action) async {
     setState(() => _acting = true);
     try {
       await action();

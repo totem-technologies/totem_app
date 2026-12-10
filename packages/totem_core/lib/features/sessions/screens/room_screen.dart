@@ -1,6 +1,3 @@
-import 'dart:ui' as ui;
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart'
     hide Session, SessionOptions;
@@ -16,7 +13,6 @@ import 'package:totem_core/features/sessions/screens/receive_totem_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
 import 'package:totem_core/features/sessions/screens/speaking_turn_screen.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
-import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
 import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 
@@ -47,8 +43,6 @@ class VideoSessionScreen extends ConsumerStatefulWidget {
 // Use shared helper to determine transient join disconnect reasons.
 
 class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
-  static var _didWarmEmojiGlyphs = false;
-
   bool _admissionOrientationDismissed = false;
   bool? _admissionOrientationEligible;
 
@@ -56,7 +50,6 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
   void initState() {
     super.initState();
 
-    _warmEmojiGlyphs();
     ref
       ..listenManual(
         currentSessionProvider,
@@ -166,44 +159,6 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
         child: Center(child: Card(elevation: 8, child: content)),
       ),
     );
-  }
-
-  void _warmEmojiGlyphs() {
-    if (!kIsWeb) return;
-    if (_didWarmEmojiGlyphs) return;
-    _didWarmEmojiGlyphs = true;
-
-    // On web, first-time emoji painting may show placeholders briefly while
-    // glyphs are being resolved. Painting once off-screen warms the cache.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-
-      final textDirection =
-          Directionality.maybeOf(context) ?? TextDirection.ltr;
-      const style = TextStyle(
-        fontSize: 24,
-        textBaseline: TextBaseline.ideographic,
-      );
-
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      var dy = 0.0;
-
-      for (final emoji in EmojiBar.defaultEmojis) {
-        final painter =
-            TextPainter(
-                text: TextSpan(text: emoji, style: style),
-                textDirection: textDirection,
-                maxLines: 1,
-              )
-              ..layout()
-              ..paint(canvas, Offset(0, dy));
-        dy += painter.height + 2;
-        painter.dispose();
-      }
-
-      recorder.endRecording().dispose();
-    });
   }
 
   @override

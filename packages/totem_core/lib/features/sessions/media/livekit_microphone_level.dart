@@ -44,7 +44,7 @@ class LiveKitMicrophoneLevel extends StatelessWidget {
        );
 
   /// Looks up the track on every change, so the bars follow republishing.
-  final AudioTrack? Function() track;
+  final ValueGetter<AudioTrack?> track;
 
   /// Emits whenever the track may have changed or been muted.
   final Stream<void> changes;
@@ -54,7 +54,7 @@ class LiveKitMicrophoneLevel extends StatelessWidget {
 
   /// Resolves the microphone's published mute state when the track has not
   /// been subscribed locally yet.
-  final bool Function()? microphoneOn;
+  final ValueGetter<bool>? microphoneOn;
 
   final double iconSize;
 

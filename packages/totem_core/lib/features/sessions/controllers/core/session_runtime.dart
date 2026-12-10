@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_poll_scheduler.dart';
@@ -47,7 +49,7 @@ class SessionRuntime {
   });
   final SessionTransportFactory factory;
   final Future<void>? previousEntryCleanup;
-  final void Function() onCancel;
+  final VoidCallback onCancel;
   SessionAttempt? get activeAttempt => _attempt;
   final void Function(Object error, StackTrace stack) onError;
   final Future<void> Function(Object owner) activateInfrastructure;
@@ -58,9 +60,9 @@ class SessionRuntime {
   }
 
   final void Function(SessionTransportEvent event) onEvent;
-  final Future<void> Function() onCleanup;
-  final void Function() onJoined;
-  final void Function() Function() retainEntry;
+  final AsyncCallback onCleanup;
+  final VoidCallback onJoined;
+  final VoidCallback Function() retainEntry;
   Object _entryIdentity = Object();
   Object get entryIdentity => _entryIdentity;
   bool _entryEnded = false;
@@ -89,7 +91,7 @@ class SessionRuntime {
   Future<void>? _disposing;
   ConnectedSessionLease? _offer;
   Timer? _deviceSetup;
-  void Function()? _releaseEntry;
+  VoidCallback? _releaseEntry;
   bool _disposed = false;
   bool get isLeaving => _leaving != null;
   bool get isJoining => _joining != null;
@@ -121,7 +123,7 @@ class SessionRuntime {
     }
   }
 
-  void scheduleDeviceSetup(Duration delay, void Function() action) {
+  void scheduleDeviceSetup(Duration delay, VoidCallback action) {
     _deviceSetup?.cancel();
     if (!acceptsEvents) return;
     final attempt = _attempt;
@@ -372,7 +374,7 @@ class SessionRuntime {
   }
 
   // Always attempt every resource release, preserving the first diagnostic.
-  Future<void> _releaseResources(List<Future<void> Function()> releases) async {
+  Future<void> _releaseResources(List<AsyncCallback> releases) async {
     Object? failure;
     StackTrace? failureStack;
     for (final release in releases) {
@@ -418,7 +420,7 @@ class SessionRuntime {
     }
   }
 
-  Future<void> leave({required Future<void> Function() disconnect}) {
+  Future<void> leave({required AsyncCallback disconnect}) {
     if (_leaving case final leaving?) return leaving;
     _invalidate();
     final pending = _offer;
@@ -438,7 +440,7 @@ class SessionRuntime {
 
   Future<void> _leave(
     ConnectedSessionLease? pending,
-    Future<void> Function() disconnect,
+    AsyncCallback disconnect,
   ) async {
     try {
       await _releaseResources([

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
@@ -31,7 +32,7 @@ class KeeperAdmissionPanel extends StatefulWidget {
   final List<KeeperAdmissionAttempt> attempts;
   final Future<void> Function(AdmissionRequest request, bool approve)
   onDecision;
-  final Future<void> Function(AdmissionRequest request)? onDeclinePermanently;
+  final AsyncValueSetter<AdmissionRequest>? onDeclinePermanently;
   final VoidCallback onAdmitAll;
   final VoidCallback onClose;
   final bool busy;

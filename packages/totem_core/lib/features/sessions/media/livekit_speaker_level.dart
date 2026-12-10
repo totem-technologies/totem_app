@@ -16,7 +16,7 @@ class LiveKitSpeakerLevel extends StatelessWidget {
 
   /// Looks up the participant on every change, so the bars follow them
   /// across a rejoin.
-  final Participant? Function() participant;
+  final ValueGetter<Participant?> participant;
 
   /// Emits whenever the participant's microphone publication or track may
   /// have changed.

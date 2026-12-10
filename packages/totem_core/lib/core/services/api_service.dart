@@ -3,6 +3,7 @@ import 'package:dio/dio.dart' hide Interceptor, RequestOptions;
 import 'package:dio/dio.dart'
     as dio
     show Interceptor, RequestInterceptorHandler, RequestOptions;
+import 'package:flutter/foundation.dart' show ValueGetter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_dio/sentry_dio.dart';
 import 'package:totem_core/auth/repositories/auth_repository.dart';
@@ -43,7 +44,7 @@ class AuthTokenInterceptor extends dio.Interceptor {
   });
 
   final SecureStorage secureStorage;
-  final AuthRepository Function() authRepository;
+  final ValueGetter<AuthRepository> authRepository;
 
   @override
   Future<void> onRequest(

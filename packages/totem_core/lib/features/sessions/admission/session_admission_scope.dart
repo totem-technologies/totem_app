@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
@@ -26,7 +27,7 @@ class SessionAdmissionScope extends InheritedWidget {
   final String? recoveryMessage;
   final Set<String> unresolvedRemovals;
   final bool corruptRemovalJournal;
-  final Future<void> Function()? onResetCorruptRemovalJournal;
+  final AsyncCallback? onResetCorruptRemovalJournal;
   final Future<void> Function(String identity, bool removed)?
   onReconcileRemoval;
   final List<AdmissionRequest> requests;
@@ -34,10 +35,10 @@ class SessionAdmissionScope extends InheritedWidget {
   final bool enabled;
   final bool busy;
   final VoidCallback? onRetry;
-  final Future<void> Function()? onResetCorruptData;
+  final AsyncCallback? onResetCorruptData;
   final Future<void> Function(AdmissionRequest, bool) onDecision;
-  final Future<void> Function(AdmissionRequest) onDeclinePermanently;
-  final Future<bool> Function() onAdmitAll;
+  final AsyncValueSetter<AdmissionRequest> onDeclinePermanently;
+  final AsyncValueGetter<bool> onAdmitAll;
 
   static SessionAdmissionScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<SessionAdmissionScope>();
