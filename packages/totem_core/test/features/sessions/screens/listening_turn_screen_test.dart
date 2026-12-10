@@ -22,7 +22,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/listening_turn_screen.dart';
 import 'package:totem_core/features/sessions/screens/speaking_turn_screen.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
@@ -430,7 +430,7 @@ void main() {
           );
           await tester.pump();
           checkGeometry(everyone.difference({'user-1'}));
-          final pass = tester.getRect(find.byType(ActionSliderButton));
+          final pass = tester.getRect(find.byType(ActionButton));
           check(
             pass.left >= 0 &&
                 pass.top >= 0 &&

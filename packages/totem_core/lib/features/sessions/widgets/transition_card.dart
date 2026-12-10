@@ -2,7 +2,7 @@ import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_dock_surface.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
@@ -32,7 +32,7 @@ class _TransitionCardContainer extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
         child: Padding(
           padding: const EdgeInsetsDirectional.all(16),
-          // Hug content so the slider stays its own height instead of
+          // Hug content so the button stays its own height instead of
           // expanding to fill the viewport.
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -50,7 +50,7 @@ class _TransitionCardContainer extends StatelessWidget {
 /// chrome above the action bar as a glass pill sharing the action bar's
 /// styling, on every viewport.
 ///
-/// Phones keep the 48dp Material touch minimum for the slider (matching the
+/// Phones keep the 48dp Material touch minimum for the button (matching the
 /// action bar's phone metrics, TOT-1398); larger viewports match the action
 /// bar's 44dp comfortable buttons.
 double _dockedActionHeight(BuildContext context) {
@@ -71,7 +71,7 @@ const _dockedTextInset = 20.0;
 /// Pill width below which the action drops under the instruction.
 ///
 /// Small viewports switch at 500, where the Pass instruction still gets two
-/// readable lines beside a 240dp slider.
+/// readable lines beside a 240dp button.
 ///
 /// Medium viewports stay at 400 so they keep the desktop row: the speaking
 /// screen pads 60dp per side, so a 601dp window leaves only a ~421dp pill.
@@ -107,7 +107,7 @@ class _DockedTransitionCardContainer extends StatelessWidget {
   final double actionHeight;
 
   /// Width bounds for [action] when it sits beside the instruction; the
-  /// touch slider needs a finite max.
+  /// button needs a finite max.
   final BoxConstraints inlineActionConstraints;
 
   /// Lets the action share leftover width with the field instead of staying
@@ -319,20 +319,20 @@ class _GenericTransitionCard extends StatelessWidget {
     required this.actionText,
     required this.onActionPressed,
     required this.instructionTextClick,
-    required this.instructionTextSwipe,
+    required this.instructionTextTap,
     this.keyboardShortcutText,
     this.keepActionLoadingOnSuccess = false,
-    this.isSliderLoading,
+    this.isActionLoading,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
   });
 
   final String actionText;
   final OnActionPerformed? onActionPressed;
   final String instructionTextClick;
-  final String instructionTextSwipe;
+  final String instructionTextTap;
   final String? keyboardShortcutText;
   final bool keepActionLoadingOnSuccess;
-  final bool? isSliderLoading;
+  final bool? isActionLoading;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -343,18 +343,18 @@ class _GenericTransitionCard extends StatelessWidget {
       childBuilder: (context, hasMouseConnected) {
         final instruction = hasMouseConnected
             ? instructionTextClick
-            : instructionTextSwipe;
+            : instructionTextTap;
         return _DockedTransitionCardContainer(
           margin: margin,
           actionHeight: actionHeight,
           instruction: instruction,
           action: onActionPressed == null
               ? null
-              : ActionSliderButton(
+              : ActionButton(
                   text: actionText,
                   onActionCompleted: onActionPressed!,
                   keepLoadingOnSuccess: keepActionLoadingOnSuccess,
-                  isLoading: isSliderLoading,
+                  isLoading: isActionLoading,
                   height: actionHeight,
                   labelStyle: _dockedActionLabelStyle,
                 ),
@@ -368,7 +368,7 @@ class JoinTransitionCard extends StatelessWidget {
   const JoinTransitionCard({
     required this.onActionPressed,
     this.keepActionLoadingOnSuccess = false,
-    this.isSliderLoading,
+    this.isActionLoading,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
     this.enabled = true,
     this.note,
@@ -381,7 +381,7 @@ class JoinTransitionCard extends StatelessWidget {
 
   final OnActionPerformed onActionPressed;
   final bool keepActionLoadingOnSuccess;
-  final bool? isSliderLoading;
+  final bool? isActionLoading;
   final EdgeInsetsGeometry margin;
   final bool enabled;
   final String? note;
@@ -440,11 +440,11 @@ class JoinTransitionCard extends StatelessWidget {
                       style: SessionButtonStyle.outlined(),
                       child: const Text('Leave waiting room'),
                     )
-                  : ActionSliderButton(
+                  : ActionButton(
                       text: 'Join',
                       onActionCompleted: onActionPressed,
                       keepLoadingOnSuccess: keepActionLoadingOnSuccess,
-                      isLoading: isSliderLoading,
+                      isLoading: isActionLoading,
                       enabled: enabled,
                       height: SessionButtonStyle.heroHeight,
                     ),
@@ -461,7 +461,7 @@ class PassTransitionCard extends StatelessWidget {
     required this.onActionPressed,
     this.actionText = 'Pass',
     this.keepActionLoadingOnSuccess = false,
-    this.isSliderLoading,
+    this.isActionLoading,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
     super.key,
   });
@@ -469,7 +469,7 @@ class PassTransitionCard extends StatelessWidget {
   final OnActionPerformed onActionPressed;
   final String actionText;
   final bool keepActionLoadingOnSuccess;
-  final bool? isSliderLoading;
+  final bool? isActionLoading;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -479,13 +479,13 @@ class PassTransitionCard extends StatelessWidget {
       onActionPressed: onActionPressed,
       instructionTextClick:
           'When done, click to pass the Totem to the next person.',
-      instructionTextSwipe:
-          'When done, slide to pass the Totem to the next person.',
+      instructionTextTap:
+          'When done, tap to pass the Totem to the next person.',
       keyboardShortcutText: 'press space bar to pass',
       // Keep the control busy after a successful pass so it can't be
       // double-triggered while the room transitions.
       keepActionLoadingOnSuccess: true,
-      isSliderLoading: isSliderLoading,
+      isActionLoading: isActionLoading,
       margin: margin,
     );
   }
@@ -496,7 +496,7 @@ class ReceiveTransitionCard extends StatelessWidget {
     required this.onActionPressed,
     this.actionText = 'Receive',
     this.keepActionLoadingOnSuccess = false,
-    this.isSliderLoading,
+    this.isActionLoading,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
     super.key,
   });
@@ -504,7 +504,7 @@ class ReceiveTransitionCard extends StatelessWidget {
   final OnActionPerformed onActionPressed;
   final String actionText;
   final bool keepActionLoadingOnSuccess;
-  final bool? isSliderLoading;
+  final bool? isActionLoading;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -513,10 +513,10 @@ class ReceiveTransitionCard extends StatelessWidget {
       actionText: actionText,
       onActionPressed: onActionPressed,
       instructionTextClick: 'The Totem is being passed to you.',
-      instructionTextSwipe: 'The Totem is being passed to you.',
+      instructionTextTap: 'The Totem is being passed to you.',
       keyboardShortcutText: 'press space bar to receive',
       keepActionLoadingOnSuccess: keepActionLoadingOnSuccess,
-      isSliderLoading: isSliderLoading,
+      isActionLoading: isActionLoading,
       margin: margin,
     );
   }
@@ -527,7 +527,7 @@ class StartTransitionCard extends StatelessWidget {
     required this.onActionPressed,
     this.actionText = 'Start session',
     this.keepActionLoadingOnSuccess = false,
-    this.isSliderLoading,
+    this.isActionLoading,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
     super.key,
   });
@@ -535,7 +535,7 @@ class StartTransitionCard extends StatelessWidget {
   final OnActionPerformed onActionPressed;
   final String actionText;
   final bool keepActionLoadingOnSuccess;
-  final bool? isSliderLoading;
+  final bool? isActionLoading;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -545,11 +545,11 @@ class StartTransitionCard extends StatelessWidget {
       onActionPressed: onActionPressed,
       instructionTextClick:
           'Bring participants out of the waiting room and begin the conversation.',
-      instructionTextSwipe:
+      instructionTextTap:
           'Bring participants out of the waiting room and begin the conversation.',
       keyboardShortcutText: 'press space bar to start',
       keepActionLoadingOnSuccess: keepActionLoadingOnSuccess,
-      isSliderLoading: isSliderLoading,
+      isActionLoading: isActionLoading,
       margin: margin,
     );
   }
@@ -570,7 +570,7 @@ class WaitingReceiveTransitionCard extends StatelessWidget {
       actionText: '',
       onActionPressed: null,
       instructionTextClick: message,
-      instructionTextSwipe: message,
+      instructionTextTap: message,
       keyboardShortcutText: null,
       margin: margin,
     );
@@ -699,7 +699,7 @@ class _PromptTransitionCardState extends State<PromptTransitionCard> {
           field: promptField,
           inlineActionConstraints: const BoxConstraints(minWidth: 200),
           flexibleInlineAction: true,
-          action: ActionSliderButton(
+          action: ActionButton(
             text: widget.actionText,
             height: actionHeight,
             onActionCompleted: onPromptAction,

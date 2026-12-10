@@ -34,7 +34,7 @@ import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 import 'package:totem_core/features/sessions/widgets/session_waiting_view.dart';
@@ -451,7 +451,7 @@ void main() {
       await pumpScreen(tester, failingJoin: true);
 
       await tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted();
       await tester.pump();
       await tester.pump();
@@ -459,9 +459,7 @@ void main() {
       check(find.textContaining(note).evaluate()).length.equals(1);
       check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
       check(
-        tester
-            .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-            .enabled,
+        tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
       ).isTrue();
     });
   }
@@ -501,9 +499,7 @@ void main() {
     check(tester.widgetList(find.byType(PreJoinView))).length.equals(1);
     check(tester.widgetList(find.byType(CircularProgressIndicator))).isEmpty();
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isFalse();
     check(
       tester
@@ -632,9 +628,7 @@ void main() {
     check(find.byType(PreJoinView).evaluate()).isNotEmpty();
     check(find.text('Join opens at 12:01 PM.').evaluate()).isNotEmpty();
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isFalse();
 
     now = now.add(const Duration(minutes: 1));
@@ -645,9 +639,7 @@ void main() {
     check(find.text('Join opens at 12:01 PM.').evaluate()).isEmpty();
     check(find.byType(PreJoinView).evaluate()).isNotEmpty();
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isTrue();
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -671,15 +663,13 @@ void main() {
     );
 
     check(
-      tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-          .enabled,
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
     ).isTrue();
     check(find.byType(SessionWaitingView).evaluate()).isEmpty();
     check(tokenRequests).equals(0);
     unawaited(
       tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted(),
     );
     await tester.pump();
@@ -756,7 +746,7 @@ void main() {
     ).isNotEmpty();
     check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
     check(tester.widgetList(find.text('Leave waiting room'))).length.equals(1);
-    check(tester.widgetList(find.byType(ActionSliderButton))).isEmpty();
+    check(tester.widgetList(find.byType(ActionButton))).isEmpty();
   });
 
   const reassurance =
@@ -1025,10 +1015,10 @@ void main() {
 
       check(find.byType(PreJoinView).evaluate()).isNotEmpty();
       check(find.byType(LocalParticipantCard).evaluate()).isNotEmpty();
-      check(find.byType(ActionSliderButton).evaluate()).isNotEmpty();
+      check(find.byType(ActionButton).evaluate()).isNotEmpty();
       check(tester.takeException()).isNull();
       await tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted();
       await tester.pump();
       check(find.textContaining("We couldn't join").evaluate()).isNotEmpty();
@@ -1068,7 +1058,7 @@ void main() {
     check(factory.audioTracks).length.equals(1);
 
     final joining = tester
-        .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+        .widget<ActionButton>(find.byType(ActionButton))
         .onActionCompleted();
     await tester.pump();
     check(tokenRequests).equals(1);
@@ -1127,9 +1117,8 @@ void main() {
   );
 
   group('media access', () {
-    bool joinEnabled(WidgetTester tester) => tester
-        .widget<ActionSliderButton>(find.byType(ActionSliderButton))
-        .enabled;
+    bool joinEnabled(WidgetTester tester) =>
+        tester.widget<ActionButton>(find.byType(ActionButton)).enabled;
 
     Future<void> settle(WidgetTester tester) async {
       for (var i = 0; i < 5; i++) {
@@ -1461,9 +1450,7 @@ void main() {
 
     check(tokenRequests).equals(0);
     check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-    final join = tester.widget<ActionSliderButton>(
-      find.byType(ActionSliderButton),
-    );
+    final join = tester.widget<ActionButton>(find.byType(ActionButton));
     await join.onActionCompleted();
     await tester.pump();
     await tester.pump();
@@ -1471,9 +1458,7 @@ void main() {
     check(tokenRequests).equals(1);
     check(find.textContaining("We couldn't join").evaluate()).length.equals(1);
     check(find.textContaining(sensitiveDetail).evaluate()).isEmpty();
-    final retry = tester.widget<ActionSliderButton>(
-      find.byType(ActionSliderButton),
-    );
+    final retry = tester.widget<ActionButton>(find.byType(ActionButton));
     check(retry.enabled).isTrue();
     await retry.onActionCompleted();
     await tester.pump();
@@ -1511,7 +1496,7 @@ void main() {
 
     unawaited(
       tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted(),
     );
     await tester.pump();
@@ -1530,7 +1515,7 @@ void main() {
 
     unawaited(
       tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted(),
     );
     await tester.pump();
@@ -1559,7 +1544,7 @@ void main() {
 
     unawaited(
       tester
-          .widget<ActionSliderButton>(find.byType(ActionSliderButton))
+          .widget<ActionButton>(find.byType(ActionButton))
           .onActionCompleted(),
     );
     await tester.pump();

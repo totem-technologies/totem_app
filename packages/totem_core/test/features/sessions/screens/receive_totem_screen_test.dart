@@ -20,7 +20,7 @@ import 'package:totem_core/features/sessions/providers/session_cues_provider.dar
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/receive_totem_screen.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
@@ -37,11 +37,11 @@ import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 
 class _TestSessionCuesService extends SessionCuesService {
-  int swipePulseCount = 0;
+  int actionPulseCount = 0;
 
   @override
-  Future<void> pulseSwipeCompletion() async {
-    swipePulseCount += 1;
+  Future<void> pulseActionCompletion() async {
+    actionPulseCount += 1;
   }
 
   @override
@@ -335,21 +335,19 @@ void main() {
         await pumpReceiveTotem(tester, roundMessage: prompt);
 
         check(tester.takeException()).isNull();
-        final slider = tester.getRect(find.byType(ActionSlider));
-        check(slider.left).isGreaterOrEqual(0);
-        check(slider.top).isGreaterOrEqual(0);
-        check(slider.right).isLessOrEqual(size.width);
-        check(slider.bottom).isLessOrEqual(size.height);
+        final button = tester.getRect(find.byType(ActionButton));
+        check(button.left).isGreaterOrEqual(0);
+        check(button.top).isGreaterOrEqual(0);
+        check(button.right).isLessOrEqual(size.width);
+        check(button.bottom).isLessOrEqual(size.height);
         check(
-          slider.overlaps(tester.getRect(find.byType(SessionActionBar))),
+          button.overlaps(tester.getRect(find.byType(SessionActionBar))),
         ).isFalse();
-        check(
-          find.byKey(ActionSlider.thumbKey).hitTestable().evaluate(),
-        ).isNotEmpty();
+        check(find.byType(ActionButton).hitTestable().evaluate()).isNotEmpty();
       });
     }
 
-    testWidgets('accepts the totem when the receive slider is swiped', (
+    testWidgets('accepts the totem when the receive button is tapped', (
       tester,
     ) async {
       tester.view
@@ -360,15 +358,12 @@ void main() {
 
       await pumpReceiveTotem(tester, feedbackService: feedbackService);
 
-      await tester.drag(
-        find.byKey(ActionSlider.thumbKey),
-        const Offset(400, 0),
-      );
+      await tester.tap(find.byType(ActionButton));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       verify(() => keeper.acceptTotem()).called(1);
-      check(feedbackService.swipePulseCount).equals(1);
+      check(feedbackService.actionPulseCount).equals(1);
     });
 
     testWidgets('shows the local participant card', (tester) async {
@@ -379,7 +374,7 @@ void main() {
     });
 
     testWidgets(
-      'a failed receive swipe shows a room banner without a success pulse and allows retry',
+      'a failed receive tap shows a room banner without a success pulse and allows retry',
       (tester) async {
         var callCount = 0;
         when(() => keeper.acceptTotem()).thenAnswer((_) async {
@@ -389,10 +384,7 @@ void main() {
         final feedbackService = _TestSessionCuesService();
         await pumpReceiveTotem(tester, feedbackService: feedbackService);
 
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         check(callCount).equals(1);
@@ -402,21 +394,15 @@ void main() {
               .text('We were unable to accept the totem. Please try again.')
               .evaluate(),
         ).isNotEmpty();
-        check(feedbackService.swipePulseCount).equals(0);
+        check(feedbackService.actionPulseCount).equals(0);
 
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
         check(callCount).equals(2);
-        check(feedbackService.swipePulseCount).equals(1);
+        check(feedbackService.actionPulseCount).equals(1);
         // The successful attempt stays busy until authoritative turn state changes.
-        await tester.drag(
-          find.byKey(ActionSlider.thumbKey),
-          const Offset(800, 0),
-        );
+        await tester.tap(find.byType(ActionButton));
         await tester.pump();
         check(callCount).equals(2);
         await tester.pumpWidget(const SizedBox.shrink());

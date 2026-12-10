@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/features/sessions/widgets/action_slider_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/transition_card.dart';
 
 void main() {
@@ -50,9 +50,8 @@ void main() {
     );
   }
 
-  Future<void> swipeAction(WidgetTester tester) async {
-    final action = find.byKey(ActionSlider.thumbKey);
-    await tester.drag(action, const Offset(600, 0));
+  Future<void> tapAction(WidgetTester tester) async {
+    await tester.tap(find.byType(ActionButton));
     await tester.pump();
   }
 
@@ -70,11 +69,69 @@ void main() {
   });
   final desktop = TargetPlatformVariant.only(TargetPlatform.macOS);
 
-  cardTest('touch actions join, pass, receive, and start exactly once', (
+  cardTest('touch join button joins exactly once on tap', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    await tester.tap(find.text('Join'));
+    await tester.pump();
+    check(actions).equals(1);
+  }, variant: phones);
+
+  cardTest('join button joins on space bar', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    check(actions).equals(1);
+  }, variant: TargetPlatformVariant.all());
+
+  cardTest('disabled join button is dimmed and ignores taps', (tester) async {
+    var actions = 0;
+    await pumpCard(
+      tester,
+      JoinTransitionCard(
+        enabled: false,
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+    final opacities = tester
+        .widgetList<Opacity>(
+          find.descendant(
+            of: find.byType(ActionButton),
+            matching: find.byType(Opacity),
+          ),
+        )
+        .map((o) => o.opacity)
+        .toList();
+    check(opacities).contains(0.5);
+    await tester.tap(find.text('Join'));
+    await tester.pump();
+    check(actions).equals(0);
+  }, variant: phones);
+
+  cardTest('touch actions pass, receive, and start exactly once on tap', (
     tester,
   ) async {
     final cards = <Widget Function(AsyncValueGetter<bool>)>[
-      (action) => JoinTransitionCard(onActionPressed: action),
       (action) => PassTransitionCard(onActionPressed: action),
       (action) => ReceiveTransitionCard(onActionPressed: action),
       (action) => StartTransitionCard(onActionPressed: action),
@@ -88,7 +145,7 @@ void main() {
           return true;
         }),
       );
-      await swipeAction(tester);
+      await tapAction(tester);
       check(actions).equals(1);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -231,15 +288,15 @@ void main() {
       final instruction = find.text(
         scenario.receive
             ? 'The Totem is being passed to you.'
-            : 'When done, slide to pass the Totem to the next person.',
+            : 'When done, tap to pass the Totem to the next person.',
       );
-      final action = find.byType(ActionSlider);
+      final action = find.byType(ActionButton);
       checkFits(tester, instruction, scenario.size);
       checkFits(tester, action, scenario.size);
       check(
         tester.getRect(instruction).overlaps(tester.getRect(action)),
       ).isFalse();
-      await swipeAction(tester);
+      await tapAction(tester);
       check(performed).equals(1);
       check(tester.takeException()).isNull();
     }, variant: phones);
@@ -312,7 +369,7 @@ void main() {
         ),
       );
       final field = find.byType(TextField);
-      final action = find.byType(ActionSlider);
+      final action = find.byType(ActionButton);
       checkFits(tester, field, const Size(360, 740));
       checkFits(tester, action, const Size(360, 740));
       check(tester.getRect(field).overlaps(tester.getRect(action))).isFalse();
@@ -322,7 +379,7 @@ void main() {
       await tester.tap(find.byTooltip('Manage discussion prompts'));
       await tester.pump();
       check(managed).equals(1);
-      await swipeAction(tester);
+      await tapAction(tester);
       check(submissions).deepEquals([
         (
           customPrompt: scenario.expected,
