@@ -219,6 +219,43 @@ class MoreOptions extends ConsumerWidget {
                       .setEnabled(!isAdmissionEnabled);
                 },
               ),
+              if (state.roomState.status == mobile_api.RoomStatus.active)
+                Builder(
+                  builder: (context) {
+                    final next = state.roomState
+                        .nextParticipantForcePassIdentity(
+                          participants: participants,
+                        );
+                    final nextParticipantName = next != null
+                        ? participants
+                              .firstWhereOrNull((p) => p.identity == next)
+                              ?.name
+                        : null;
+                    return MoreOptionsTile<void>(
+                      title:
+                          'Force pass to ${nextParticipantName ?? 'the next'}',
+                      icon: TotemIcons.passToNext,
+                      type: MoreOptionsTileType.destructive,
+                      onTap:
+                          state.roomState.turnState != mobile_api.TurnState.idle
+                          ? () {
+                              Navigator.of(context).pop();
+                              final sessionState = ref.read(
+                                currentSessionStateProvider,
+                              );
+                              if (sessionState != null) {
+                                onForcePass(
+                                  context,
+                                  nextParticipantName,
+                                  currentSession,
+                                  sessionState,
+                                );
+                              }
+                            }
+                          : null,
+                    );
+                  },
+                ),
               MoreOptionsTile<void>(
                 title: 'Mute everyone',
                 icon: TotemIcons.microphoneOff,
@@ -263,43 +300,6 @@ class MoreOptions extends ConsumerWidget {
                   }
                 },
               ),
-              if (state.roomState.status == mobile_api.RoomStatus.active)
-                Builder(
-                  builder: (context) {
-                    final next = state.roomState
-                        .nextParticipantForcePassIdentity(
-                          participants: participants,
-                        );
-                    final nextParticipantName = next != null
-                        ? participants
-                              .firstWhereOrNull((p) => p.identity == next)
-                              ?.name
-                        : null;
-                    return MoreOptionsTile<void>(
-                      title:
-                          'Force pass to ${nextParticipantName ?? 'the next'}',
-                      icon: TotemIcons.passToNext,
-                      type: MoreOptionsTileType.destructive,
-                      onTap:
-                          state.roomState.turnState != mobile_api.TurnState.idle
-                          ? () {
-                              Navigator.of(context).pop();
-                              final sessionState = ref.read(
-                                currentSessionStateProvider,
-                              );
-                              if (sessionState != null) {
-                                onForcePass(
-                                  context,
-                                  nextParticipantName,
-                                  currentSession,
-                                  sessionState,
-                                );
-                              }
-                            }
-                          : null,
-                    );
-                  },
-                ),
               if (state.roomState.status != mobile_api.RoomStatus.waitingRoom &&
                   state.roomState.status != mobile_api.RoomStatus.ended)
                 MoreOptionsTile<void>(
