@@ -550,24 +550,28 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
   bool _continuationPending = false;
   Animation<double>? _routeAnimation;
   AnimationStatusListener? _routeAnimationListener;
+  SessionDetailSchema? _syncedSession;
   String? _syncedSessionSlug;
-  bool? _syncedAttending;
   DateTime? _syncedStart;
   String _currentTimeago = '';
   Timer? _timer;
 
-  void _syncFromSession(SessionDetailSchema session) {
+  void _syncFromSession(SessionDetailSchema session, UserSchema? user) {
     final sessionChanged = _syncedSessionSlug != session.slug;
-    final attendanceChanged = _syncedAttending != session.attending;
+    final sessionDataChanged = _syncedSession != session;
     final startChanged = _syncedStart != session.start;
-    if (!sessionChanged && !attendanceChanged && !startChanged) return;
+    if (!sessionDataChanged) return;
 
+    _syncedSession = session;
     _syncedSessionSlug = session.slug;
-    _syncedAttending = session.attending;
     _syncedStart = session.start;
     _attending = session.attending;
     if (sessionChanged) _joined = false;
 
+    if (sessionChanged ||
+        _computeState(session, user) == SpaceJoinCardState.joinable) {
+      _continuationIneligible = false;
+    }
     if (!sessionChanged && !startChanged) return;
     _currentTimeago = timeago.format(session.start, allowFromNow: true);
     _timer?.cancel();
@@ -636,12 +640,10 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
         currentSession.meetingProvider != MeetingProviderEnum.livekit) {
       return;
     }
-    _syncFromSession(currentSession);
-    if (_computeState(currentSession, ref.read(authControllerProvider).user) !=
-        SpaceJoinCardState.joinable) {
-      if (!_continuationIneligible) {
-        setState(() => _continuationIneligible = true);
-      }
+    final user = ref.read(authControllerProvider).user;
+    _syncFromSession(currentSession, user);
+    if (_computeState(currentSession, user) != SpaceJoinCardState.joinable) {
+      setState(() => _continuationIneligible = true);
       return;
     }
     _joinLivekit(currentSession);
@@ -687,7 +689,7 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
     );
 
     widget.sessionAsync?.whenData((session) {
-      _syncFromSession(session);
+      _syncFromSession(session, user);
       if (widget.continueToPrejoin && !_continuationAttempted) {
         _schedulePrejoinContinuation(session);
       }

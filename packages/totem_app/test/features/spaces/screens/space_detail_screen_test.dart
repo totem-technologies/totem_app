@@ -274,7 +274,7 @@ void main() {
   });
 
   testWidgets(
-    'rejoin does not retry after refreshed session becomes joinable',
+    'rejoin clears unavailable message after session becomes joinable without retrying',
     (tester) async {
       final space = _space('rejoin-space', 'Rejoin Space');
       var currentSession = _session(
@@ -321,6 +321,17 @@ void main() {
 
       currentSession = _session(
         slug: 'rejoin-session',
+        title: 'Refreshed but still unavailable',
+        space: space,
+        attending: true,
+        start: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      container.invalidate(sessionProvider(currentSession.slug));
+      await tester.pumpAndSettle();
+      check(unavailableMessage.evaluate()).length.equals(1);
+
+      currentSession = _session(
+        slug: 'rejoin-session',
         title: 'Rejoin Session',
         space: space,
         attending: true,
@@ -332,7 +343,7 @@ void main() {
 
       check(find.text('Prejoin ${currentSession.slug}').evaluate()).isEmpty();
       check(find.text('Rejoin Space').evaluate()).isNotEmpty();
-      check(unavailableMessage.evaluate()).length.equals(1);
+      check(unavailableMessage.evaluate()).isEmpty();
     },
   );
 

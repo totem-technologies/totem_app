@@ -581,7 +581,7 @@ void main() {
           recommended: const [],
         );
 
-        final actionButton = tester.getRect(find.byType(TextButton).first);
+        final actionButton = tester.getRect(find.byType(OutlinedButton).first);
         check((actionButton.center.dx - 500).abs() < 1).isTrue();
       });
 
@@ -602,8 +602,10 @@ void main() {
           await tester.tap(rejoin);
           await tester.pump();
 
-          TextButton button() => tester.widget<TextButton>(
-            find.ancestor(of: rejoin, matching: find.byType(TextButton)).first,
+          ElevatedButton button() => tester.widget<ElevatedButton>(
+            find
+                .ancestor(of: rejoin, matching: find.byType(ElevatedButton))
+                .first,
           );
 
           check(button().onPressed).isNull();
@@ -635,9 +637,12 @@ void main() {
           await tester.pump();
           check(
             tester
-                .widget<TextButton>(
+                .widget<ElevatedButton>(
                   find
-                      .ancestor(of: rejoin, matching: find.byType(TextButton))
+                      .ancestor(
+                        of: rejoin,
+                        matching: find.byType(ElevatedButton),
+                      )
                       .first,
                 )
                 .onPressed,
@@ -646,8 +651,10 @@ void main() {
           await tester.pump();
           await tester.pump();
 
-          final button = tester.widget<TextButton>(
-            find.ancestor(of: rejoin, matching: find.byType(TextButton)).first,
+          final button = tester.widget<ElevatedButton>(
+            find
+                .ancestor(of: rejoin, matching: find.byType(ElevatedButton))
+                .first,
           );
           check(button.onPressed).isNotNull();
         },
@@ -710,9 +717,12 @@ void main() {
             ).deepEquals([('test-space', 'ended-session', true)]);
             check(
               tester
-                  .widget<TextButton>(
+                  .widget<ElevatedButton>(
                     find
-                        .ancestor(of: rejoin, matching: find.byType(TextButton))
+                        .ancestor(
+                          of: rejoin,
+                          matching: find.byType(ElevatedButton),
+                        )
                         .first,
                   )
                   .onPressed,

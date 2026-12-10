@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,7 +15,6 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/logger.dart';
@@ -207,6 +207,9 @@ class AppTotemRouter extends TotemRouter {
   bool _sessionNotificationRequiresConfirmation = false;
   bool _sessionNotificationConfirmationPending = false;
   int _sessionNotificationGeneration = 0;
+  int _routeGeneration = 0;
+  Uri? _observedRouteUri;
+  List<Object?> _observedRoutePageKeys = const [];
   GoRouterRefreshStream? _refreshStream;
 
   final shellNavigatorKey = GlobalKey<StatefulNavigationShellState>();
@@ -278,15 +281,16 @@ class AppTotemRouter extends TotemRouter {
     String spaceSlug,
     String sessionSlug,
   ) async {
-    final container = ProviderScope.containerOf(context);
-    final session = container.read(currentSessionProvider);
-    final mediaProvider = preJoinMediaControllerProvider(sessionSlug);
-    final media = container.read(mediaProvider.exists)
-        ? container.read(mediaProvider.notifier)
-        : null;
+    final router = _router;
+    if (router == null) return;
+    final routeGeneration = _routeGeneration;
+    final session = ProviderScope.containerOf(
+      context,
+    ).read(currentSessionProvider);
     if (session != null) await session.leave();
-    await media?.releaseForTerminalOutcome();
-    if (!context.mounted) return;
+    if (!context.mounted || _routeGeneration != routeGeneration) {
+      return;
+    }
     context.pushReplacement(
       RouteNames.spaceSession(spaceSlug, sessionSlug),
       extra: true,
@@ -303,6 +307,8 @@ class AppTotemRouter extends TotemRouter {
     _sessionNotificationRequiresConfirmation = false;
     _sessionNotificationConfirmationPending = false;
     _sessionNotificationGeneration++;
+    _observedRouteUri = null;
+    _observedRoutePageKeys = const [];
   }
 
   @override
@@ -420,12 +426,22 @@ class AppTotemRouter extends TotemRouter {
 
   void _onRouteChanged() {
     final router = _router;
-    final location = _deferredNotificationLocation;
-    if (router == null ||
-        location == null ||
-        router.routerDelegate.currentConfiguration.isEmpty) {
+    if (router == null || router.routerDelegate.currentConfiguration.isEmpty) {
       return;
     }
+    final configuration = router.routerDelegate.currentConfiguration;
+    final pageKeys = configuration.matches
+        .map((match) => match.pageKey)
+        .toList();
+    if (_observedRouteUri != null &&
+        (_observedRouteUri != router.state.uri ||
+            !foundation.listEquals(_observedRoutePageKeys, pageKeys))) {
+      _routeGeneration++;
+    }
+    _observedRouteUri = router.state.uri;
+    _observedRoutePageKeys = pageKeys;
+    final location = _deferredNotificationLocation;
+    if (location == null) return;
     if (_sessionNotificationRequiresConfirmation ||
         _sessionNotificationConfirmationPending ||
         _hasActiveSessionPanels) {

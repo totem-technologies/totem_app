@@ -24,6 +24,7 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/circle_icon_button.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
+import 'package:totem_core/shared/widgets/session_button_style.dart';
 import 'package:totem_core/shared/widgets/space_card.dart';
 import 'package:totem_core/shared/widgets/user_feedback.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
@@ -1203,7 +1204,7 @@ class _ActionButtons extends StatelessWidget {
   final _DisconnectedAction action;
   final VoidCallback? onPressed;
   final VoidCallback onGoHome;
-  static const double _horizontalPadding = 58;
+  static const double _horizontalPadding = 16;
   static const double _spacing = 8;
 
   /// Estimated height of the button laid out in [maxWidth].
@@ -1224,30 +1225,34 @@ class _ActionButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget button(_DisconnectedAction action, VoidCallback? callback) =>
-        TextButton(
-          style: TextButton.styleFrom(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: _horizontalPadding,
+    Widget button(
+      _DisconnectedAction action,
+      VoidCallback? callback, {
+      required bool primary,
+    }) => primary
+        ? ElevatedButton(
+            style: SessionButtonStyle.filled(),
+            onPressed: callback,
+            child: Text(action.label),
+          )
+        : OutlinedButton(
+            style: SessionButtonStyle.outlined(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: Colors.white),
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(26),
-            ),
-            foregroundColor: Colors.white,
-          ),
-          onPressed: callback,
-          child: Text(action.label, style: const TextStyle(fontFeatures: [])),
-        );
+            onPressed: callback,
+            child: Text(action.label),
+          );
 
     if (action == _DisconnectedAction.upcomingSessions) {
-      return button(action, onPressed);
+      return button(action, onPressed, primary: false);
     }
     return Column(
       mainAxisSize: MainAxisSize.min,
       spacing: _spacing,
       children: [
-        button(action, onPressed),
-        button(_DisconnectedAction.upcomingSessions, onGoHome),
+        button(action, onPressed, primary: true),
+        button(_DisconnectedAction.upcomingSessions, onGoHome, primary: false),
       ],
     );
   }

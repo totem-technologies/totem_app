@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pinput/pinput.dart';
@@ -18,8 +19,6 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 
-import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
-import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
@@ -79,22 +78,6 @@ class _FakeMobileAuthController extends MobileAuthController {
         user: _testUser(slug: 'user', name: 'Alex'),
       ),
     );
-  }
-}
-
-class _FakePreJoinMediaController extends PreJoinMediaController {
-  _FakePreJoinMediaController(this.releaseCompletion);
-
-  final Completer<void> releaseCompletion;
-  final releaseStarted = Completer<void>();
-
-  @override
-  PreJoinMediaState build(String sessionSlug) => const PreJoinMediaState();
-
-  @override
-  Future<void> releaseForTerminalOutcome() {
-    if (!releaseStarted.isCompleted) releaseStarted.complete();
-    return releaseCompletion.future;
   }
 }
 
@@ -219,9 +202,9 @@ Future<GoRouter> _pumpRouter(
 
   final testRouter = router!;
   addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
     testRouter.dispose();
     routerOwner.dispose();
-    await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await tester.pump();
     PaintingBinding.instance.imageCache
@@ -551,6 +534,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'rejoin does not override navigation while leaving',
+    (tester) async {
+      final leaveCompletion = Completer<void>();
+      final activeSession = _FakeSessionController(leaveCompletion);
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        currentSession: activeSession,
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final context = tester.element(find.byType(Scaffold).first);
+      final navigation = owner.toSpaceSessionForRejoin(
+        context,
+        'garden',
+        'gathering',
+      );
+      await activeSession.leaveStarted.future;
+
+      final initialLocation = router.state.uri.toString();
+      router.go(RouteNames.blog);
+      await tester.pump();
+      router.go(initialLocation);
+      await tester.pump();
+      leaveCompletion.complete();
+      await navigation;
+
+      check(router.state.uri.toString()).equals(initialLocation);
+    },
+    experimentalLeakTesting: LeakTesting.settings.withIgnored(
+      classes: <String>['HeroController'],
+    ),
+  );
+
   testWidgets('rejoin propagates leave failure without navigating', (
     tester,
   ) async {
@@ -611,48 +631,6 @@ void main() {
       check(router.state.uri.path).equals(initialPath);
     },
   );
-
-  testWidgets('rejoin waits for preview release before navigating', (
-    tester,
-  ) async {
-    const sessionSlug = 'gathering';
-    final releaseCompletion = Completer<void>();
-    final preview = _FakePreJoinMediaController(releaseCompletion);
-    final router = await _pumpRouter(
-      tester,
-      authState: AuthState.authenticated(
-        user: _testUser(slug: 'user', name: 'Alex'),
-      ),
-      hasSeenWelcome: true,
-      extraOverrides: [
-        ..._notificationRouteOverrides(),
-        preJoinMediaControllerProvider(sessionSlug).overrideWith(() => preview),
-      ],
-    );
-    final owner = TotemRouter.instance as AppTotemRouter;
-    final context = tester.element(find.byType(Scaffold).first);
-    final container = ProviderScope.containerOf(context);
-    container.read(preJoinMediaControllerProvider(sessionSlug).notifier);
-    final initialPath = router.state.uri.path;
-
-    final navigation = owner.toSpaceSessionForRejoin(
-      context,
-      'garden',
-      sessionSlug,
-    );
-    await preview.releaseStarted.future;
-    await tester.pump();
-
-    check(router.state.uri.path).equals(initialPath);
-
-    releaseCompletion.complete();
-    await navigation;
-    await tester.pump();
-
-    check(
-      router.state.uri.path,
-    ).equals(RouteNames.spaceSession('garden', sessionSlug));
-  });
 
   testWidgets('rejoin opens the session screen in prejoin mode', (
     tester,
