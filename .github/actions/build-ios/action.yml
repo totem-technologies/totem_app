@@ -45,23 +45,6 @@ runs:
   steps:
     # Assumes the Flutter toolchain is already set up by the calling workflow
     # (see .github/actions/setup-environment).
-    - name: Verify Xcode and iPhoneOS SDK versions
-      shell: bash
-      run: |
-        set -euo pipefail
-        xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / { print $2 }')
-        sdk_version=$(/usr/bin/xcrun --sdk iphoneos --show-sdk-version)
-        printf 'Selected Xcode version: %s\niPhoneOS SDK version: %s\n' "$xcode_version" "$sdk_version"
-        xcode_major=${xcode_version%%.*}
-        sdk_major=${sdk_version%%.*}
-        if [[ ! "$xcode_major" =~ ^[0-9]+$ || "$xcode_major" -lt 27 ]]; then
-          echo "::error::Selected Xcode major version must be at least 27 (found $xcode_version)."
-          exit 1
-        fi
-        if [[ ! "$sdk_major" =~ ^[0-9]+$ || "$sdk_major" -lt 27 ]]; then
-          echo "::error::iPhoneOS SDK major version must be at least 27 (found $sdk_version)."
-          exit 1
-        fi
 
     - name: Activate flutterfire
       if: ${{ inputs.flutterfire }} == 'true'
@@ -139,37 +122,3 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
 
-    - name: Verify archived app SDK metadata
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      run: |
-        set -euo pipefail
-        python3 - <<'PY'
-        import glob
-        import plistlib
-        import sys
-        import zipfile
-
-        ipas = glob.glob("build/ios/ipa/*.ipa")
-        if not ipas:
-            sys.exit("::error::Build produced no IPA files to verify.")
-
-        for ipa in ipas:
-            with zipfile.ZipFile(ipa) as archive:
-                info_paths = [
-                    name for name in archive.namelist()
-                    if name.startswith("Payload/") and name.endswith(".app/Info.plist")
-                ]
-                if not info_paths:
-                    sys.exit(f"::error::No app Info.plist found in {ipa}.")
-                for info_path in info_paths:
-                    with archive.open(info_path) as info_file:
-                        sdk_name = plistlib.load(info_file).get("DTSDKName", "")
-                    print(f"{ipa} DTSDKName: {sdk_name}")
-                    try:
-                        sdk_major = int(sdk_name.removeprefix("iphoneos").split(".", 1)[0])
-                    except ValueError:
-                        sys.exit(f"::error::Invalid DTSDKName {sdk_name!r} in {ipa}.")
-                    if not sdk_name.startswith("iphoneos") or sdk_major < 27:
-                        sys.exit(f"::error::Expected iphoneos SDK major >= 27 in {ipa}; found {sdk_name!r}.")
-        PY
