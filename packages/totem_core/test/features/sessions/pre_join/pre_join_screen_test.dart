@@ -90,6 +90,13 @@ class _TrackFactory extends PreJoinPreviewTrackFactory {
   }
 }
 
+void _checkTracksReleased(_TrackFactory factory) {
+  verify(factory.videoTracks.single.stop).called(1);
+  verify(factory.videoTracks.single.dispose).called(1);
+  verify(factory.audioTracks.single.stop).called(1);
+  verify(factory.audioTracks.single.dispose).called(1);
+}
+
 class _DelayedTrackFactory extends _TrackFactory {
   final cameraGate = Completer<void>();
 
@@ -612,10 +619,7 @@ void main() {
     check(
       tester.widgetList(find.byType(SessionDisconnectedScreen)),
     ).length.equals(1);
-    verify(factory.videoTracks.single.stop).called(1);
-    verify(factory.videoTracks.single.dispose).called(1);
-    verify(factory.audioTracks.single.stop).called(1);
-    verify(factory.audioTracks.single.dispose).called(1);
+    _checkTracksReleased(factory);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

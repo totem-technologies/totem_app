@@ -459,6 +459,52 @@ void main() {
         ),
       );
 
+      testWidgets(
+        'preserves participant video elements across viewport changes',
+        (tester) async {
+          final state = _buildState(
+            status: RoomStatus.active,
+            keeper: 'keeper-1',
+            currentSpeaker: 'keeper-1',
+            participants: [
+              _mockRemote('user-1', 'User One'),
+              _mockRemote('user-2', 'User Two'),
+              _mockRemote('keeper-1', 'Keeper'),
+            ],
+          );
+          await pumpListeningTurn(
+            tester,
+            sessionState: state,
+            viewportSize: const Size(1600, 900),
+          );
+
+          Element videoElement(String identity) => find
+              .byType(ParticipantVideo)
+              .evaluate()
+              .singleWhere(
+                (element) =>
+                    (element.widget as ParticipantVideo).participant.identity ==
+                    identity,
+              );
+
+          final initial = {
+            for (final identity in ['user-1', 'user-2'])
+              identity: videoElement(identity),
+          };
+
+          for (final size in [const Size(390, 844), const Size(1600, 900)]) {
+            tester.view.physicalSize = size;
+            await tester.pump();
+            for (final entry in initial.entries) {
+              check(videoElement(entry.key)).identicalTo(entry.value);
+            }
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        },
+      );
+
       testWidgets('waiting applicants stay out of the Keeper grid', (
         tester,
       ) async {

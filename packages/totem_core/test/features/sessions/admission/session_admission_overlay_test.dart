@@ -378,7 +378,6 @@ void main() {
 
   Future<(_AdmissionHarness, ProviderContainer, SessionAdmissionService)>
   removalSession(_AdmissionPreferences preferences) async {
-    setupAppConfig();
     preferences.values.putIfAbsent(
       removalRosterKey,
       () => jsonEncode({
@@ -1445,7 +1444,6 @@ void main() {
   testWidgets(
     'Keeper reconciles an unknown removal through verified recovery without resending it',
     (tester) async {
-      setupAppConfig();
       final preferences = _AdmissionPreferences();
       await seedRoster(preferences, members: ['guest'], revision: 1);
       final harness = _AdmissionHarness(preferences: preferences);
@@ -1626,7 +1624,6 @@ void main() {
   testWidgets(
     'admit all reports an admission already in progress without starting',
     (tester) async {
-      setupAppConfig();
       silenceLogger();
       final harness = _AdmissionHarness();
       final videoBuilds = ValueNotifier(0);
@@ -1681,7 +1678,6 @@ void main() {
   testWidgets(
     'new arrivals prevent starting until the remaining queue is admitted',
     (tester) async {
-      setupAppConfig();
       silenceLogger();
       final harness = _AdmissionHarness();
       final videoBuilds = ValueNotifier(0);
@@ -1972,7 +1968,6 @@ void main() {
   testWidgets(
     'failed admission keeps confirmation open and allows retry',
     (tester) async {
-      setupAppConfig();
       silenceLogger();
       final harness = _AdmissionHarness();
       final videoBuilds = ValueNotifier(0);
@@ -2155,7 +2150,6 @@ void main() {
   testWidgets('keeper can explicitly reset a corrupt removal journal', (
     tester,
   ) async {
-    setupAppConfig();
     final preferences = _AdmissionPreferences();
     await seedDeclined(preferences, 'blocked');
     await seedRoster(preferences, members: ['member'], revision: 2);
@@ -2724,7 +2718,6 @@ void main() {
       setViewport(tester, const Size(1200, 900));
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      setupAppConfig();
       silenceLogger();
       final harness = _AdmissionHarness();
       final videoBuilds = ValueNotifier(0);

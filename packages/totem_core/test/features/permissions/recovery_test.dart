@@ -95,6 +95,31 @@ void main() {
     );
   }
 
+  Future<void> pumpBanner(
+    WidgetTester tester,
+    FakeMediaPermissionAdapter adapter, {
+    PlatformInfo platform = const IosApp(),
+  }) async {
+    _FakeMicrophone.captures = 0;
+    _FakeMicrophone.works = false;
+    container = ProviderContainer(
+      overrides: [
+        platformInfoProvider.overrideWithValue(platform),
+        mediaPermissionAdapterProvider.overrideWithValue(adapter),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(mediaPermissionControllerProvider.notifier).refresh();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(body: MediaRecoveryBanner(control: control())),
+        ),
+      ),
+    );
+  }
+
   testWidgets('X13: a retry that fails again explains the fix', (tester) async {
     await pumpHarness(
       tester,
@@ -282,28 +307,13 @@ void main() {
         null,
       ),
     );
-    container = ProviderContainer(
-      overrides: [
-        platformInfoProvider.overrideWithValue(
-          const WebPlatform(
-            browser: WebBrowser.other,
-            os: HostOs.ios,
-            inAppBrowser: true,
-          ),
-        ),
-        mediaPermissionAdapterProvider.overrideWithValue(
-          FakeMediaPermissionAdapter(microphone: MediaPermission.unsupported),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(mediaPermissionControllerProvider.notifier).refresh();
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          home: Scaffold(body: MediaRecoveryBanner(control: control())),
-        ),
+    await pumpBanner(
+      tester,
+      FakeMediaPermissionAdapter(microphone: MediaPermission.unsupported),
+      platform: const WebPlatform(
+        browser: WebBrowser.other,
+        os: HostOs.ios,
+        inAppBrowser: true,
       ),
     );
 
@@ -321,23 +331,9 @@ void main() {
   testWidgets('a restricted device offers to learn more, not a fix', (
     tester,
   ) async {
-    container = ProviderContainer(
-      overrides: [
-        platformInfoProvider.overrideWithValue(const IosApp()),
-        mediaPermissionAdapterProvider.overrideWithValue(
-          FakeMediaPermissionAdapter(microphone: MediaPermission.restricted),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(mediaPermissionControllerProvider.notifier).refresh();
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          home: Scaffold(body: MediaRecoveryBanner(control: control())),
-        ),
-      ),
+    await pumpBanner(
+      tester,
+      FakeMediaPermissionAdapter(microphone: MediaPermission.restricted),
     );
 
     check(find.text('Learn more').evaluate()).length.equals(1);

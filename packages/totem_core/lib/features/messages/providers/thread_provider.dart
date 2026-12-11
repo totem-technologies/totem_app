@@ -8,7 +8,7 @@ part 'thread_provider.g.dart';
 class ThreadNotifier extends _$ThreadNotifier {
   @override
   Future<List<Message>> build(String conversationId) =>
-      ref.watch(messagesRepositoryProvider).getMessages(conversationId);
+      ref.read(messagesRepositoryProvider).getMessages(conversationId);
 
   Future<void> send(String text) async {
     final repo = ref.read(messagesRepositoryProvider);

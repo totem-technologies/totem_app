@@ -3671,7 +3671,7 @@ void main() {
   });
 
   group('VideoRoomScreen - session feedback cues', () {
-    testWidgets('plays transition cue for waiting room to active', (
+    testWidgets('plays cues when the session becomes active and ends', (
       tester,
     ) async {
       final feedbackService = _TestSessionCuesService();
@@ -3701,35 +3701,10 @@ void main() {
 
       harness.container
           .read(harness.roomStatusProvider.notifier)
-          .set(RoomStatus.active);
-      await tester.pump();
-
-      check(feedbackService.sessionTransitionCueCount).equals(1);
-    });
-
-    testWidgets('plays transition cue for active to ended', (tester) async {
-      final feedbackService = _TestSessionCuesService();
-
-      final harness = await _pumpRoomScreenWithMutableState(
-        tester,
-        event: _createSessionEventWithElapsed(
-          _testNow(tester),
-          elapsed: const Duration(minutes: 2),
-        ),
-        connectionState: RoomConnectionState.connected,
-        roomStatus: RoomStatus.active,
-        mountSession: true,
-        extraOverrides: [
-          sessionCuesServiceProvider.overrideWithValue(feedbackService),
-        ],
-      );
-
-      harness.container
-          .read(harness.roomStatusProvider.notifier)
           .set(RoomStatus.ended);
       await tester.pump();
 
-      check(feedbackService.sessionTransitionCueCount).equals(1);
+      check(feedbackService.sessionTransitionCueCount).equals(2);
     });
 
     testWidgets('plays totem arrived cue when receiving screen appears', (

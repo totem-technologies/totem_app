@@ -86,8 +86,6 @@ void main() {
   );
 
   test('clearCache removes every cache namespace', () async {
-    when(() => storage.delete(key: any(named: 'key'))).thenAnswer((_) async {});
-
     await cache.clearCache();
 
     verifyInOrder([

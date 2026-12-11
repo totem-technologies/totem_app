@@ -19,7 +19,7 @@ import 'package:totem_core/shared/logger.dart';
 
 part 'auth_controller.g.dart';
 
-@riverpod
+@Riverpod(keepAlive: true)
 MobileAuthController mobileAuthController(Ref ref) {
   return ref.read(authControllerProvider.notifier) as MobileAuthController;
 }
@@ -43,7 +43,7 @@ class MobileAuthController extends AuthController {
 
   @override
   AuthState build() {
-    final messagingService = _messagingService;
+    final messagingService = ref.watch(firebaseMessagingServiceProvider);
     ref.onDispose(() async {
       _disposed = true;
       _sessionGeneration++;

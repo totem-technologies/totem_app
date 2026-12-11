@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
@@ -11,23 +12,31 @@ import '../mocks/message_mocks.dart';
 /// Keeper-only compose screen for broadcasting a message to all (or a subset
 /// of) participants in a session. All data is mocked; the send action is a
 /// no-op until the backend ships the bulk-message endpoint.
-class ComposeToParticipantsScreen extends StatefulWidget {
+class ComposeToParticipantsScreen extends ConsumerStatefulWidget {
   const ComposeToParticipantsScreen({required this.session, super.key});
 
   final SessionDetailSchema session;
 
   @override
-  State<ComposeToParticipantsScreen> createState() =>
+  ConsumerState<ComposeToParticipantsScreen> createState() =>
       _ComposeToParticipantsScreenState();
 }
 
 class _ComposeToParticipantsScreenState
-    extends State<ComposeToParticipantsScreen> {
+    extends ConsumerState<ComposeToParticipantsScreen> {
   final _messageController = TextEditingController();
-  late final Set<String> _selectedRecipients = {
-    for (final participant in mockSessionParticipants) participant.id,
-  };
-  bool _isSending = false;
+
+  String get _sessionSlug => widget.session.slug;
+
+  @override
+  void initState() {
+    super.initState();
+    // Seed before the first frame so chips start selected and the copy
+    // already uses the real count. Keyed by session slug, not the list.
+    ref
+        .read(composeToParticipantsProvider(_sessionSlug).notifier)
+        .seedRecipients(mockSessionParticipants.map((p) => p.id));
+  }
 
   @override
   void dispose() {
@@ -35,20 +44,21 @@ class _ComposeToParticipantsScreenState
     super.dispose();
   }
 
-  Future<void> _sendMessages() async {
-    setState(() => _isSending = true);
-    // TODO(backend): replace this mock delay with the bulk-message API call.
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    if (!mounted) return;
-    setState(() => _isSending = false);
+  Future<void> _sendMessages(BuildContext context) async {
+    final notifier = ref.read(
+      composeToParticipantsProvider(_sessionSlug).notifier,
+    );
+    final success = await notifier.send(_messageController.text.trim());
+    if (!context.mounted) return;
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.5),
       barrierDismissible: false,
       builder: (_) {
+        final selected = ref.read(composeToParticipantsProvider(_sessionSlug));
         return _SendResultDialog(
-          success: true,
-          sentCount: _selectedRecipients.length,
+          success: success,
+          sentCount: selected.selected.length,
           sessionName: widget.session.space.title,
           onGoToMessages: () {
             Navigator.of(context).pop();
@@ -63,7 +73,8 @@ class _ComposeToParticipantsScreenState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final selectedCount = _selectedRecipients.length;
+    final composeState = ref.watch(composeToParticipantsProvider(_sessionSlug));
+    final selectedCount = composeState.selected.length;
     final sessionName = widget.session.space.title;
 
     return Scaffold(
@@ -133,18 +144,16 @@ class _ComposeToParticipantsScreenState
                               .map(
                                 (participant) => _RecipientChip(
                                   label: participant.name,
-                                  selected: _selectedRecipients.contains(
+                                  selected: composeState.selected.contains(
                                     participant.id,
                                   ),
-                                  onTap: () => setState(() {
-                                    if (!_selectedRecipients.add(
-                                      participant.id,
-                                    )) {
-                                      _selectedRecipients.remove(
-                                        participant.id,
-                                      );
-                                    }
-                                  }),
+                                  onTap: () => ref
+                                      .read(
+                                        composeToParticipantsProvider(
+                                          _sessionSlug,
+                                        ).notifier,
+                                      )
+                                      .toggleRecipient(participant.id),
                                 ),
                               )
                               .toList(),
@@ -215,9 +224,10 @@ class _ComposeToParticipantsScreenState
                       // Send
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: selectedCount == 0 || _isSending
+                          onPressed:
+                              selectedCount == 0 || composeState.isSending
                               ? null
-                              : _sendMessages,
+                              : () => _sendMessages(context),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.mauve,
                             foregroundColor: AppTheme.white,
@@ -238,7 +248,7 @@ class _ComposeToParticipantsScreenState
                               height: 1.3,
                             ),
                           ),
-                          child: _isSending
+                          child: composeState.isSending
                               ? const SizedBox(
                                   width: 18,
                                   height: 18,

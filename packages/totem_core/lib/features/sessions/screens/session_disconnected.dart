@@ -31,44 +31,6 @@ import 'package:totem_core/shared/widgets/user_feedback.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-// TODO(totem): This should live at the state resolver
-/// Resolves the [SessionDisconnectedReason] from the given
-/// [disconnectReason] and [sessionState].
-@visibleForTesting
-SessionDisconnectedReason resolveDisconnectedReason({
-  DisconnectReason? disconnectReason,
-  SessionRoomState? sessionState,
-}) {
-  if (disconnectReason == DisconnectReason.duplicateIdentity &&
-      sessionState?.roomState.status != RoomStatus.ended) {
-    return SessionDisconnectedReason.movedToAnotherDevice;
-  }
-
-  if (sessionState?.removed ?? false) {
-    final removeReason = sessionState?.participants.removeReason;
-    switch (removeReason) {
-      case RemoveReason.ban:
-        return SessionDisconnectedReason.banned;
-      case RemoveReason.remove:
-      default:
-        return SessionDisconnectedReason.removed;
-    }
-  }
-
-  if (sessionState?.roomState.status == RoomStatus.ended &&
-      sessionState?.roomState.statusDetail is RoomStateStatusDetailEnded) {
-    final detail =
-        sessionState!.roomState.statusDetail as RoomStateStatusDetailEnded;
-    return switch (detail.endedDetail.reason) {
-      EndReason.keeperAbsent => SessionDisconnectedReason.keeperAbsent,
-      EndReason.roomEmpty => SessionDisconnectedReason.roomEmpty,
-      EndReason.keeperEnded || _ => SessionDisconnectedReason.keeperEnded,
-    };
-  }
-
-  return SessionDisconnectedReason.keeperEnded;
-}
-
 class SessionDisconnectedScreen extends ConsumerStatefulWidget {
   const SessionDisconnectedScreen({
     this.session,
@@ -260,27 +222,17 @@ class _SessionDisconnectedScreenState
 
   @override
   Widget build(BuildContext context) {
-    final resolvedReason =
-        widget.sessionDisconnectedReason ??
-        ref.watch(
-          currentSessionStateProvider.select(
-            (sessionState) => resolveDisconnectedReason(
-              disconnectReason:
-                  widget.disconnectReason ?? sessionState?.disconnectReason,
-              sessionState: sessionState,
-            ),
-          ),
-        )!;
-
     final session = widget.session;
-    // The room state may be unavailable or stale here, and explicit reasons
-    // bypass resolveDisconnectedReason, so the session detail is a second
-    // guard against offering rejoin after the event has ended.
-    final sessionReason =
-        session?.ended == true &&
-            resolvedReason == SessionDisconnectedReason.movedToAnotherDevice
-        ? SessionDisconnectedReason.keeperEnded
-        : resolvedReason;
+    final sessionReason = ref.watch(
+      currentSessionStateProvider.select(
+        (state) => resolveDisconnectedReason(
+          sessionState: state,
+          disconnectReason: widget.disconnectReason,
+          explicitReason: widget.sessionDisconnectedReason,
+          sessionEnded: session?.ended == true,
+        ),
+      ),
+    );
     final canGiveFeedback =
         session != null &&
         sessionReason == SessionDisconnectedReason.keeperEnded;

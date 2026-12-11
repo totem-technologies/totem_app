@@ -69,7 +69,7 @@ typedef MessagingErrorReporter =
       String incidentKey,
     );
 
-@Riverpod(keepAlive: true)
+@riverpod
 FirebaseMessagingService firebaseMessagingService(Ref ref) {
   final service = FirebaseMessagingService(
     authRepository: ref.read(authRepositoryProvider),
