@@ -2,8 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// Width of the desktop panel column from the video-session design.
@@ -33,6 +36,74 @@ bool shouldDockSessionSidePanel(BuildContext context) {
       kind == ViewportKind.mediumSmall || kind == ViewportKind.mediumPlus;
   return isTabletOrDesktop &&
       MediaQuery.sizeOf(context).width >= sessionSidePanelDockMinWidth;
+}
+
+/// Selects [panel] as the room's side panel.
+///
+/// The room's `SessionPanels` host docks it on the right on wide layouts and
+/// presents it with [showSessionPanelOverlay] elsewhere.
+void openSessionPanel(BuildContext context, SessionPanel panel) {
+  ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(sessionPresentationProvider.notifier).openPanel(panel);
+}
+
+/// Closes [panel] if it is still the room's selected panel.
+///
+/// Outside a live session the panel was pushed as a plain route, so this pops
+/// it instead.
+void closeSessionPanel(
+  BuildContext context,
+  WidgetRef ref,
+  SessionPanel panel,
+) {
+  if (ref.read(currentSessionProvider) != null) {
+    ref
+        .read(sessionPresentationProvider.notifier)
+        .closePanel(expectedPanel: panel);
+    return;
+  }
+  Navigator.of(context).maybePop();
+}
+
+/// Presents a session panel on layouts where it does not dock: the trailing
+/// drawer on tablets and narrow desktop windows, a bottom sheet on phones.
+///
+/// [builder] receives whether the panel is shown as a bottom sheet.
+Future<void> showSessionPanelOverlay(
+  BuildContext context, {
+  required String routeName,
+  required Widget Function(bool sheet) builder,
+}) {
+  final settings = RouteSettings(name: routeName);
+  switch (ViewportResolver.getViewportKind(context)) {
+    case ViewportKind.mediumSmall:
+    case ViewportKind.mediumPlus:
+      return showSessionSidePanelDrawer(
+        sessionNavigatorContext(context),
+        settings: settings,
+        child: builder(false),
+      );
+    case ViewportKind.smallPortrait:
+    case ViewportKind.smallLandscape:
+      return showModalBottomSheet<void>(
+        context: sessionNavigatorContext(context),
+        useRootNavigator: false,
+        routeSettings: settings,
+        isScrollControlled: true,
+        showDragHandle: false,
+        useSafeArea: true,
+        backgroundColor: AppTheme.cream,
+        clipBehavior: Clip.hardEdge,
+        builder: (_) => ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.heightOf(context) * 0.9,
+          ),
+          child: builder(true),
+        ),
+      );
+  }
 }
 
 /// Opens a trailing panel above the room navigator on non-docked layouts.

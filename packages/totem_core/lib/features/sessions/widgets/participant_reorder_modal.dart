@@ -11,28 +11,47 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
+import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:totem_core/shared/widgets/responsive_modal.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
-import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
-import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
-Future<void> showParticipantReorderModals(BuildContext context) {
-  return showResponsiveModal<void>(
-    context: sessionNavigatorContext(context),
-    useRootNavigator: false,
-    bottomSheetBackgroundColor: AppTheme.cream,
-    dialogBackgroundColor: AppTheme.cream,
-    bottomSheetBuilder: (context) => const ParticipantReorderWidget(),
-    largeScreenBuilder: (context) =>
-        const SizedBox(width: 600, child: ParticipantReorderWidget()),
-  );
+const sessionReorderParticipantsRouteName = 'session-reorder-participants';
+
+/// Opens Reorder Participants in the room's side panel.
+void showParticipantReorderModals(BuildContext context) =>
+    openSessionPanel(context, SessionPanel.reorder);
+
+/// Presents Reorder Participants where the side panel does not dock.
+Future<void> presentParticipantReorder(BuildContext context) =>
+    showSessionPanelOverlay(
+      context,
+      routeName: sessionReorderParticipantsRouteName,
+      builder: (sheet) => ParticipantReorderWidget(sheet: sheet),
+    );
+
+/// The name shown for [identity]: the name the participant joined the room
+/// with, then their profile name, then the identity itself.
+String participantDisplayName(
+  String identity, {
+  ParticipantInfo? participant,
+  String? profileName,
+}) {
+  final roomName = participant?.name.trim();
+  if (roomName != null && roomName.isNotEmpty) return roomName;
+  final name = profileName?.trim();
+  if (name != null && name.isNotEmpty) return name;
+  return identity;
 }
 
 class ParticipantReorderWidget extends ConsumerStatefulWidget {
-  const ParticipantReorderWidget({super.key});
+  const ParticipantReorderWidget({this.sheet = false, super.key});
+
+  /// Whether the panel is presented as a phone bottom sheet.
+  final bool sheet;
 
   @override
   ConsumerState<ParticipantReorderWidget> createState() =>
@@ -41,14 +60,79 @@ class ParticipantReorderWidget extends ConsumerStatefulWidget {
 
 class _ParticipantReorderWidgetState
     extends ConsumerState<ParticipantReorderWidget> {
-  String? _selectedIdentity;
-
   List<String> _localOrder = [];
   var _loading = false;
 
+  void _close() => closeSessionPanel(context, ref, SessionPanel.reorder);
+
+  void _showParticipantInfo(String identity) {
+    showResponsiveModal<void>(
+      context: sessionNavigatorContext(context),
+      useRootNavigator: false,
+      showDragHandle: true,
+      bottomSheetBuilder: (context) => Row(
+        children: [Expanded(child: _ParticipantInfo(participant: identity))],
+      ),
+      largeScreenBuilder: (context) => _ParticipantInfo(participant: identity),
+    );
+  }
+
+  Future<void> _save() async {
+    // Kept alive by the room, so it can be cleared after this panel unmounts.
+    final presentation = ref.read(sessionPresentationProvider.notifier)
+      ..setBusy(SessionPanel.reorder, busy: true);
+    try {
+      await _saveOrder();
+    } finally {
+      presentation.setBusy(SessionPanel.reorder, busy: false);
+    }
+  }
+
+  Future<void> _saveOrder() async {
+    setState(() => _loading = true);
+    final session = ref.read(currentSessionProvider);
+    if (session == null) {
+      setState(() => _loading = false);
+      return;
+    }
+    final latestState = ref.read(currentSessionStateProvider);
+    final latestIdentities = ref
+        .read(sessionParticipantsProvider)
+        .map((participant) => participant.identity)
+        .toSet();
+    if (latestState == null ||
+        !_rosterReady(
+          ref.read(
+            keeperAdmissionRosterProvider(
+              latestState.roomState.sessionSlug,
+              latestState.roomState.keeper,
+            ),
+          ),
+          latestState.participants.participants.map(
+            (participant) => participant.identity,
+          ),
+          latestIdentities,
+          latestState.roomState.keeper,
+        )) {
+      setState(() => _loading = false);
+      return;
+    }
+    _syncOrder(
+      latestIdentities,
+      latestState.roomState.talkingOrder,
+      latestState.roomState.keeper,
+    );
+    final wasSaved = await _updateParticipantOrder(
+      session,
+      List.of(_localOrder),
+    );
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (wasSaved) _close();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final sessionState = ref.watch(
       currentSessionStateProvider.select(
         (state) => state == null
@@ -63,343 +147,126 @@ class _ParticipantReorderWidgetState
       ),
     );
     final visibleParticipants = ref.watch(sessionParticipantsProvider);
-    if (sessionState == null) return const SizedBox.shrink();
-
-    final roster = ref.watch(
-      keeperAdmissionRosterProvider(
-        sessionState.sessionSlug,
-        sessionState.keeper,
-      ),
-    );
     final visibleIdentities = visibleParticipants
         .map((participant) => participant.identity)
         .toSet();
-    _syncOrder(
-      visibleIdentities,
-      sessionState.talkingOrder,
-      sessionState.keeper,
-    );
-
-    final participants = _localOrder;
-    final keeperSlug = sessionState.keeper;
-    final reorderableParticipants = participants
-        .where((participant) => participant != keeperSlug)
-        .toList();
-
-    if (!visibleIdentities.contains(keeperSlug)) {
-      return const Center(child: Text('No participants to reorder'));
+    final keeperSlug = sessionState?.keeper;
+    // Without session state there is nothing to reorder.
+    final hasKeeper =
+        keeperSlug != null && visibleIdentities.contains(keeperSlug);
+    var canSave = false;
+    var reorderableParticipants = const <String>[];
+    if (sessionState != null) {
+      final keeper = sessionState.keeper;
+      final roster = ref.watch(
+        keeperAdmissionRosterProvider(sessionState.sessionSlug, keeper),
+      );
+      _syncOrder(visibleIdentities, sessionState.talkingOrder, keeper);
+      reorderableParticipants = _localOrder
+          .where((participant) => participant != keeper)
+          .toList();
+      canSave =
+          hasKeeper &&
+          _rosterReady(
+            roster,
+            sessionState.connected.map((participant) => participant.identity),
+            visibleIdentities,
+            keeper,
+          );
     }
 
-    final canSave = _rosterReady(
-      roster,
-      sessionState.connected.map((participant) => participant.identity),
-      visibleIdentities,
-      keeperSlug,
-    );
-    final viewportKind = ViewportResolver.getViewportKind(context);
+    Widget item(String identity, int index, {required bool isKeeper}) =>
+        _ParticipantReorderItem(
+          key: ValueKey(identity),
+          participantIdentity: identity,
+          participant: visibleParticipants.firstWhereOrNull(
+            (p) => p.identity == identity,
+          ),
+          index: index,
+          isSpeakingNow: identity == sessionState?.speakingNow,
+          isKeeper: isKeeper,
+          onTap: () => _showParticipantInfo(identity),
+        );
 
     return PopScope(
       canPop: !_loading,
-      child: Material(
-        type: MaterialType.transparency,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              flex: 2,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SheetDragHandle(),
-                  Flexible(
-                    child: CustomScrollView(
-                      shrinkWrap: true,
-                      slivers: [
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 20,
-                              end: 20,
-                              bottom: 6,
-                            ),
-                            child: Text(
-                              'Reorder Participants',
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 20,
-                              end: 20,
-                              bottom: 20,
-                            ),
-                            child: Text(
-                              'Drag to set participant order',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: Colors.black,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                        SliverPadding(
-                          padding: const EdgeInsetsDirectional.only(
-                            start: 20,
-                            end: 20,
-                          ),
-                          sliver: SliverToBoxAdapter(
-                            child: _ParticipantReorderItem(
-                              key: ValueKey(keeperSlug),
-                              participantIdentity: keeperSlug,
-                              participant: visibleParticipants.firstWhereOrNull(
-                                (p) => p.identity == keeperSlug,
-                              ),
-                              index: 0,
-                              isSpeakingNow:
-                                  keeperSlug == sessionState.speakingNow,
-                              isKeeper: true,
-                              onTap: () {
-                                switch (viewportKind) {
-                                  case ViewportKind.mediumSmall:
-                                  case ViewportKind.mediumPlus:
-                                    setState(() {
-                                      if (_selectedIdentity == keeperSlug) {
-                                        _selectedIdentity = null;
-                                      } else {
-                                        _selectedIdentity = keeperSlug;
-                                      }
-                                    });
-
-                                  default:
-                                    showResponsiveModal<void>(
-                                      context: sessionNavigatorContext(context),
-                                      useRootNavigator: false,
-                                      showDragHandle: true,
-                                      bottomSheetBuilder: (context) => Row(
-                                        children: [
-                                          Expanded(
-                                            child: _ParticipantInfo(
-                                              participant: keeperSlug,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      largeScreenBuilder: (context) =>
-                                          _ParticipantInfo(
-                                            participant: keeperSlug,
-                                          ),
-                                    );
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                        SliverPadding(
-                          padding: const EdgeInsetsDirectional.only(
-                            top: 8,
-                            start: 20,
-                            end: 20,
-                          ),
-                          sliver: SliverReorderableList(
-                            itemCount: reorderableParticipants.length,
-                            onReorderItem: (oldIndex, newIndex) {
-                              final updatedOrder = reorderableParticipants
-                                  .toList();
-                              final item = updatedOrder.removeAt(oldIndex);
-                              updatedOrder.insert(newIndex, item);
-
-                              setState(() {
-                                _localOrder = [keeperSlug, ...updatedOrder];
-                              });
-                            },
-                            itemBuilder: (context, index) {
-                              final participantIdentity =
-                                  reorderableParticipants[index];
-
-                              final participant = visibleParticipants
-                                  .firstWhereOrNull(
-                                    (p) => p.identity == participantIdentity,
-                                  );
-
-                              return _ParticipantReorderItem(
-                                key: ValueKey(participantIdentity),
-                                participantIdentity: participantIdentity,
-                                participant: participant,
-                                index: index,
-                                isSpeakingNow:
-                                    participantIdentity ==
-                                    sessionState.speakingNow,
-                                isKeeper: false,
-                                onTap: () {
-                                  switch (viewportKind) {
-                                    case ViewportKind.mediumSmall:
-                                    case ViewportKind.mediumPlus:
-                                      setState(() {
-                                        if (_selectedIdentity ==
-                                            participantIdentity) {
-                                          _selectedIdentity = null;
-                                        } else {
-                                          _selectedIdentity =
-                                              participantIdentity;
-                                        }
-                                      });
-
-                                    default:
-                                      showResponsiveModal<void>(
-                                        context: sessionNavigatorContext(
-                                          context,
-                                        ),
-                                        useRootNavigator: false,
-                                        showDragHandle: true,
-                                        bottomSheetBuilder: (context) => Row(
-                                          children: [
-                                            Expanded(
-                                              child: _ParticipantInfo(
-                                                participant:
-                                                    participantIdentity,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        largeScreenBuilder: (context) =>
-                                            _ParticipantInfo(
-                                              participant: participantIdentity,
-                                            ),
-                                      );
-                                  }
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.symmetric(
-                              vertical: 20,
-                              horizontal: 40,
-                            ),
-                            child: Row(
-                              spacing: 16,
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    style: SessionButtonStyle.outlined(),
-                                    onPressed: () =>
-                                        Navigator.of(context).pop(),
-                                    child: const Text('Cancel'),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: ElevatedButton(
-                                    style: SessionButtonStyle.filled(),
-                                    onPressed: _loading || !canSave
-                                        ? null
-                                        : () async {
-                                            setState(() => _loading = true);
-                                            final session = ref.read(
-                                              currentSessionProvider,
-                                            );
-                                            if (session == null) {
-                                              setState(() => _loading = false);
-                                              return;
-                                            }
-                                            final latestState = ref.read(
-                                              currentSessionStateProvider,
-                                            );
-                                            final latestIdentities = ref
-                                                .read(
-                                                  sessionParticipantsProvider,
-                                                )
-                                                .map(
-                                                  (participant) =>
-                                                      participant.identity,
-                                                )
-                                                .toSet();
-                                            if (latestState == null ||
-                                                !_rosterReady(
-                                                  ref.read(
-                                                    keeperAdmissionRosterProvider(
-                                                      latestState
-                                                          .roomState
-                                                          .sessionSlug,
-                                                      latestState
-                                                          .roomState
-                                                          .keeper,
-                                                    ),
-                                                  ),
-                                                  latestState
-                                                      .participants
-                                                      .participants
-                                                      .map(
-                                                        (participant) =>
-                                                            participant
-                                                                .identity,
-                                                      ),
-                                                  latestIdentities,
-                                                  latestState.roomState.keeper,
-                                                )) {
-                                              setState(() => _loading = false);
-                                              return;
-                                            }
-                                            _syncOrder(
-                                              latestIdentities,
-                                              latestState
-                                                  .roomState
-                                                  .talkingOrder,
-                                              latestState.roomState.keeper,
-                                            );
-                                            final wasSaved =
-                                                await _updateParticipantOrder(
-                                                  session,
-                                                  List.of(_localOrder),
-                                                );
-
-                                            if (!mounted) {
-                                              return;
-                                            }
-
-                                            setState(() => _loading = false);
-
-                                            if (wasSaved && context.mounted) {
-                                              Navigator.of(context).pop();
-                                            }
-                                          },
-                                    child: _loading
-                                        ? const LoadingIndicator(
-                                            color: Colors.white,
-                                            size: 24,
-                                          )
-                                        : const Text('Save'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SliverSafeArea(
-                          top: false,
-                          bottom: true,
-                          sliver: SliverToBoxAdapter(),
-                        ),
-                      ],
+      child: SessionPanelScaffold(
+        title: 'Reorder Participants',
+        subtitle: hasKeeper ? 'Drag to set participant order' : null,
+        closeLabel: 'Close reorder participants',
+        onClose: _loading ? null : _close,
+        sheet: widget.sheet,
+        body: keeperSlug == null || !hasKeeper
+            ? const SingleChildScrollView(
+                padding: sessionPanelBodyPadding,
+                child: SessionPanelMessage('No participants to reorder'),
+              )
+            : CustomScrollView(
+                shrinkWrap: widget.sheet,
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      sessionPanelHorizontalPadding,
+                      16,
+                      sessionPanelHorizontalPadding,
+                      0,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: item(keeperSlug, 0, isKeeper: true),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      sessionPanelHorizontalPadding,
+                      0,
+                      sessionPanelHorizontalPadding,
+                      16,
+                    ),
+                    sliver: SliverReorderableList(
+                      itemCount: reorderableParticipants.length,
+                      onReorderItem: (oldIndex, newIndex) {
+                        final updatedOrder = reorderableParticipants.toList();
+                        final moved = updatedOrder.removeAt(oldIndex);
+                        updatedOrder.insert(newIndex, moved);
+                        setState(() {
+                          _localOrder = [keeperSlug, ...updatedOrder];
+                        });
+                      },
+                      itemBuilder: (context, index) => item(
+                        reorderableParticipants[index],
+                        index,
+                        isKeeper: false,
+                      ),
                     ),
                   ),
                 ],
               ),
-            ),
-            if (_selectedIdentity != null)
-              Padding(
-                padding: const EdgeInsetsDirectional.all(16.0),
-                child: _ParticipantInfo(participant: _selectedIdentity!),
+        footer: !hasKeeper
+            ? null
+            : Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: SessionButtonStyle.outlined(),
+                      onPressed: _loading ? null : _close,
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: SessionButtonStyle.filled(),
+                      onPressed: _loading || !canSave ? null : _save,
+                      child: _loading
+                          ? const LoadingIndicator(
+                              color: AppTheme.white,
+                              size: 24,
+                            )
+                          : const Text('Save'),
+                    ),
+                  ),
+                ],
               ),
-          ],
-        ),
       ),
     );
   }
@@ -434,9 +301,6 @@ class _ParticipantReorderWidgetState
       ...visible,
     };
     _localOrder = ordered.toList();
-    if (_selectedIdentity != null && !visible.contains(_selectedIdentity)) {
-      _selectedIdentity = null;
-    }
   }
 
   Future<bool> _updateParticipantOrder(
@@ -470,7 +334,7 @@ class _ParticipantInfo extends ConsumerWidget {
     final theme = Theme.of(context);
     final participant = ref.watch(userProfileProvider(this.participant));
     return DefaultTextStyle.merge(
-      style: theme.textTheme.bodyMedium?.copyWith(color: Colors.black),
+      style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.slate),
       child: IntrinsicWidth(
         child: Card(
           child: Padding(
@@ -492,7 +356,7 @@ class _ParticipantInfo extends ConsumerWidget {
                     user.name.value ?? user.slug.value ?? 'Participant',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
-                      color: Colors.black,
+                      color: AppTheme.slate,
                     ),
                     textAlign: TextAlign.center,
                   ),
@@ -501,24 +365,24 @@ class _ParticipantInfo extends ConsumerWidget {
                     '${user.circleCount.value ?? 0}',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Colors.black,
+                      color: AppTheme.slate,
                     ),
                   ),
                   const Text(
                     'Sessions joined',
-                    style: TextStyle(color: Colors.black),
+                    style: TextStyle(color: AppTheme.slate),
                   ),
                   const SizedBox(height: 20),
                   Text(
                     DateFormat('MMM, yyyy').format(user.dateCreated),
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Colors.black,
+                      color: AppTheme.slate,
                     ),
                   ),
                   const Text(
                     'Member Since',
-                    style: TextStyle(color: Colors.black),
+                    style: TextStyle(color: AppTheme.slate),
                   ),
                 ],
               ),
@@ -553,82 +417,57 @@ class _ParticipantReorderItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final user = ref.watch(userProfileProvider(participantIdentity));
+    final profileName = ref.watch(
+      userProfileProvider(
+        participantIdentity,
+      ).select((user) => user.value?.name.value),
+    );
+    final subtitle = [
+      if (isKeeper) 'Keeper',
+      if (isSpeakingNow) 'Speaking now',
+    ].join(' · ');
 
-    final foregroundColor = !isSpeakingNow
-        ? theme.colorScheme.onPrimaryContainer
-        : theme.colorScheme.onPrimary;
+    final name = participantDisplayName(
+      participantIdentity,
+      participant: participant,
+      profileName: profileName,
+    );
 
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(bottom: 8),
-      child: Material(
-        type: MaterialType.card,
-        color: !isSpeakingNow
-            ? theme.colorScheme.primaryContainer
-            : theme.colorScheme.primaryFixedDim,
-        borderRadius: BorderRadius.circular(20),
-        child: ListTile(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          leading: SizedBox(
-            width: 32,
-            height: 32,
-            child: AnimatedSwitcher(
-              duration: kThemeChangeDuration,
-              child: UserAvatar.slug(
-                participantIdentity,
-                borderRadius: BorderRadius.circular(20),
-                borderWidth: 0,
-                loading: const SizedBox.shrink(),
-                error: const CircleAvatar(
-                  backgroundColor: Colors.grey,
-                  child: TotemIcon(
-                    TotemIcons.person,
-                    size: 20,
-                    color: Colors.white,
-                  ),
+    return SessionPanelParticipantTile(
+      avatar: SessionPanelAvatar(slug: participantIdentity),
+      name: name,
+      subtitle: subtitle.isEmpty ? null : subtitle,
+      highlighted: isSpeakingNow,
+      onTap: onTap,
+      trailing: SizedBox.square(
+        dimension: 40,
+        child: isKeeper
+            ? const Center(
+                child: TotemIcon(
+                  TotemIcons.lock,
+                  size: 20,
+                  color: AppTheme.gray,
                 ),
-              ),
-            ),
-          ),
-          title: user.when(
-            data: (userData) => Text(
-              userData.name.value ?? participantIdentity,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: foregroundColor,
-              ),
-            ),
-            error: (error, stackTrace) => Text(
-              participantIdentity,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: foregroundColor,
-              ),
-            ),
-            loading: () => Text(
-              participant?.name ?? participantIdentity,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: foregroundColor,
-              ),
-            ),
-          ),
-          trailing: isKeeper
-              ? TotemIcon(TotemIcons.lock, size: 24, color: foregroundColor)
-              : ReorderableDragStartListener(
+              )
+            : Semantics(
+                container: true,
+                label: 'Drag to reorder $name',
+                button: true,
+                excludeSemantics: true,
+                child: ReorderableDragStartListener(
                   index: index,
-                  child: TotemIcon(
-                    TotemIcons.dragHandle,
-                    size: 24,
-                    color: foregroundColor,
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Center(
+                      child: TotemIcon(
+                        TotemIcons.dragHandle,
+                        size: 20,
+                        color: AppTheme.slate,
+                      ),
+                    ),
                   ),
                 ),
-          contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
-          onTap: onTap,
-        ),
+              ),
       ),
     );
   }

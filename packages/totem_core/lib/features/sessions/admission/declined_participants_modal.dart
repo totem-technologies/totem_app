@@ -1,51 +1,87 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
-import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
+import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
-import 'package:totem_core/shared/widgets/responsive_modal.dart';
+import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
-import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
-import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-Future<void> showDeclinedParticipantsModal(
-  BuildContext context, {
-  required String sessionSlug,
-  required String keeperIdentity,
-}) {
-  return showResponsiveModal<void>(
-    context: sessionNavigatorContext(context),
-    useRootNavigator: false,
-    showDragHandle: false,
-    bottomSheetBackgroundColor: AppTheme.cream,
-    dialogBackgroundColor: AppTheme.cream,
-    bottomSheetBuilder: (context) => DeclinedParticipants(
-      sessionSlug: sessionSlug,
-      keeperIdentity: keeperIdentity,
-    ),
-    largeScreenBuilder: (context) => SizedBox(
-      width: 400,
-      child: DeclinedParticipants(
-        sessionSlug: sessionSlug,
-        keeperIdentity: keeperIdentity,
+const sessionDeclinedParticipantsRouteName = 'session-declined-participants';
+
+const _title = 'Declined Participants';
+const _closeKey = Key('close-declined-participants-modal');
+const _closeLabel = 'Close declined participants';
+const _emptyMessage = 'No participants have been declined';
+
+/// Opens Declined Participants in the room's side panel.
+void showDeclinedParticipantsModal(BuildContext context) =>
+    openSessionPanel(context, SessionPanel.declined);
+
+/// Presents Declined Participants where the side panel does not dock.
+Future<void> presentDeclinedParticipants(BuildContext context) =>
+    showSessionPanelOverlay(
+      context,
+      routeName: sessionDeclinedParticipantsRouteName,
+      builder: (sheet) => DeclinedParticipantsPanel(sheet: sheet),
+    );
+
+/// Declined Participants for the live session's keeper.
+class DeclinedParticipantsPanel extends ConsumerWidget {
+  const DeclinedParticipantsPanel({this.sheet = false, super.key});
+
+  final bool sheet;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final room = ref.watch(
+      currentSessionStateProvider.select(
+        (state) => state == null
+            ? null
+            : (
+                sessionSlug: state.roomState.sessionSlug,
+                keeper: state.roomState.keeper,
+              ),
       ),
-    ),
-  );
+    );
+    if (room == null) {
+      return SessionPanelScaffold(
+        title: _title,
+        closeKey: _closeKey,
+        closeLabel: _closeLabel,
+        onClose: () => closeSessionPanel(context, ref, SessionPanel.declined),
+        sheet: sheet,
+        body: const SingleChildScrollView(
+          padding: sessionPanelBodyPadding,
+          child: SessionPanelMessage(_emptyMessage),
+        ),
+      );
+    }
+    return DeclinedParticipants(
+      sessionSlug: room.sessionSlug,
+      keeperIdentity: room.keeper,
+      sheet: sheet,
+    );
+  }
 }
 
+/// Lists participants the keeper declined permanently and lets the keeper
+/// allow them to request again.
 class DeclinedParticipants extends ConsumerStatefulWidget {
   const DeclinedParticipants({
     required this.sessionSlug,
     required this.keeperIdentity,
+    this.sheet = false,
     super.key,
   });
 
   final String sessionSlug;
   final String keeperIdentity;
+  final bool sheet;
 
   @override
   ConsumerState<DeclinedParticipants> createState() =>
@@ -87,116 +123,57 @@ class _DeclinedParticipantsState extends ConsumerState<DeclinedParticipants> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final declined = ref.watch(_provider);
     final identities = switch (declined) {
       AsyncData<Set<String>>(:final value) => _knownIdentities = value,
       AsyncError<Set<String>>() => _knownIdentities,
       AsyncLoading<Set<String>>() => null,
     };
+    final participants = identities?.toList()?..sort();
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const SheetDragHandle(),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(
-            start: 20,
-            end: 20,
-            bottom: 6,
+    return SessionPanelScaffold(
+      title: _title,
+      subtitle: participants == null || participants.isEmpty
+          ? null
+          : 'Tap Allow to remove a declined participant',
+      closeKey: _closeKey,
+      closeLabel: _closeLabel,
+      onClose: () => closeSessionPanel(context, ref, SessionPanel.declined),
+      sheet: widget.sheet,
+      body: switch (participants) {
+        null => declined.when(
+          loading: () => const Center(
+            child: Padding(
+              padding: sessionPanelBodyPadding,
+              child: LoadingIndicator(
+                semanticsLabel: 'Loading declined participants',
+              ),
+            ),
           ),
-          child: Stack(
-            children: [
-              Center(
-                child: Text(
-                  'Declined Participants',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: IconButton(
-                  key: const Key('close-declined-participants-modal'),
-                  icon: const TotemIcon(
-                    TotemIcons.x,
-                    size: 20,
-                    color: Colors.black,
-                  ),
-                  onPressed: () => Navigator.of(context).pop(),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ],
+          error: (error, stackTrace) => ErrorScreen(
+            hideAppBar: true,
+            showHomeButton: false,
+            title: 'Failed to load declined participants',
+            onRetry: () async => ref.invalidate(_provider),
+          ),
+          data: (_) => const SizedBox.shrink(),
+        ),
+        [] => const SingleChildScrollView(
+          padding: sessionPanelBodyPadding,
+          child: SessionPanelMessage(_emptyMessage),
+        ),
+        _ => ListView.builder(
+          shrinkWrap: widget.sheet,
+          padding: sessionPanelBodyPadding,
+          itemCount: participants.length,
+          itemBuilder: (context, index) => _DeclinedParticipantItem(
+            key: ValueKey(participants[index]),
+            identity: participants[index],
+            disabled: _restoringIdentities.isNotEmpty,
+            onAllow: _allow,
           ),
         ),
-        Flexible(
-          child: identities == null
-              ? declined.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator.adaptive()),
-                  error: (error, stackTrace) => ErrorScreen(
-                    hideAppBar: true,
-                    showHomeButton: false,
-                    title: 'Failed to load declined participants',
-                    onRetry: () async => ref.invalidate(_provider),
-                  ),
-                  data: (_) => const SizedBox.shrink(),
-                )
-              : Builder(
-                  builder: (context) {
-                    final participants = identities.toList()..sort();
-                    return CustomScrollView(
-                      shrinkWrap: true,
-                      slivers: [
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 20,
-                              end: 20,
-                              bottom: 20,
-                            ),
-                            child: Text(
-                              participants.isEmpty
-                                  ? 'No participants have been declined'
-                                  : 'Tap Allow to remove a declined participant',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: Colors.black,
-                              ),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                        if (participants.isNotEmpty)
-                          SliverPadding(
-                            padding: const EdgeInsetsDirectional.symmetric(
-                              horizontal: 20,
-                            ),
-                            sliver: SliverList.builder(
-                              itemCount: participants.length,
-                              itemBuilder: (context, index) =>
-                                  _DeclinedParticipantItem(
-                                    key: ValueKey(participants[index]),
-                                    identity: participants[index],
-                                    disabled: _restoringIdentities.isNotEmpty,
-                                    onAllow: _allow,
-                                  ),
-                            ),
-                          ),
-                        const SliverSafeArea(
-                          top: false,
-                          bottom: true,
-                          sliver: SliverToBoxAdapter(),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-        ),
-      ],
+      },
     );
   }
 }
@@ -215,58 +192,19 @@ class _DeclinedParticipantItem extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final user = ref.watch(userProfileProvider(identity));
     final name = user.value?.name.value;
 
-    return Container(
-      margin: const EdgeInsetsDirectional.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: ListTile(
-        leading: SizedBox(
-          width: 32,
-          height: 32,
-          child: UserAvatar.slug(
-            identity,
-            borderRadius: BorderRadius.circular(20),
-            borderWidth: 0,
-            loading: const SizedBox.shrink(),
-            error: const CircleAvatar(
-              backgroundColor: Colors.grey,
-              child: TotemIcon(
-                TotemIcons.person,
-                size: 20,
-                color: Colors.white,
-              ),
-            ),
-          ),
+    return SessionPanelParticipantTile(
+      avatar: SessionPanelAvatar(slug: identity),
+      name: name ?? identity,
+      trailing: SizedBox(
+        width: 88,
+        child: OutlinedButton(
+          style: SessionButtonStyle.outlined(compact: true),
+          onPressed: disabled ? null : () => onAllow(identity, name),
+          child: const Text('Allow'),
         ),
-        title: Text(
-          name ?? identity,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w600,
-            color: theme.colorScheme.onSurface,
-          ),
-        ),
-        trailing: SizedBox(
-          width: 100,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.symmetric(vertical: 8),
-            child: OutlinedButton(
-              style: SessionButtonStyle.outlined(
-                compact: true,
-                foregroundColor: theme.colorScheme.onSurface,
-                side: BorderSide(color: theme.colorScheme.outline),
-              ),
-              onPressed: disabled ? null : () => onAllow(identity, name),
-              child: const Text('Allow'),
-            ),
-          ),
-        ),
-        contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
       ),
     );
   }

@@ -110,4 +110,67 @@ void main() {
       classes: <String>['TextPainter'],
     ),
   );
+
+  for (final (width, sheet, stacked) in [
+    (390.0, true, true),
+    (600.0, false, false),
+  ]) {
+    testWidgets(
+      'at width $width prompt actions ${stacked ? 'stack under' : 'share a row with'} the prompt',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentSessionStateProvider.overrideWithValue(_sessionState()),
+              sessionPromptsControllerProvider(
+                'test-session',
+              ).overrideWithValue(
+                const SessionPromptsState(
+                  snapshot: SessionPromptsSchema(
+                    revision: 1,
+                    prompts: [
+                      SessionPromptSchema(
+                        id: 1,
+                        prompt: 'A prepared prompt',
+                        position: 0,
+                        consumedRoundNumbers: [],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SizedBox(
+                    width: width,
+                    height: sheet ? null : 500,
+                    child: SessionPromptsModal(
+                      sessionSlug: 'test-session',
+                      sheet: sheet,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final prompt = tester.getRect(find.text('A prepared prompt'));
+        final useNow = tester.getRect(find.text('Use now'));
+        if (stacked) {
+          check(useNow.top).isGreaterOrEqual(prompt.bottom);
+        } else {
+          check(useNow.top).isLessThan(prompt.bottom);
+          check(useNow.bottom).isGreaterThan(prompt.top);
+        }
+        check(tester.takeException()).isNull();
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
+  }
 }

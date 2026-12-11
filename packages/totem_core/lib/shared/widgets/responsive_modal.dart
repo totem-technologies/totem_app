@@ -15,6 +15,7 @@ Future<T?> showResponsiveModal<T>({
   Color dialogBackgroundColor = AppTheme.cream,
   Color? dialogBarrierColor,
   ShapeBorder? dialogShape,
+  Clip dialogClipBehavior = Clip.none,
   AlignmentGeometry dialogAlignment = Alignment.center,
   EdgeInsetsGeometry dialogInsetPadding = const EdgeInsetsDirectional.all(24),
 }) {
@@ -50,6 +51,7 @@ Future<T?> showResponsiveModal<T>({
           constraints: const BoxConstraints(maxWidth: 600),
           insetPadding: dialogInsetPadding.resolve(Directionality.of(context)),
           backgroundColor: dialogBackgroundColor,
+          clipBehavior: dialogClipBehavior,
           shape:
               dialogShape ??
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),

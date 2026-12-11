@@ -292,15 +292,10 @@ void main() {
       await tester.tap(find.text('Declined Participants (1)'));
       await tester.pumpAndSettle();
 
+      // The room's panel host presents the selected side panel.
       check(
-        tester.widgetList(find.text('Declined Participants')),
-      ).length.equals(1);
-      check(tester.widgetList(find.text('User user-1'))).length.equals(1);
-
-      await tester.tap(
-        find.byKey(const Key('close-declined-participants-modal')),
-      );
-      await tester.pumpAndSettle();
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.declined);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });

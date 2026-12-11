@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
 
 /// Display-only admission data. IDs come from the owner.
@@ -25,6 +26,7 @@ class SessionAdmissionList extends StatelessWidget {
     this.onAdmitAll,
     this.onClose,
     this.busy = false,
+    this.showHeader = true,
   });
 
   final List<SessionAdmissionGuest> guests;
@@ -34,20 +36,44 @@ class SessionAdmissionList extends StatelessWidget {
   final VoidCallback? onClose;
   final bool busy;
 
+  /// Whether the list draws its own title, Admit all and close controls.
+  /// Hosts that use a [SessionPanelHeader] turn it off.
+  final bool showHeader;
+
+  /// How many guests are waiting, e.g. "2 people".
+  static String countLabel(int count) => switch (count) {
+    0 => 'No one is waiting',
+    1 => '1 person',
+    final n => '$n people',
+  };
+
+  /// The Admit all control, shown when more than one guest is waiting.
+  static Widget? admitAllButton({
+    required int count,
+    required bool busy,
+    required VoidCallback? onAdmitAll,
+  }) {
+    if (count <= 1) return null;
+    return OutlinedButton(
+      onPressed: busy ? null : onAdmitAll,
+      style: SessionButtonStyle.outlined(compact: true),
+      child: const Text('Admit all'),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final theme = Theme.of(context);
-      final rowActions = constraints.maxWidth >= 440;
-      final label = switch (guests.length) {
-        0 => 'No one is waiting',
-        1 => '1 person',
-        final n => '$n people',
-      };
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final admitAll = admitAllButton(
+      count: guests.length,
+      busy: busy,
+      onAdmitAll: onAdmitAll,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showHeader)
           Row(
             spacing: 8,
             children: [
@@ -65,7 +91,7 @@ class SessionAdmissionList extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      label,
+                      countLabel(guests.length),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: AppTheme.slate,
                       ),
@@ -73,101 +99,65 @@ class SessionAdmissionList extends StatelessWidget {
                   ],
                 ),
               ),
-              if (guests.length > 1)
-                OutlinedButton(
-                  onPressed: busy ? null : onAdmitAll,
-                  style: SessionButtonStyle.outlined(compact: true),
-                  child: const Text('Admit all'),
-                ),
-              IconButton(
-                tooltip: 'Close admission',
+              ?admitAll,
+              SessionPanelCloseButton(
                 onPressed: onClose,
-                icon: const Icon(Icons.close, size: 20),
+                label: 'Close admission',
               ),
             ],
           ),
-          if (guests.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                "You're clear. No one is waiting.",
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: AppTheme.slate,
-                ),
+        if (guests.isEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: showHeader ? 12 : 0),
+            child: Text(
+              "You're clear. No one is waiting.",
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: AppTheme.slate,
               ),
-            )
-          else
-            for (var index = 0; index < guests.length; index++) ...[
-              if (index > 0) const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: _guest(context, guests[index], rowActions),
-              ),
-            ],
-        ],
-      );
-    },
-  );
-
-  Widget _guest(
-    BuildContext context,
-    SessionAdmissionGuest guest,
-    bool rowActions,
-  ) {
-    final person = Row(
-      spacing: 12,
-      children: [
-        ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: 36,
-            child:
-                guest.avatar ??
-                const CircleAvatar(child: Icon(Icons.person_outline)),
-          ),
-        ),
-        Expanded(
-          child: Text(
-            guest.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(
-              context,
-            ).textTheme.titleSmall?.copyWith(color: AppTheme.slate),
-          ),
-        ),
-      ],
-    );
-    final actions = Wrap(
-      alignment: WrapAlignment.end,
-      spacing: 8,
-      runSpacing: 4,
-      children: [
-        OutlinedButton(
-          onPressed: busy || onDecline == null
-              ? null
-              : () => onDecline!(guest.id),
-          style: SessionButtonStyle.outlined(compact: true),
-          child: const Text('Decline'),
-        ),
-        ElevatedButton(
-          onPressed: busy || onAdmit == null ? null : () => onAdmit!(guest.id),
-          style: SessionButtonStyle.filled(compact: true),
-          child: const Text('Admit'),
-        ),
-      ],
-    );
-    return rowActions
-        ? Row(
-            spacing: 12,
-            children: [
-              Expanded(child: person),
-              actions,
-            ],
+            ),
           )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 4,
-            children: [person, actions],
-          );
+        else
+          Padding(
+            padding: EdgeInsets.only(top: showHeader ? 12 : 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final guest in guests) _guest(guest)],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// One waiting guest, drawn as the same participant card as the other
+  /// keeper panels, with Decline and Admit on the trailing side. On narrow
+  /// tiles the actions move under the name.
+  Widget _guest(SessionAdmissionGuest guest) {
+    return SessionPanelParticipantTile(
+      avatar:
+          guest.avatar ?? const CircleAvatar(child: Icon(Icons.person_outline)),
+      name: guest.name,
+      trailingBelowWidth: 360,
+      trailing: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(
+            onPressed: busy || onDecline == null
+                ? null
+                : () => onDecline!(guest.id),
+            style: SessionButtonStyle.outlined(compact: true),
+            child: const Text('Decline'),
+          ),
+          ElevatedButton(
+            onPressed: busy || onAdmit == null
+                ? null
+                : () => onAdmit!(guest.id),
+            style: SessionButtonStyle.filled(compact: true),
+            child: const Text('Admit'),
+          ),
+        ],
+      ),
+    );
   }
 }

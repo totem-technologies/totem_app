@@ -14,13 +14,12 @@ import 'package:totem_core/features/sessions/admission/session_admission_service
 import 'package:totem_core/features/sessions/admission/session_waiting_queue_button.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
-import 'package:totem_core/shared/widgets/responsive_modal.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
-import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// Presents session-owned admission state and commands in the room layout.
 class SessionAdmissionOverlay extends ConsumerStatefulWidget {
@@ -231,218 +230,178 @@ Future<void> _showSessionAdmission(BuildContext context, WidgetRef ref) async {
       .togglePanel(SessionPanel.admission);
 }
 
-Future<void> presentSessionAdmission(BuildContext context) async {
-  final kind = ViewportResolver.getViewportKind(context);
-  if (kind == ViewportKind.mediumSmall || kind == ViewportKind.mediumPlus) {
-    await showSessionSidePanelDrawer(
+Future<void> presentSessionAdmission(BuildContext context) =>
+    showSessionPanelOverlay(
       context,
-      settings: const RouteSettings(name: sessionAdmissionRouteName),
-      child: const SessionAdmissionPanel(),
+      routeName: sessionAdmissionRouteName,
+      builder: (sheet) => SessionAdmissionPanel(sheet: sheet),
     );
-    return;
-  }
-  await showResponsiveModal<void>(
-    context: sessionNavigatorContext(context),
-    useRootNavigator: false,
-    routeSettings: const RouteSettings(name: sessionAdmissionRouteName),
-    showDragHandle: true,
-    bottomSheetBackgroundColor: AppTheme.cream,
-    dialogBackgroundColor: AppTheme.cream,
-    bottomSheetBuilder: (context) => SizedBox(
-      height: MediaQuery.heightOf(context) * 0.7,
-      child: const SessionAdmissionPanel(),
-    ),
-    largeScreenBuilder: (context) => const SizedBox(
-      width: sessionSidePanelWidth,
-      child: SessionAdmissionPanel(),
-    ),
-  );
-}
 
 /// Shared live content for the desktop rail, tablet drawer, and phone sheet.
 class SessionAdmissionPanel extends ConsumerWidget {
-  const SessionAdmissionPanel({this.docked = false, super.key});
+  const SessionAdmissionPanel({this.sheet = false, super.key});
 
-  final bool docked;
+  /// Whether the panel is presented as a phone bottom sheet.
+  final bool sheet;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final admission = SessionAdmissionScope.maybeOf(context);
     if (admission == null) return const SizedBox.shrink();
-    void close() {
-      if (docked || ref.read(currentSessionProvider) != null) {
-        ref
-            .read(sessionPresentationProvider.notifier)
-            .closePanel(expectedPanel: SessionPanel.admission);
-      } else {
-        Navigator.of(context).maybePop();
-      }
-    }
+    void close() => closeSessionPanel(context, ref, SessionPanel.admission);
 
     final retry = admission.onRetry;
     final resetRemovalJournal = admission.onResetCorruptRemovalJournal;
     if (retry != null) {
-      return Material(
-        color: AppTheme.cream,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                Text(
-                  admission.recoveryMessage ??
-                      'Could not load admission recovery data. Please retry.',
-                  style: const TextStyle(color: AppTheme.slate),
-                ),
-                OutlinedButton(
-                  onPressed: retry,
-                  style: SessionButtonStyle.outlined(),
-                  child: const Text('Retry'),
-                ),
-                for (final identity in admission.unresolvedRemovals)
-                  for (final removed in [true, false])
-                    OutlinedButton(
-                      onPressed: () => showDialog<void>(
-                        context: sessionNavigatorContext(context),
-                        useRootNavigator: false,
-                        builder: (dialogContext) => ConfirmationDialog(
-                          title: 'Reconcile removal of $identity?',
-                          content: removed
-                              ? 'Only confirm after verifying removal succeeded. This updates admission recovery without sending another removal request.'
-                              : 'Only confirm after verifying removal was rejected. This restores admission eligibility without sending another removal request.',
-                          confirmButtonText: 'Confirm verified outcome',
-                          type: ConfirmationDialogType.standard,
-                          onConfirm: () async {
-                            try {
-                              await admission.onReconcileRemoval?.call(
-                                identity,
-                                removed,
-                              );
-                              if (dialogContext.mounted) {
-                                Navigator.of(dialogContext).pop();
-                              }
-                            } catch (error) {
-                              if (dialogContext.mounted) {
-                                await ErrorHandler.handleApiError(
-                                  dialogContext,
-                                  error,
-                                  useRootNavigator: false,
-                                );
-                              }
-                            }
-                          },
-                        ),
-                      ),
-                      child: Text(
-                        removed
-                            ? 'Verified $identity was removed'
-                            : 'Verified $identity was not removed',
-                      ),
-                    ),
-                if (admission.onResetCorruptData case final reset?)
-                  OutlinedButton(
-                    style: SessionButtonStyle.outlined(),
-                    onPressed: () => showDialog<void>(
-                      context: sessionNavigatorContext(context),
-                      useRootNavigator: false,
-                      builder: (dialogContext) => ConfirmationDialog(
-                        title: 'Reset admission data?',
-                        content:
-                            'Corrupt admission data will be removed. If the roster is reset, participants must be admitted again. If declined participants are reset, permanent declines will be lost.',
-                        confirmButtonText: 'Reset admission data',
-                        scrollable: true,
-                        onConfirm: () async {
-                          try {
-                            await reset();
-                            if (dialogContext.mounted) {
-                              Navigator.of(dialogContext).pop();
-                            }
-                          } catch (error, stackTrace) {
-                            ErrorHandler.logError(
-                              error,
-                              stackTrace: stackTrace,
-                              message: 'Could not reset admission data',
-                            );
-                            if (dialogContext.mounted) {
-                              ErrorHandler.showErrorDialog(
-                                sessionNavigatorContext(dialogContext),
-                                useRootNavigator: false,
-                                message:
-                                    'Could not reset admission data. Please try again.',
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    ),
-                    child: const Text('Reset admission data'),
-                  ),
-                if (admission.corruptRemovalJournal &&
-                    resetRemovalJournal != null)
-                  OutlinedButton(
-                    style: SessionButtonStyle.outlined(),
-                    onPressed: () => showDialog<void>(
-                      context: sessionNavigatorContext(context),
-                      useRootNavigator: false,
-                      builder: (dialogContext) => ConfirmationDialog(
-                        title: 'Reset removal recovery?',
-                        content:
-                            'The removal recovery journal is unreadable, so it is not possible to tell whether a participant removal completed. Resetting recovery clears the saved admitted roster to avoid restoring stale access. Participants will need to be admitted again.',
-                        confirmButtonText: 'Reset removal recovery',
-                        scrollable: true,
-                        onConfirm: () async {
-                          try {
-                            await resetRemovalJournal();
-                            if (dialogContext.mounted) {
-                              Navigator.of(dialogContext).pop();
-                            }
-                          } catch (error, stackTrace) {
-                            ErrorHandler.logError(
-                              error,
-                              stackTrace: stackTrace,
-                              message: 'Could not reset removal recovery',
-                            );
-                            if (dialogContext.mounted) {
-                              ErrorHandler.showErrorDialog(
-                                sessionNavigatorContext(dialogContext),
-                                useRootNavigator: false,
-                                message:
-                                    'Could not reset removal recovery. Please try again.',
-                              );
-                            }
-                          }
-                        },
-                      ),
-                    ),
-                    child: const Text('Reset removal recovery'),
-                  ),
-                OutlinedButton(
-                  onPressed: close,
-                  style: SessionButtonStyle.outlined(),
-                  child: const Text('Close'),
-                ),
-              ],
+      return SessionPanelScaffold(
+        title: 'Waiting to join',
+        subtitle: 'Admission unavailable',
+        closeLabel: 'Close admission',
+        onClose: close,
+        sheet: sheet,
+        body: ListView(
+          shrinkWrap: sheet,
+          padding: sessionPanelBodyPadding,
+          children: [
+            Text(
+              admission.recoveryMessage ??
+                  'Could not load admission recovery data. Please retry.',
+              style: const TextStyle(color: AppTheme.slate),
             ),
-          ),
+            OutlinedButton(
+              onPressed: retry,
+              style: SessionButtonStyle.outlined(),
+              child: const Text('Retry'),
+            ),
+            for (final identity in admission.unresolvedRemovals)
+              for (final removed in [true, false])
+                OutlinedButton(
+                  onPressed: () => showDialog<void>(
+                    context: sessionNavigatorContext(context),
+                    useRootNavigator: false,
+                    builder: (dialogContext) => ConfirmationDialog(
+                      title: 'Reconcile removal of $identity?',
+                      content: removed
+                          ? 'Only confirm after verifying removal succeeded. This updates admission recovery without sending another removal request.'
+                          : 'Only confirm after verifying removal was rejected. This restores admission eligibility without sending another removal request.',
+                      confirmButtonText: 'Confirm verified outcome',
+                      type: ConfirmationDialogType.standard,
+                      onConfirm: () async {
+                        try {
+                          await admission.onReconcileRemoval?.call(
+                            identity,
+                            removed,
+                          );
+                          if (dialogContext.mounted) {
+                            Navigator.of(dialogContext).pop();
+                          }
+                        } catch (error) {
+                          if (dialogContext.mounted) {
+                            await ErrorHandler.handleApiError(
+                              dialogContext,
+                              error,
+                              useRootNavigator: false,
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                  child: Text(
+                    removed
+                        ? 'Verified $identity was removed'
+                        : 'Verified $identity was not removed',
+                  ),
+                ),
+            if (admission.onResetCorruptData case final reset?)
+              OutlinedButton(
+                style: SessionButtonStyle.outlined(),
+                onPressed: () => showDialog<void>(
+                  context: sessionNavigatorContext(context),
+                  useRootNavigator: false,
+                  builder: (dialogContext) => ConfirmationDialog(
+                    title: 'Reset admission data?',
+                    content:
+                        'Corrupt admission data will be removed. If the roster is reset, participants must be admitted again. If declined participants are reset, permanent declines will be lost.',
+                    confirmButtonText: 'Reset admission data',
+                    scrollable: true,
+                    onConfirm: () async {
+                      try {
+                        await reset();
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                      } catch (error, stackTrace) {
+                        ErrorHandler.logError(
+                          error,
+                          stackTrace: stackTrace,
+                          message: 'Could not reset admission data',
+                        );
+                        if (dialogContext.mounted) {
+                          ErrorHandler.showErrorDialog(
+                            sessionNavigatorContext(dialogContext),
+                            useRootNavigator: false,
+                            message:
+                                'Could not reset admission data. Please try again.',
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+                child: const Text('Reset admission data'),
+              ),
+            if (admission.corruptRemovalJournal && resetRemovalJournal != null)
+              OutlinedButton(
+                style: SessionButtonStyle.outlined(),
+                onPressed: () => showDialog<void>(
+                  context: sessionNavigatorContext(context),
+                  useRootNavigator: false,
+                  builder: (dialogContext) => ConfirmationDialog(
+                    title: 'Reset removal recovery?',
+                    content:
+                        'The removal recovery journal is unreadable, so it is not possible to tell whether a participant removal completed. Resetting recovery clears the saved admitted roster to avoid restoring stale access. Participants will need to be admitted again.',
+                    confirmButtonText: 'Reset removal recovery',
+                    scrollable: true,
+                    onConfirm: () async {
+                      try {
+                        await resetRemovalJournal();
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                      } catch (error, stackTrace) {
+                        ErrorHandler.logError(
+                          error,
+                          stackTrace: stackTrace,
+                          message: 'Could not reset removal recovery',
+                        );
+                        if (dialogContext.mounted) {
+                          ErrorHandler.showErrorDialog(
+                            sessionNavigatorContext(dialogContext),
+                            useRootNavigator: false,
+                            message:
+                                'Could not reset removal recovery. Please try again.',
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+                child: const Text('Reset removal recovery'),
+              ),
+          ],
         ),
       );
     }
-    return Material(
-      color: AppTheme.cream,
-      child: SafeArea(
-        child: KeeperAdmissionPanel(
-          requests: admission.requests,
-          attempts: admission.attempts,
-          busy: admission.busy,
-          embedded: true,
-          desktop: docked,
-          onDecision: admission.onDecision,
-          onDeclinePermanently: admission.onDeclinePermanently,
-          onAdmitAll: () => unawaited(admission.onAdmitAll()),
-          onClose: close,
-        ),
-      ),
+    return KeeperAdmissionPanel(
+      requests: admission.requests,
+      attempts: admission.attempts,
+      busy: admission.busy,
+      sheet: sheet,
+      onDecision: admission.onDecision,
+      onDeclinePermanently: admission.onDeclinePermanently,
+      onAdmitAll: () => unawaited(admission.onAdmitAll()),
+      onClose: close,
     );
   }
 }

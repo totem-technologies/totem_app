@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
@@ -14,6 +15,8 @@ import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
+import 'package:totem_core/features/sessions/widgets/banned_participants_modal.dart';
+import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
@@ -32,6 +35,9 @@ class _SessionPanelRouteObserver extends NavigatorObserver {
       case sessionChatRouteName:
       case sessionPromptsRouteName:
       case sessionAdmissionRouteName:
+      case sessionReorderParticipantsRouteName:
+      case sessionBannedParticipantsRouteName:
+      case sessionDeclinedParticipantsRouteName:
         panelRoutes.add(route);
     }
   }
@@ -59,18 +65,18 @@ class _DockedSessionPanels extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final chatOpen = this.panel == SessionPanel.chat;
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
-    final promptsOpen = isKeeper && this.panel == SessionPanel.prompts;
-    final admissionOpen = isKeeper && this.panel == SessionPanel.admission;
-    final Widget? panel = switch ((chatOpen, promptsOpen, admissionOpen)) {
-      (true, _, _) => const SessionChatPanel(embedded: true),
-      (false, true, _) => SessionPromptsModal(
-        sessionSlug: sessionSlug,
-        embedded: true,
-      ),
-      (false, false, true) => const SessionAdmissionPanel(docked: true),
-      (false, false, false) => null,
+    final selected = this.panel.keeperOnly && !isKeeper
+        ? SessionPanel.none
+        : this.panel;
+    final Widget? panel = switch (selected) {
+      SessionPanel.none => null,
+      SessionPanel.chat => const SessionChatPanel(embedded: true),
+      SessionPanel.prompts => SessionPromptsModal(sessionSlug: sessionSlug),
+      SessionPanel.admission => const SessionAdmissionPanel(),
+      SessionPanel.reorder => const ParticipantReorderWidget(),
+      SessionPanel.banned => const BannedParticipantsPanel(),
+      SessionPanel.declined => const DeclinedParticipantsPanel(),
     };
 
     return DockedSessionSidePanel(
@@ -82,10 +88,20 @@ class _DockedSessionPanels extends ConsumerWidget {
 }
 
 /// Closes the open session panel. Returns whether one was open.
+///
+/// A busy panel stays open but still counts as handled, so Escape and back
+/// don't fall through to the room. A keeper-only panel selected for someone
+/// who isn't the keeper is hidden, so it closes without counting.
 bool closeDockedSessionPanel(WidgetRef ref) {
-  if (ref.read(sessionPresentationProvider).panel == SessionPanel.none) {
+  final presentation = ref.read(sessionPresentationProvider);
+  if (presentation.panel == SessionPanel.none) return false;
+  if (presentation.panel.keeperOnly && !ref.read(isCurrentUserKeeperProvider)) {
+    ref
+        .read(sessionPresentationProvider.notifier)
+        .closePanel(expectedPanel: presentation.panel);
     return false;
   }
+  if (presentation.busy) return true;
   ref.read(sessionPresentationProvider.notifier).closePanel();
   return true;
 }
@@ -283,6 +299,10 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     ref.listen(sessionPresentationProvider, (previous, next) {
       _schedulePresentationSync();
     });
+    // Losing the keeper role closes keeper-only panels.
+    ref.listen(isCurrentUserKeeperProvider, (previous, next) {
+      _schedulePresentationSync();
+    });
     if (_lastDocked != dockChatSlot) {
       _lastDocked = dockChatSlot;
       _schedulePresentationSync();
@@ -411,6 +431,13 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       return;
     }
     final selected = ref.read(sessionPresentationProvider).panel;
+    if (selected.keeperOnly && !ref.read(isCurrentUserKeeperProvider)) {
+      ref
+          .read(sessionPresentationProvider.notifier)
+          .closePanel(expectedPanel: selected);
+      _removePanelRoutes(handover: true);
+      return;
+    }
     final chatOpen = selected != SessionPanel.none;
     final dockChatSlot = shouldDockSessionChat(context);
     final wantOverlay = chatOpen && !dockChatSlot;
@@ -440,6 +467,12 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     if (navContext == null || _overlayPresenting) return;
 
     final selection = ref.read(sessionPresentationProvider);
+    if (selection.panel.keeperOnly && !ref.read(isCurrentUserKeeperProvider)) {
+      ref
+          .read(sessionPresentationProvider.notifier)
+          .closePanel(expectedPanel: selection.panel);
+      return;
+    }
     _presentedPanel = selection.panel;
     final generation = ++_presentationGeneration;
     _overlayPresenting = true;
@@ -455,6 +488,12 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           );
         case SessionPanel.admission:
           await presentSessionAdmission(navContext);
+        case SessionPanel.reorder:
+          await presentParticipantReorder(navContext);
+        case SessionPanel.banned:
+          await presentBannedParticipants(navContext);
+        case SessionPanel.declined:
+          await presentDeclinedParticipants(navContext);
         case SessionPanel.none:
           break;
       }
