@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
@@ -19,7 +20,8 @@ class _MockAuthRepository extends Mock implements AuthRepository {}
 class _MockSecureStorage extends Mock implements SecureStorage {}
 
 class _RecordingAdapter implements HttpClientAdapter {
-  RequestOptions? request;
+  final requests = <RequestOptions>[];
+  RequestOptions? get request => requests.isEmpty ? null : requests.last;
   DioException? failure;
 
   @override
@@ -28,7 +30,7 @@ class _RecordingAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
-    request = options;
+    requests.add(options);
     if (failure != null) throw failure!;
     return ResponseBody.fromString('{}', 200);
   }
@@ -68,6 +70,30 @@ void main() {
     when(
       () => secureStorage.delete(key: any(named: 'key')),
     ).thenAnswer((_) async {});
+    when(
+      () => secureStorage.replaceCredentials(
+        expectedRefreshToken: any(named: 'expectedRefreshToken'),
+        accessToken: any(named: 'accessToken'),
+        refreshToken: any(named: 'refreshToken'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(
+      () => secureStorage.clearCredentials(
+        expectedRefreshToken: any(named: 'expectedRefreshToken'),
+      ),
+    ).thenAnswer((_) async => true);
+    when(
+      () => secureStorage.hasRefreshToken(any()),
+    ).thenAnswer((_) async => true);
+    when(
+      () => secureStorage.hasAccessToken(any()),
+    ).thenAnswer((_) async => true);
+    when(() => secureStorage.readCredentials()).thenAnswer(
+      (_) async => (
+        accessToken: await secureStorage.read(key: AppConsts.accessTokenKey),
+        refreshToken: await secureStorage.read(key: AppConsts.refreshTokenKey),
+      ),
+    );
   });
 
   test(
@@ -102,15 +128,181 @@ void main() {
 
     check(adapter.request!.headers['Authorization']).equals('Bearer access-2');
     verify(
-      () =>
-          secureStorage.write(key: AppConsts.accessTokenKey, value: 'access-2'),
-    ).called(1);
-    verify(
-      () => secureStorage.write(
-        key: AppConsts.refreshTokenKey,
-        value: 'refresh-2',
+      () => secureStorage.replaceCredentials(
+        expectedRefreshToken: 'refresh-1',
+        accessToken: 'access-2',
+        refreshToken: 'refresh-2',
       ),
     ).called(1);
+  });
+
+  test('shares one refresh across concurrent expired-token requests', () async {
+    final bothReadAccess = Completer<void>();
+    final completeRefresh = Completer<TokenResponse>();
+    var accessReads = 0;
+    when(() => secureStorage.read(key: AppConsts.accessTokenKey)).thenAnswer((
+      _,
+    ) async {
+      if (++accessReads == 2) bothReadAccess.complete();
+      return 'expired-access';
+    });
+    var refreshReads = 0;
+    final bothReadRefresh = Completer<void>();
+    when(() => secureStorage.read(key: AppConsts.refreshTokenKey)).thenAnswer((
+      _,
+    ) async {
+      if (++refreshReads == 2) bothReadRefresh.complete();
+      return 'refresh-1';
+    });
+    when(
+      () => authRepository.isAccessTokenExpired('expired-access'),
+    ).thenReturn(true);
+    when(
+      () => authRepository.refreshAccessToken('refresh-1'),
+    ).thenAnswer((_) => completeRefresh.future);
+
+    final first = dio.get<void>('/first');
+    final second = dio.get<void>('/second');
+    await bothReadAccess.future;
+    await bothReadRefresh.future;
+    completeRefresh.complete(
+      const TokenResponse(
+        accessToken: 'access-2',
+        refreshToken: 'refresh-2',
+        expiresIn: 3600,
+      ),
+    );
+    await Future.wait([first, second]);
+
+    check(adapter.requests.length).equals(2);
+    check(
+      adapter.requests[0].headers['Authorization'],
+    ).equals('Bearer access-2');
+    check(
+      adapter.requests[1].headers['Authorization'],
+    ).equals('Bearer access-2');
+    verify(() => authRepository.refreshAccessToken('refresh-1')).called(1);
+    verify(
+      () => secureStorage.replaceCredentials(
+        expectedRefreshToken: 'refresh-1',
+        accessToken: 'access-2',
+        refreshToken: 'refresh-2',
+      ),
+    ).called(1);
+  });
+
+  test(
+    'rejects a refresh response after credentials change accounts',
+    () async {
+      when(
+        () => secureStorage.read(key: AppConsts.accessTokenKey),
+      ).thenAnswer((_) async => 'expired-access');
+      when(
+        () => secureStorage.read(key: AppConsts.refreshTokenKey),
+      ).thenAnswer((_) async => 'old-refresh');
+      when(
+        () => authRepository.isAccessTokenExpired('expired-access'),
+      ).thenReturn(true);
+      when(() => authRepository.refreshAccessToken('old-refresh')).thenAnswer(
+        (_) async => const TokenResponse(
+          accessToken: 'old-new-access',
+          refreshToken: 'old-new-refresh',
+          expiresIn: 3600,
+        ),
+      );
+      when(
+        () => secureStorage.replaceCredentials(
+          expectedRefreshToken: 'old-refresh',
+          accessToken: 'old-new-access',
+          refreshToken: 'old-new-refresh',
+        ),
+      ).thenAnswer((_) async => false);
+
+      await check(dio.get<void>('/old-account')).throws<DioException>();
+
+      check(adapter.request).isNull();
+    },
+  );
+
+  test(
+    'old account refresh failure cannot clear switched account credentials',
+    () async {
+      final oldRefreshStarted = Completer<void>();
+      final oldRefresh = Completer<TokenResponse>();
+      var refreshReads = 0;
+      when(
+        () => secureStorage.read(key: AppConsts.accessTokenKey),
+      ).thenAnswer((_) async => 'expired-access');
+      when(() => secureStorage.read(key: AppConsts.refreshTokenKey)).thenAnswer(
+        (_) async => ++refreshReads == 1 ? 'old-refresh' : 'new-refresh',
+      );
+      when(() => authRepository.isAccessTokenExpired(any())).thenReturn(true);
+      when(() => authRepository.refreshAccessToken('old-refresh')).thenAnswer((
+        _,
+      ) {
+        oldRefreshStarted.complete();
+        return oldRefresh.future;
+      });
+      when(() => authRepository.refreshAccessToken('new-refresh')).thenAnswer(
+        (_) async => const TokenResponse(
+          accessToken: 'new-access',
+          refreshToken: 'new-refresh-2',
+          expiresIn: 3600,
+        ),
+      );
+      when(
+        () => secureStorage.replaceCredentials(
+          expectedRefreshToken: 'new-refresh',
+          accessToken: 'new-access',
+          refreshToken: 'new-refresh-2',
+        ),
+      ).thenAnswer((_) async => true);
+      when(
+        () =>
+            secureStorage.clearCredentials(expectedRefreshToken: 'old-refresh'),
+      ).thenAnswer((_) async => false);
+
+      final oldRequest = dio.get<void>('/old-account');
+      await oldRefreshStarted.future;
+      await dio.get<void>('/new-account');
+      check(
+        adapter.request!.headers['Authorization'],
+      ).equals('Bearer new-access');
+
+      oldRefresh.completeError(
+        DioException(
+          requestOptions: RequestOptions(path: '/auth/refresh'),
+          type: DioExceptionType.badResponse,
+          response: Response(
+            requestOptions: RequestOptions(path: '/auth/refresh'),
+            statusCode: 401,
+          ),
+        ),
+      );
+      await check(oldRequest).throws<DioException>();
+
+      verify(
+        () =>
+            secureStorage.clearCredentials(expectedRefreshToken: 'old-refresh'),
+      ).called(1);
+      verifyNever(() => secureStorage.delete(key: any(named: 'key')));
+    },
+  );
+
+  test('rejects a non-expired token after an account switch', () async {
+    when(
+      () => secureStorage.read(key: AppConsts.accessTokenKey),
+    ).thenAnswer((_) async => 'old-account-access');
+    when(
+      () => authRepository.isAccessTokenExpired('old-account-access'),
+    ).thenReturn(false);
+    when(
+      () => secureStorage.hasAccessToken('old-account-access'),
+    ).thenAnswer((_) async => false);
+
+    await check(dio.get<void>('/old-account')).throws<DioException>();
+
+    check(adapter.request).isNull();
   });
 
   test(
@@ -119,6 +311,9 @@ void main() {
       when(
         () => secureStorage.read(key: AppConsts.accessTokenKey),
       ).thenAnswer((_) async => 'valid-access');
+      when(
+        () => secureStorage.read(key: AppConsts.refreshTokenKey),
+      ).thenAnswer((_) async => null);
       when(
         () => authRepository.isAccessTokenExpired('valid-access'),
       ).thenReturn(false);
@@ -196,10 +391,7 @@ void main() {
       check(error).isNotNull();
       check(error!.error).isA<AppAuthException>();
       verify(
-        () => secureStorage.delete(key: AppConsts.accessTokenKey),
-      ).called(1);
-      verify(
-        () => secureStorage.delete(key: AppConsts.refreshTokenKey),
+        () => secureStorage.clearCredentials(expectedRefreshToken: 'refresh-1'),
       ).called(1);
     },
   );

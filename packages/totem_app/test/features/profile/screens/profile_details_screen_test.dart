@@ -42,14 +42,14 @@ final class _FakeAuthController extends MobileAuthController {
 final class _FakeUserProfileController extends UserProfileController {
   _FakeUserProfileController(this.onUpdate);
 
-  final Future<bool> Function({required String name, required String email})
+  final Future<void> Function({required String name, required String email})
   onUpdate;
 
   @override
   FutureOr<void> build() {}
 
   @override
-  Future<bool> updateUserProfile({
+  Future<void> updateUserProfile({
     String? name,
     String? email,
     Object? profileImage,
@@ -109,7 +109,7 @@ void main() {
   testWidgets(
     'profile save exposes loading and prevents duplicate submission',
     (tester) async {
-      final update = Completer<bool>();
+      final update = Completer<void>();
       var calls = 0;
       final profile = _FakeUserProfileController(({
         required name,
@@ -138,7 +138,7 @@ void main() {
       await tester.tap(find.byType(mui.ElevatedButton));
       check(calls).equals(1);
 
-      update.complete(true);
+      update.complete();
       await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -154,7 +154,9 @@ void main() {
       required email,
     }) {
       calls++;
-      return Future.value(calls > 1);
+      return calls > 1
+          ? Future<void>.value()
+          : Future<void>.error(StateError('save failed'));
     });
     await pumpScreen(tester, profile: profile);
 

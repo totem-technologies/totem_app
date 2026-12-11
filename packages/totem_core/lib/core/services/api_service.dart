@@ -8,8 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_dio/sentry_dio.dart';
 import 'package:totem_core/auth/repositories/auth_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart' as api;
+import 'package:totem_core/core/api/api_client/models/token_response.dart';
 import 'package:totem_core/core/config/app_config.dart';
-import 'package:totem_core/core/config/consts.dart';
+
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/services/secure_storage.dart';
@@ -38,22 +39,23 @@ final apiServiceProvider = Provider<api.ClientApi>((ref) {
 }, name: 'Totem API Service Provider');
 
 class AuthTokenInterceptor extends dio.Interceptor {
-  const AuthTokenInterceptor({
+  AuthTokenInterceptor({
     required this.secureStorage,
     required this.authRepository,
   });
 
   final SecureStorage secureStorage;
   final ValueGetter<AuthRepository> authRepository;
+  String? _refreshingToken;
+  Future<TokenResponse?>? _refreshing;
 
   @override
   Future<void> onRequest(
     dio.RequestOptions options,
     dio.RequestInterceptorHandler handler,
   ) async {
-    String? accessToken = await secureStorage.read(
-      key: AppConsts.accessTokenKey,
-    );
+    final credentials = await secureStorage.readCredentials();
+    String? accessToken = credentials.accessToken;
 
     // Refresh endpoints must be callable without a valid access token.
     if (options.path.endsWith('/auth/refresh') ||
@@ -66,36 +68,33 @@ class AuthTokenInterceptor extends dio.Interceptor {
     final authRepository = this.authRepository();
     if (authRepository.isAccessTokenExpired(accessToken)) {
       logger.d('🔑 Access token expired, refreshing...');
-      final refreshToken = await secureStorage.read(
-        key: AppConsts.refreshTokenKey,
-      );
+      final refreshToken = credentials.refreshToken;
 
       if (refreshToken != null) {
         try {
-          final response = await authRepository.refreshAccessToken(
-            refreshToken,
-          );
+          final response = await _refreshAccessToken(refreshToken);
+          if (response == null) {
+            _rejectUnauthenticated(options, handler);
+            return;
+          }
           accessToken = response.accessToken;
 
           logger.d('🔑 Access Token refreshed successfully');
-          await secureStorage.write(
-            key: AppConsts.accessTokenKey,
-            value: response.accessToken,
-          );
-          await secureStorage.write(
-            key: AppConsts.refreshTokenKey,
-            value: response.refreshToken,
-          );
         } on Exception catch (error, stackTrace) {
           // Network failures should not log the user out.
           if (error is DioException &&
               error.type != DioExceptionType.badResponse) {
-            handler.next(options);
+            if (await secureStorage.hasRefreshToken(refreshToken)) {
+              handler.next(options);
+            } else {
+              _rejectUnauthenticated(options, handler);
+            }
             return;
           }
 
-          await secureStorage.delete(key: AppConsts.accessTokenKey);
-          await secureStorage.delete(key: AppConsts.refreshTokenKey);
+          await secureStorage.clearCredentials(
+            expectedRefreshToken: refreshToken,
+          );
           ErrorHandler.logError(
             error,
             stackTrace: stackTrace,
@@ -115,10 +114,55 @@ class AuthTokenInterceptor extends dio.Interceptor {
       }
     }
 
-    if (accessToken != null && !options.headers.containsKey('Authorization')) {
-      options.headers['Authorization'] = 'Bearer $accessToken';
+    if (!options.headers.containsKey('Authorization')) {
+      if (!await secureStorage.hasAccessToken(accessToken)) {
+        _rejectUnauthenticated(options, handler);
+        return;
+      }
+      if (accessToken != null) {
+        options.headers['Authorization'] = 'Bearer $accessToken';
+      }
     }
     handler.next(options);
+  }
+
+  Future<TokenResponse?> _refreshAccessToken(String refreshToken) {
+    final pending = _refreshing;
+    if (pending != null && _refreshingToken == refreshToken) return pending;
+
+    late final Future<TokenResponse?> refresh;
+    refresh =
+        (() async {
+          final response = await authRepository().refreshAccessToken(
+            refreshToken,
+          );
+          final stored = await secureStorage.replaceCredentials(
+            expectedRefreshToken: refreshToken,
+            accessToken: response.accessToken,
+            refreshToken: response.refreshToken,
+          );
+          return stored ? response : null;
+        })().whenComplete(() {
+          if (identical(_refreshing, refresh)) {
+            _refreshing = null;
+            _refreshingToken = null;
+          }
+        });
+    _refreshingToken = refreshToken;
+    _refreshing = refresh;
+    return refresh;
+  }
+
+  void _rejectUnauthenticated(
+    dio.RequestOptions options,
+    dio.RequestInterceptorHandler handler,
+  ) {
+    handler.reject(
+      DioException(
+        requestOptions: options,
+        error: AppAuthException.unauthenticated(),
+      ),
+    );
   }
 }
 

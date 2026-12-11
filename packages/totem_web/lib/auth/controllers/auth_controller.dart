@@ -9,6 +9,7 @@ import 'package:web/web.dart' as web;
 class WebAuthController extends AuthController {
   final _authStateController = StreamController<AuthState>.broadcast();
   Completer<void>? _checkExistingAuthCompleter;
+  bool _isLoggingOut = false;
 
   UserRepository get _userRepository => ref.read(userRepositoryProvider);
 
@@ -35,6 +36,8 @@ class WebAuthController extends AuthController {
 
   @override
   Future<void> checkExistingAuth() async {
+    if (_isLoggingOut) return;
+
     if (_checkExistingAuthCompleter == null) {
       _checkExistingAuthCompleter = Completer<void>();
 
@@ -65,7 +68,16 @@ class WebAuthController extends AuthController {
 
   @override
   Future<void> logout() async {
-    _setState(AuthState.unauthenticated());
+    _isLoggingOut = true;
+    try {
+      final checkExistingAuth = _checkExistingAuthCompleter;
+      if (checkExistingAuth != null) {
+        await checkExistingAuth.future;
+      }
+      _setState(AuthState.unauthenticated());
+    } finally {
+      _isLoggingOut = false;
+    }
   }
 
   bool _hasSessionCookie() {

@@ -65,6 +65,7 @@ class _FakeMobileAuthController extends MobileAuthController {
 
   void emit(AuthState nextState) {
     _currentState = nextState;
+    state = nextState;
     _authChanges.add(nextState);
   }
 
@@ -571,6 +572,39 @@ void main() {
     ),
   );
 
+  testWidgets('rejoin does not navigate after auth changes while leaving', (
+    tester,
+  ) async {
+    final leaveCompletion = Completer<void>();
+    final activeSession = _FakeSessionController(leaveCompletion);
+    _FakeMobileAuthController? authController;
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      currentSession: activeSession,
+      onAuthController: (controller) => authController = controller,
+    );
+    final owner = TotemRouter.instance as AppTotemRouter;
+    final context = tester.element(find.byType(Scaffold).first);
+    final navigation = owner.toSpaceSessionForRejoin(
+      context,
+      'garden',
+      'gathering',
+    );
+    await activeSession.leaveStarted.future;
+
+    authController!.emit(AuthState.unauthenticated());
+    await tester.pump();
+    leaveCompletion.complete();
+    await navigation;
+    await tester.pump();
+
+    check(router.state.uri.path).equals(RouteNames.login);
+  });
+
   testWidgets('rejoin propagates leave failure without navigating', (
     tester,
   ) async {
@@ -756,43 +790,167 @@ void main() {
       ).equals(RouteNames.spaceSession('garden', 'gathering'));
     });
 
-    for (final confirmed in [true, false]) {
-      testWidgets(
-        'clearing handler while confirmation is pending honors $confirmed',
-        (tester) async {
-          final router = await _pumpRouter(
-            tester,
-            authState: AuthState.authenticated(
-              user: _testUser(slug: 'user', name: 'Alex'),
-            ),
-            hasSeenWelcome: true,
-            extraOverrides: _notificationRouteOverrides(),
-          );
-          final owner = TotemRouter.instance as AppTotemRouter;
-          final confirmation = Completer<bool>();
-          Future<bool> handler() => confirmation.future;
-          owner.setActiveSessionNotificationHandlerForSession(
-            'another-session',
-            handler,
-          );
-          const currentLocation = RouteNames.home;
-
-          owner.handleSessionNotification(payload);
+    testWidgets(
+      'confirmed notification navigates when handler clears before returning',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          tester.binding.imageCache.clearLiveImages();
+          tester.binding.imageCache.clear();
+          await const AssetImage(
+            TotemImageAssets.genericBackground,
+            package: 'totem_core',
+          ).evict();
+          await const AssetImage(
+            TotemImageAssets.welcomeCardImage,
+            package: 'totem_core',
+          ).evict();
+        });
+        Future<bool> handler() async {
           owner.clearActiveSessionNotificationHandlerForSession(
             'another-session',
             handler,
           );
-          confirmation.complete(confirmed);
-          await tester.pumpAndSettle();
+          return true;
+        }
 
-          check(router.state.uri.path).equals(
-            confirmed
-                ? RouteNames.spaceSession('garden', 'gathering')
-                : currentLocation,
-          );
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        owner.handleSessionNotification(payload);
+        await tester.pumpAndSettle();
+
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'gathering'));
+      },
+    );
+
+    testWidgets('replacement handler confirms deferred notification', (
+      tester,
+    ) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        extraOverrides: _notificationRouteOverrides(),
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final oldConfirmation = Completer<bool>();
+      final newConfirmation = Completer<bool>();
+      var replacementCalls = 0;
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () => oldConfirmation.future,
+      );
+      owner.handleSessionNotification(payload);
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () {
+          replacementCalls++;
+          return newConfirmation.future;
         },
       );
-    }
+
+      oldConfirmation.complete(true);
+      await tester.pump();
+
+      check(replacementCalls).equals(1);
+      check(router.state.uri.path).equals(RouteNames.home);
+      newConfirmation.complete(false);
+      await tester.pumpAndSettle();
+      check(router.state.uri.path).equals(RouteNames.home);
+    });
+
+    testWidgets(
+      'fresh notification navigates after the active handler is cleared',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        final confirmation = Completer<bool>();
+        Future<bool> handler() => confirmation.future;
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        owner.handleSessionNotification(payload);
+        owner.clearActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+
+        owner.handleSessionNotification(
+          const SessionNotificationPayload(
+            type: NotificationType.sessionStarting,
+            spaceSlug: 'garden',
+            sessionSlug: 'prejoin',
+          ),
+        );
+        await tester.pump();
+
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+        confirmation.complete(true);
+        await tester.pumpAndSettle();
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+      },
+    );
+
+    testWidgets('latest notification wins while confirmation is pending', (
+      tester,
+    ) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        extraOverrides: _notificationRouteOverrides(),
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final confirmation = Completer<bool>();
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () => confirmation.future,
+      );
+      owner.handleSessionNotification(payload);
+      owner.handleSessionNotification(
+        const SessionNotificationPayload(
+          type: NotificationType.sessionStarting,
+          spaceSlug: 'garden',
+          sessionSlug: 'prejoin',
+        ),
+      );
+      confirmation.complete(true);
+      await tester.pumpAndSettle();
+
+      check(
+        router.state.uri.path,
+      ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+    });
 
     testWidgets('notification during prejoin navigates without a handler', (
       tester,

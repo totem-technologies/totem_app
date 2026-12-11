@@ -92,7 +92,6 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
   sdk.EventsListener<sdk.AudioVisualizerEvent>? _visualizerListener;
   StreamSubscription<List<double>>? _sampleSubscription;
 
-  int _listenerGeneration = 0;
   Future<void> _lifecycle = Future.value();
   DateTime? _lastUiUpdateAt;
   DateTime? _lastVisualizerEventAt;
@@ -178,12 +177,11 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
   }
 
   void _reattachListeners() {
-    final generation = ++_listenerGeneration;
     _lifecycle = _lifecycle.then((_) async {
       await _detachListeners();
-      if (!mounted || generation != _listenerGeneration) return;
+      if (!mounted) return;
       _resetSamples();
-      await _attachListeners(generation: generation);
+      await _attachListeners();
     });
   }
 
@@ -275,36 +273,47 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
     _scheduleUiUpdate();
   }
 
-  Future<void> _attachListeners({required int generation}) async {
+  Future<void> _attachListeners() async {
     sdk.AudioVisualizer? visualizer;
     sdk.EventsListener<sdk.AudioVisualizerEvent>? visualizerListener;
 
     try {
-      if (!mounted ||
-          generation != _listenerGeneration ||
-          !_audioVisualizerCircuitBreaker.canAttempt) {
+      if (!mounted || !_audioVisualizerCircuitBreaker.canAttempt) {
         _visualizerUnavailable = true;
         return;
       }
 
       final sampleLevels = widget.sampleLevels;
+      final audioTrack = widget.audioTrack;
+      final barCount = widget.barCount;
       if (sampleLevels != null) {
         await _sampleSubscription?.cancel();
         _sampleSubscription = sampleLevels.listen((samples) {
-          if (!mounted || generation != _listenerGeneration) return;
+          if (!mounted ||
+              widget.sampleLevels != sampleLevels ||
+              !identical(widget.audioTrack, audioTrack) ||
+              widget.barCount != barCount) {
+            return;
+          }
           _receiveSamples(samples);
         });
         return;
       }
 
       visualizer = sdk.createVisualizer(
-        widget.audioTrack,
-        options: sdk.AudioVisualizerOptions(barCount: widget.barCount),
+        audioTrack,
+        options: sdk.AudioVisualizerOptions(barCount: barCount),
       );
 
       visualizerListener = visualizer.createListener()
         ..on<sdk.AudioVisualizerEvent>((element) {
-          if (!mounted || generation != _listenerGeneration) return;
+          if (!mounted ||
+              !identical(_visualizerListener, visualizerListener) ||
+              !identical(widget.audioTrack, audioTrack) ||
+              widget.barCount != barCount ||
+              widget.sampleLevels != sampleLevels) {
+            return;
+          }
 
           _lastVisualizerEventAt = DateTime.now();
           _lastRestartAttemptAt = null;
@@ -312,8 +321,10 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
           _receiveSamples(element.event);
         });
 
+      _visualizer = visualizer;
+      _visualizerListener = visualizerListener;
       await visualizer.start();
-      if (!mounted || generation != _listenerGeneration) {
+      if (!mounted || !identical(_visualizer, visualizer)) {
         await _disposeResources(
           visualizer: visualizer,
           visualizerListener: visualizerListener,
@@ -321,9 +332,11 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
         return;
       }
       _lastVisualizerEventAt ??= DateTime.now();
-      _visualizer = visualizer;
-      _visualizerListener = visualizerListener;
     } catch (error, stackTrace) {
+      if (identical(_visualizer, visualizer)) _visualizer = null;
+      if (identical(_visualizerListener, visualizerListener)) {
+        _visualizerListener = null;
+      }
       await _disposeResources(
         visualizer: visualizer,
         visualizerListener: visualizerListener,
@@ -358,7 +371,6 @@ class _SoundWaveformWidgetState extends State<SoundWaveformWidget> {
   void dispose() {
     _pendingUiUpdate?.cancel();
     _visualizerWatchdogTimer?.cancel();
-    _listenerGeneration++;
     _lifecycle = _lifecycle.then((_) => _detachListeners());
     _samples.dispose();
     super.dispose();

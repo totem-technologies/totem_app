@@ -45,26 +45,30 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
       _loading = true;
     });
 
-    final updated = await ref
-        .read(userProfileControllerProvider.notifier)
-        .updateUserProfile(
-          name: _nameController.text.trim(),
-          email: _emailController.text.trim(),
+    try {
+      await ref
+          .read(userProfileControllerProvider.notifier)
+          .updateUserProfile(
+            name: _nameController.text.trim(),
+            email: _emailController.text.trim(),
+          );
+    } catch (_) {
+      if (mounted) {
+        ErrorHandler.showErrorSnackBar(
+          context,
+          'Failed to update profile. Try again later.',
         );
+        setState(() => _loading = false);
+      }
+      return;
+    }
 
     if (!mounted) return;
 
-    if (updated) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile updated successfully')),
-      );
-      Navigator.of(context).pop();
-    } else {
-      ErrorHandler.showErrorSnackBar(
-        context,
-        'Failed to update profile. Try again later.',
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Profile updated successfully')),
+    );
+    Navigator.of(context).pop();
 
     setState(() {
       _loading = false;

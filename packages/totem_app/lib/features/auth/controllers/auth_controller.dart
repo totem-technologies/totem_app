@@ -288,13 +288,9 @@ class MobileAuthController extends AuthController {
 
   Future<void> _storeTokens(String accessToken, String refreshToken) async {
     try {
-      await _secureStorage.write(
-        key: AppConsts.accessTokenKey,
-        value: accessToken,
-      );
-      await _secureStorage.write(
-        key: AppConsts.refreshTokenKey,
-        value: refreshToken,
+      await _secureStorage.writeCredentials(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
       );
     } catch (error, stackTrace) {
       ErrorHandler.logError(
@@ -310,8 +306,7 @@ class MobileAuthController extends AuthController {
   Future<void> _clearTokens() async {
     try {
       logger.i('🔑 Clearing stored tokens and user data');
-      await _secureStorage.delete(key: AppConsts.accessTokenKey);
-      await _secureStorage.delete(key: AppConsts.refreshTokenKey);
+      await _secureStorage.deleteCredentials();
       await ref.read(localStorageServiceProvider).clearUser();
       await ref.read(cacheServiceProvider).clearCache();
       // Note: We intentionally don't clear welcome onboarding flag here

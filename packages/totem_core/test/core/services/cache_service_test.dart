@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -49,6 +50,40 @@ void main() {
     check(await cache.read('key')).isNull();
     verify(() => storage.delete(key: 'key')).called(1);
   });
+
+  test(
+    'clearCache waits for an in-flight write before deleting caches',
+    () async {
+      final writeStarted = Completer<void>();
+      final finishWrite = Completer<void>();
+      when(
+        () => storage.write(
+          key: any(named: 'key'),
+          value: any(named: 'value'),
+        ),
+      ).thenAnswer((_) async {
+        writeStarted.complete();
+        await finishWrite.future;
+      });
+
+      final write = cache.write(key: 'key', value: {'answer': 42});
+      await writeStarted.future;
+      final clear = cache.clearCache();
+      verifyNever(() => storage.delete(key: AppConsts.storageSpacesListKey));
+
+      finishWrite.complete();
+      await write;
+      await clear;
+
+      verifyInOrder([
+        () => storage.write(
+          key: 'key',
+          value: any(named: 'value'),
+        ),
+        () => storage.delete(key: AppConsts.storageSpacesListKey),
+      ]);
+    },
+  );
 
   test('clearCache removes every cache namespace', () async {
     when(() => storage.delete(key: any(named: 'key'))).thenAnswer((_) async {});

@@ -57,6 +57,56 @@ void main() {
     check(await storage.read(key: 'token')).isNull();
   });
 
+  test('does not restore credentials after a queued logout clear', () async {
+    when(() => plugin.delete(key: 'access_token')).thenAnswer((_) async {});
+    when(() => plugin.delete(key: 'refresh_token')).thenAnswer((_) async {});
+    when(() => plugin.read(key: 'refresh_token')).thenAnswer((_) async => null);
+    when(
+      () => plugin.write(
+        key: any(named: 'key'),
+        value: any(named: 'value'),
+      ),
+    ).thenAnswer((_) async {});
+
+    final logout = storage.deleteCredentials();
+    final refresh = storage.replaceCredentials(
+      expectedRefreshToken: 'refresh-1',
+      accessToken: 'access-2',
+      refreshToken: 'refresh-2',
+    );
+
+    await logout;
+    check(await refresh).equals(false);
+    verifyInOrder([
+      () => plugin.delete(key: 'access_token'),
+      () => plugin.delete(key: 'refresh_token'),
+      () => plugin.read(key: 'refresh_token'),
+    ]);
+    verifyNever(() => plugin.write(key: 'access_token', value: 'access-2'));
+  });
+
+  test('serializes deleteAll before a credential replacement', () async {
+    when(() => plugin.deleteAll()).thenAnswer((_) async {});
+    when(() => plugin.read(key: 'refresh_token')).thenAnswer((_) async => null);
+    when(
+      () => plugin.write(
+        key: any(named: 'key'),
+        value: any(named: 'value'),
+      ),
+    ).thenAnswer((_) async {});
+
+    final clear = storage.deleteAll();
+    final replacement = storage.replaceCredentials(
+      expectedRefreshToken: 'old-refresh',
+      accessToken: 'old-access-2',
+      refreshToken: 'old-refresh-2',
+    );
+
+    await clear;
+    check(await replacement).equals(false);
+    verifyNever(() => plugin.write(key: 'access_token', value: 'old-access-2'));
+  });
+
   test('swallows delete and deleteAll failures', () async {
     when(
       () => plugin.delete(key: 'token'),

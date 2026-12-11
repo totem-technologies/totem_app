@@ -12,31 +12,41 @@ final cacheServiceProvider = Provider<CacheService>((ref) {
 }, name: 'Cache Service Provider');
 
 class CacheService {
-  const CacheService(this._secureStorage);
+  CacheService(this._secureStorage);
 
   final SecureStorage _secureStorage;
+  Future<void> _pendingOperations = Future<void>.value();
 
-  Future<void> clearCache() async {
+  Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _pendingOperations.then((_) => operation());
+    _pendingOperations = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  Future<void> clearCache() => _serialize(() async {
     await _secureStorage.delete(key: AppConsts.storageSpacesListKey);
     await _secureStorage.delete(key: AppConsts.storageSpacesSummaryKey);
     await _secureStorage.delete(key: AppConsts.storageSubscribedSpacesKey);
     await _secureStorage.delete(key: AppConsts.storageSessionsHistoryKey);
-  }
+  });
 
   Future<void> write({
     required String key,
     required Map<String, dynamic> value,
     DateTime? expirationDate,
-  }) async {
+  }) => _serialize(() async {
     final data = {
       'value': value,
       'expirationDate': expirationDate?.toIso8601String(),
       'timestamp': DateTime.now().toIso8601String(),
     };
     await _secureStorage.write(key: key, value: jsonEncode(data));
-  }
+  });
 
-  Future<Map<String, dynamic>?> read(String key) async {
+  Future<Map<String, dynamic>?> read(String key) => _serialize(() async {
     logger.d('Reading cache for key: $key');
     final dataJson = await _secureStorage.read(key: key);
     if (dataJson == null) return null;
@@ -65,7 +75,7 @@ class CacheService {
 
     await _secureStorage.delete(key: key);
     return null;
-  }
+  });
 
   // Spaces cache methods
 
@@ -86,9 +96,9 @@ class CacheService {
         .toList();
   }
 
-  Future<void> clearSpaces() async {
-    await _secureStorage.delete(key: AppConsts.storageSpacesListKey);
-  }
+  Future<void> clearSpaces() => _serialize(
+    () => _secureStorage.delete(key: AppConsts.storageSpacesListKey),
+  );
 
   // Spaces Summary
 
@@ -104,9 +114,9 @@ class CacheService {
     return data != null ? SummarySpacesSchema.fromJson(data) : null;
   }
 
-  Future<void> clearSpacesSummary() async {
-    await _secureStorage.delete(key: AppConsts.storageSpacesSummaryKey);
-  }
+  Future<void> clearSpacesSummary() => _serialize(
+    () => _secureStorage.delete(key: AppConsts.storageSpacesSummaryKey),
+  );
 
   // Subscribed Spaces
 
@@ -126,9 +136,9 @@ class CacheService {
         .toList();
   }
 
-  Future<void> clearSubscribedSpaces() async {
-    await _secureStorage.delete(key: AppConsts.storageSubscribedSpacesKey);
-  }
+  Future<void> clearSubscribedSpaces() => _serialize(
+    () => _secureStorage.delete(key: AppConsts.storageSubscribedSpacesKey),
+  );
 
   // Sessions History
 
@@ -148,7 +158,7 @@ class CacheService {
         .toList();
   }
 
-  Future<void> clearSessionsHistory() async {
-    await _secureStorage.delete(key: AppConsts.storageSessionsHistoryKey);
-  }
+  Future<void> clearSessionsHistory() => _serialize(
+    () => _secureStorage.delete(key: AppConsts.storageSessionsHistoryKey),
+  );
 }

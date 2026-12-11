@@ -202,9 +202,9 @@ void main() {
       ),
     );
     when(
-      () => mockSecureStorage.write(
-        key: any(named: 'key'),
-        value: any(named: 'value'),
+      () => mockSecureStorage.writeCredentials(
+        accessToken: any(named: 'accessToken'),
+        refreshToken: any(named: 'refreshToken'),
       ),
     ).thenAnswer((_) async {});
     when(() => mockUserRepository.currentUser).thenAnswer((_) async => user);
@@ -292,7 +292,7 @@ void main() {
         () => mockUserRepository.currentUser,
       ).thenThrow(Exception('unauthorized'));
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -300,12 +300,7 @@ void main() {
       await getController().checkExistingAuth();
 
       check(getState().status).equals(AuthStatus.unauthenticated);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
-      ).called(1);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.refreshTokenKey),
-      ).called(1);
+      verify(() => mockSecureStorage.deleteCredentials()).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);
       verify(() => mockCacheService.clearCache()).called(1);
     });
@@ -371,9 +366,9 @@ void main() {
           () => mockAuthRepository.verifyPin(email, pin),
         ).thenAnswer((_) async => mockTokenResponse);
         when(
-          () => mockSecureStorage.write(
-            key: any(named: 'key'),
-            value: any(named: 'value'),
+          () => mockSecureStorage.writeCredentials(
+            accessToken: any(named: 'accessToken'),
+            refreshToken: any(named: 'refreshToken'),
           ),
         ).thenAnswer((_) async {});
         when(
@@ -394,15 +389,9 @@ void main() {
 
         verify(() => mockAuthRepository.verifyPin(email, pin)).called(1);
         verify(
-          () => mockSecureStorage.write(
-            key: AppConsts.accessTokenKey,
-            value: 'access',
-          ),
-        ).called(1);
-        verify(
-          () => mockSecureStorage.write(
-            key: AppConsts.refreshTokenKey,
-            value: 'refresh',
+          () => mockSecureStorage.writeCredentials(
+            accessToken: 'access',
+            refreshToken: 'refresh',
           ),
         ).called(1);
         verify(() => mockUserRepository.currentUser).called(1);
@@ -433,7 +422,7 @@ void main() {
         () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
       ).thenAnswer((_) async => null);
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -463,7 +452,7 @@ void main() {
         () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
       ).thenAnswer((_) async => null);
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -533,7 +522,7 @@ void main() {
           () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
         ).thenAnswer((_) async => null);
         when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
+          () => mockSecureStorage.deleteCredentials(),
         ).thenAnswer((_) async {});
         when(
           () => mockLocalStorageService.clearUser(),
@@ -548,7 +537,7 @@ void main() {
         verifyInOrder([
           () => mockAuthRepository.unregisterFid('fid'),
           () => mockFirebaseMessaging.unregister(),
-          () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
+          () => mockSecureStorage.deleteCredentials(),
         ]);
         verifyNever(() => mockAuthRepository.registerFid('late-fid'));
         verifyNever(() => mockFirebaseMessaging.register(vapidKey: null));
@@ -568,7 +557,7 @@ void main() {
           () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
         ).thenAnswer((_) async => null);
         when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
+          () => mockSecureStorage.deleteCredentials(),
         ).thenAnswer((_) async {});
         when(
           () => mockLocalStorageService.clearUser(),
@@ -602,7 +591,7 @@ void main() {
           () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
         ).thenAnswer((_) async => null);
         when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
+          () => mockSecureStorage.deleteCredentials(),
         ).thenAnswer((_) async {});
         when(
           () => mockLocalStorageService.clearUser(),
@@ -623,7 +612,7 @@ void main() {
         () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
       ).thenAnswer((_) async => 'refresh_token');
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -650,7 +639,7 @@ void main() {
         () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
       ).thenAnswer((_) async => 'refresh_token');
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -665,9 +654,7 @@ void main() {
       check(getState().status).equals(AuthStatus.unauthenticated);
       check(getController().isAuthenticated).equals(false);
       verify(() => mockAuthRepository.logout('refresh_token')).called(1);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
-      ).called(1);
+      verify(() => mockSecureStorage.deleteCredentials()).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);
     });
 
@@ -680,7 +667,7 @@ void main() {
         () => mockAnalyticsService.logAccountDeleted(),
       ).thenAnswer((_) async {});
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockSecureStorage.deleteAll()).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
