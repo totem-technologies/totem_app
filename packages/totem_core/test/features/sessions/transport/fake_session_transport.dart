@@ -172,6 +172,10 @@ class FakeSessionTransport implements SessionTransport {
     _disposed = true;
     underlyingDisposals++;
     connectionState = SessionTransportConnectionState.disconnected;
-    await _events.close();
+    try {
+      await localMedia.release();
+    } finally {
+      await _events.close();
+    }
   }
 }

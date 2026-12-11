@@ -466,6 +466,69 @@ void main() {
       );
 
       test(
+        'terminal transport disconnect releases media without a screen',
+        () async {
+          const options = SessionOptions(
+            sessionSlug: 'terminal-disconnect',
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: false,
+            speakerEnabled: true,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+          );
+          final factory = FakeSessionTransportFactory();
+          late SessionController controller;
+          final container = ProviderContainer(
+            overrides: [
+              sessionProvider(options.sessionSlug).overrideWithValue(
+                AsyncData(_createSessionEvent(options.sessionSlug)),
+              ),
+              sessionTransportFactoryProvider(
+                options,
+              ).overrideWithValue(factory),
+              roomStateProvider(
+                options.sessionSlug,
+              ).overrideWith((_) => controller.state.roomState),
+              authControllerProvider.overrideWith(
+                () => FakeAuthController(AuthState.unauthenticated()),
+              ),
+            ],
+          );
+          final subscription = container.listen(
+            sessionControllerProvider(options),
+            (_, _) {},
+          );
+          controller = container.read(
+            sessionControllerProvider(options).notifier,
+          );
+          try {
+            check(await controller.join()).equals(SessionJoinResult.success);
+            final transport = factory.created.single
+              ..emit(
+                const TransportConnectionChanged(
+                  SessionTransportConnectionState.disconnected,
+                ),
+              );
+
+            await controller.runtime.cleaning;
+            check(
+              controller.state.connectionState,
+            ).equals(RoomConnectionState.disconnected);
+            check(factory.localMedia.releaseCount).equals(1);
+            check(transport.underlyingDisposals).equals(1);
+            check(controller.transport).isNull();
+
+            await controller.disposeConnection();
+            check(factory.localMedia.releaseCount).equals(1);
+            check(transport.underlyingDisposals).equals(1);
+          } finally {
+            subscription.close();
+            container.dispose();
+          }
+        },
+      );
+
+      test(
         'transport connect failure retries through a new factory connection',
         () async {
           const options = SessionOptions(
@@ -1923,6 +1986,130 @@ void main() {
           }
         },
       );
+
+      test('reconciled snapshots use reducer version acceptance', () async {
+        const eventSlug = 'test-session';
+        const options = SessionOptions(
+          sessionSlug: eventSlug,
+          token: 'test-token',
+          cameraEnabled: false,
+          microphoneEnabled: false,
+          cameraOptions: SessionController.defaultCameraCaptureOptions,
+          speakerEnabled: true,
+        );
+        const active = RoomState(
+          keeper: 'keeper',
+          nextSpeaker: Omittable(''),
+          currentSpeaker: Omittable(''),
+          status: RoomStatus.active,
+          turnState: TurnState.idle,
+          sessionSlug: eventSlug,
+          statusDetail: RoomStateStatusDetailActive(ActiveDetail()),
+          talkingOrder: [],
+          version: 2,
+          roundNumber: 1,
+        );
+        const stale = RoomState(
+          keeper: 'keeper',
+          nextSpeaker: Omittable(''),
+          currentSpeaker: Omittable(''),
+          status: RoomStatus.waitingRoom,
+          turnState: TurnState.idle,
+          sessionSlug: eventSlug,
+          statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
+          talkingOrder: [],
+          version: 1,
+          roundNumber: 0,
+        );
+        const ended = RoomState(
+          keeper: 'keeper',
+          nextSpeaker: Omittable(''),
+          currentSpeaker: Omittable(''),
+          status: RoomStatus.ended,
+          turnState: TurnState.idle,
+          sessionSlug: eventSlug,
+          statusDetail: RoomStateStatusDetailEnded(
+            EndedDetail(reason: EndReason.keeperEnded),
+          ),
+          talkingOrder: [],
+          version: 2,
+          roundNumber: 1,
+        );
+        final reconcileResults = [
+          Completer<RoomState>(),
+          Completer<RoomState>(),
+        ];
+        var reconcileIndex = 0;
+        final container = ProviderContainer(
+          overrides: [
+            sessionProvider(
+              eventSlug,
+            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+            authControllerProvider.overrideWith(
+              () => FakeAuthController(AuthState.unauthenticated()),
+            ),
+            roomStateProvider(eventSlug).overrideWith((_) async => active),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControllerSessionRepository(
+                ref,
+                fallback: active,
+                reconcile: () => reconcileResults[reconcileIndex++].future,
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        final subscription = container.listen(
+          sessionControllerProvider(options),
+          (_, _) {},
+          fireImmediately: true,
+        );
+        addTearDown(subscription.close);
+        final controller = container.read(
+          sessionControllerProvider(options).notifier,
+        );
+        final participant = MockLocalParticipant();
+        when(participant.unpublishAllTracks).thenAnswer((_) async {});
+        when(
+          () => participant.setCameraEnabled(any<bool>()),
+        ).thenAnswer((_) async => null);
+        when(
+          () => participant.setMicrophoneEnabled(
+            false,
+            audioCaptureOptions: any(named: 'audioCaptureOptions'),
+          ),
+        ).thenAnswer((_) async => null);
+        final activation = controller.activateConnectedRoom(
+          room: _CountingRoom(
+            participant,
+            metadata: jsonEncode(active.toJson()),
+          ),
+        );
+        try {
+          check(await activation).equals(SessionJoinResult.success);
+          await pumpEventQueue();
+          final staleRecovery = controller.runtime.polling.request(
+            reconcile: true,
+          );
+          await pumpEventQueue();
+          reconcileResults[0].complete(stale);
+          await staleRecovery;
+          check(controller.state.roomState.version).equals(2);
+          check(controller.state.roomState.status).equals(RoomStatus.active);
+
+          final endedRecovery = controller.runtime.polling.request(
+            reconcile: true,
+          );
+          await pumpEventQueue();
+          // Complete the next reconciliation with the terminal state at the
+          // same version as the current snapshot.
+          reconcileResults[1].complete(ended);
+          await endedRecovery;
+          check(controller.state.roomState.status).equals(RoomStatus.ended);
+        } finally {
+          await controller.leave();
+        }
+      });
 
       test('adopts an already-connected room only once', () async {
         const eventSlug = 'test-session';

@@ -143,29 +143,11 @@ class _SessionDisconnectedScreenState
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!ref.context.mounted) return;
-      _releaseLocalMedia();
       ref.invalidate(spacesSummaryProvider);
     });
     _spacesSummaryRefreshTimer = Timer(const Duration(milliseconds: 2750), () {
       if (mounted) ref.invalidate(spacesSummaryProvider);
     });
-  }
-
-  void _releaseLocalMedia() {
-    final session = ref.read(currentSessionProvider);
-    if (session == null) return;
-    unawaited(
-      session.localMedia.release().catchError((
-        Object error,
-        StackTrace stackTrace,
-      ) {
-        ErrorHandler.logError(
-          error,
-          stackTrace: stackTrace,
-          message: 'Failed to release local media after disconnecting',
-        );
-      }),
-    );
   }
 
   @override

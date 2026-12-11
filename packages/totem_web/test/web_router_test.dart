@@ -56,6 +56,8 @@ class _FakeBrowserEnvironment implements BrowserEnvironment {
 
 class _FakeUrlLauncher extends UrlLauncherPlatform {
   final launches = <({String url, String? window})>[];
+  bool launchResult = true;
+  Object? launchError;
 
   @override
   LinkDelegate? get linkDelegate => null;
@@ -72,7 +74,8 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
     String? webOnlyWindowName,
   }) async {
     launches.add((url: url, window: webOnlyWindowName));
-    return true;
+    if (launchError case final error?) throw error;
+    return launchResult;
   }
 }
 
@@ -259,6 +262,62 @@ void main() {
     check(browser.tabCloseConfirmationEnabled).isFalse();
     check(browser.reloaded).isTrue();
     check(urlLauncher.launches).isEmpty();
+  });
+
+  group('browser navigation failures', () {
+    testWidgets('reports a false launch result', (tester) async {
+      urlLauncher.launchResult = false;
+      final reports =
+          <({Object error, StackTrace? stackTrace, String message})>[];
+      final router = WebTotemRouter(
+        browser: _FakeBrowserEnvironment(),
+        onNavigationError: (error, stackTrace, message) {
+          reports.add((error: error, stackTrace: stackTrace, message: message));
+        },
+      );
+      await tester.pumpWidget(
+        Builder(builder: (context) => const SizedBox.shrink()),
+      );
+
+      await router.toSpaceSession(
+        tester.element(find.byType(Builder)),
+        'space',
+        'session',
+      );
+
+      check(reports).length.equals(1);
+      check(reports.single.error).isA<StateError>();
+      check(reports.single.message).equals('Browser navigation failed');
+    });
+
+    testWidgets('reports a thrown launch failure', (tester) async {
+      final error = Exception('launcher failed');
+      urlLauncher.launchError = error;
+      final reports =
+          <({Object error, StackTrace? stackTrace, String message})>[];
+      final router = WebTotemRouter(
+        browser: _FakeBrowserEnvironment(),
+        onNavigationError: (error, stackTrace, message) {
+          reports.add((error: error, stackTrace: stackTrace, message: message));
+        },
+      );
+      await tester.pumpWidget(
+        Builder(builder: (context) => const SizedBox.shrink()),
+      );
+
+      await router.toSpaceSession(
+        tester.element(find.byType(Builder)),
+        'space',
+        'session',
+      );
+
+      check(reports).length.equals(1);
+      check(reports.single.error).equals(error);
+      check(reports.single.stackTrace).isNotNull();
+      check(reports.single.message).equals(
+        'Browser navigation failed: https://totem.org/spaces/session/session',
+      );
+    });
   });
 
   test('clearing a page exit handler keeps a newer one', () {

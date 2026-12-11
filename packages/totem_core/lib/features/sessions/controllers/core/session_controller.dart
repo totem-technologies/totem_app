@@ -553,8 +553,9 @@ class SessionController extends _$SessionController {
         );
         _consecutivePollFailures = 0;
       }
-      if (roomState.version > state.roomState.version) {
-        applyRoomState(roomState);
+      final previousState = state;
+      applyRoomState(roomState);
+      if (!identical(state, previousState)) {
         logger.d('Polled server state: version ${roomState.version}');
       }
     } catch (error, stackTrace) {

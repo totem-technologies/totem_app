@@ -16,6 +16,7 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
 import 'package:totem_core/shared/assets.dart';
+import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared_main.dart';
 
@@ -28,7 +29,18 @@ Future<void> main() async {
           options: DefaultFirebaseOptions.currentPlatform,
         );
         TotemRouter.instance = AppTotemRouter();
-        unawaited(NotificationsService.instance.initialize());
+        unawaited(
+          NotificationsService.instance.initialize().catchError((
+            error,
+            stackTrace,
+          ) {
+            logger.e(
+              'Failed to initialize notifications service',
+              error: error,
+              stackTrace: stackTrace,
+            );
+          }),
+        );
       },
       providerOverrides: [
         authControllerProvider.overrideWith(MobileAuthController.new),

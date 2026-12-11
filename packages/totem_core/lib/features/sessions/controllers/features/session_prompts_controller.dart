@@ -49,7 +49,7 @@ class SessionPromptsState {
 /// to the transient modal that started it.
 @Riverpod(keepAlive: true)
 class SessionPromptsController extends _$SessionPromptsController {
-  var _generation = 0;
+  Future<void>? _refreshInProgress;
 
   @override
   SessionPromptsState build(String sessionSlug) {
@@ -57,10 +57,14 @@ class SessionPromptsController extends _$SessionPromptsController {
     return const SessionPromptsState(loading: true);
   }
 
-  Future<void> refresh() async {
-    if (state.mutating) return;
+  Future<void> refresh() {
+    if (state.mutating) return Future<void>.value();
+    return _refreshInProgress ??= _loadPrompts().whenComplete(() {
+      _refreshInProgress = null;
+    });
+  }
 
-    final generation = _generation;
+  Future<void> _loadPrompts() async {
     state = state.copyWith(
       loading: state.snapshot == null,
       failure: () => null,
@@ -70,10 +74,10 @@ class SessionPromptsController extends _$SessionPromptsController {
       final snapshot = await ref
           .read(sessionPromptsRepositoryProvider.notifier)
           .getPrompts(sessionSlug);
-      if (generation != _generation) return;
-      state = SessionPromptsState(snapshot: snapshot);
+      if (!ref.mounted) return;
+      state = state.copyWith(snapshot: snapshot, loading: false);
     } catch (error) {
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       state = state.copyWith(
         loading: false,
         failure: () => _failureFor(error),
@@ -137,26 +141,31 @@ class SessionPromptsController extends _$SessionPromptsController {
   ) async {
     if (state.mutating || state.snapshot == null) return;
 
-    final snapshot = state.snapshot!;
-    final generation = ++_generation;
-    final body = SessionPromptsUpdateSchema(
-      expectedRevision: snapshot.revision,
-      prompts: operation(snapshot.prompts),
-    );
     state = state.copyWith(
       mutating: true,
       failure: () => null,
       message: () => null,
+    );
+    await _refreshInProgress;
+    if (!ref.mounted) return;
+    final snapshot = state.snapshot;
+    if (snapshot == null) {
+      state = state.copyWith(mutating: false);
+      return;
+    }
+    final body = SessionPromptsUpdateSchema(
+      expectedRevision: snapshot.revision,
+      prompts: operation(snapshot.prompts),
     );
 
     try {
       final confirmed = await ref
           .read(sessionPromptsRepositoryProvider.notifier)
           .updatePrompts(sessionSlug, body);
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       state = SessionPromptsState(snapshot: confirmed);
     } on ApiError<dynamic, dynamic> catch (error) {
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       final current = error.error;
       if (current is SessionPromptsStaleRevisionSchema) {
         state = SessionPromptsState(
@@ -168,30 +177,27 @@ class SessionPromptsController extends _$SessionPromptsController {
           message: current.messageOrDefault,
         );
       } else {
-        await _recoverAfterFailure(generation, _failureFor(error));
+        await _recoverAfterFailure(_failureFor(error));
       }
     } catch (error) {
-      if (generation != _generation) return;
-      await _recoverAfterFailure(generation, _failureFor(error));
+      if (!ref.mounted) return;
+      await _recoverAfterFailure(_failureFor(error));
     }
   }
 
-  Future<void> _recoverAfterFailure(
-    int generation,
-    SessionPromptsFailure failure,
-  ) async {
+  Future<void> _recoverAfterFailure(SessionPromptsFailure failure) async {
     try {
       final snapshot = await ref
           .read(sessionPromptsRepositoryProvider.notifier)
           .getPrompts(sessionSlug);
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       state = SessionPromptsState(
         snapshot: snapshot,
         failure: failure,
         message: _messageForFailure(failure),
       );
     } catch (_) {
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       // Keep only the confirmed snapshot. No optimistic draft is retained.
       state = SessionPromptsState(
         snapshot: state.snapshot,

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
@@ -16,10 +17,25 @@ import 'package:totem_web/core/navigation/browser_environment.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
 class WebTotemRouter extends TotemRouter {
-  WebTotemRouter({BrowserEnvironment? browser})
-    : _browser = browser ?? BrowserEnvironment();
+  WebTotemRouter({
+    BrowserEnvironment? browser,
+    void Function(Object error, StackTrace? stackTrace, String message)?
+    onNavigationError,
+  }) : _browser = browser ?? BrowserEnvironment(),
+       _onNavigationError = onNavigationError ?? _reportNavigationError;
 
   final BrowserEnvironment _browser;
+  final void Function(Object error, StackTrace? stackTrace, String message)
+  _onNavigationError;
+
+  static void _reportNavigationError(
+    Object error,
+    StackTrace? stackTrace,
+    String message,
+  ) {
+    ErrorHandler.logError(error, stackTrace: stackTrace, message: message);
+  }
+
   final _navigatorKey = GlobalKey<NavigatorState>();
   GoRouterRefreshStream? _refreshStream;
 
@@ -46,7 +62,9 @@ class WebTotemRouter extends TotemRouter {
       routes: [
         GoRoute(
           path: '/',
-          builder: (context, state) => const _WebRedirectScreen(),
+          builder: (context, state) => _WebRedirectScreen(
+            onRedirect: () => _launchBrowserUrl(baseUri.toString()),
+          ),
         ),
         GoRoute(
           path: '/__version',
@@ -134,7 +152,7 @@ class WebTotemRouter extends TotemRouter {
 
   @override
   void toHome([HomeRoutes route = HomeRoutes.initialRoute]) {
-    launchUrlString(buildHomeUrl(route), webOnlyWindowName: '_self');
+    _launchBrowserUrl(buildHomeUrl(route));
   }
 
   @override
@@ -144,10 +162,7 @@ class WebTotemRouter extends TotemRouter {
       keeperProfileProvider(userSlug).future,
     );
     if (profile.username.value case final username?) {
-      launchUrlString(
-        baseUri.resolve('keeper/$username/').toString(),
-        webOnlyWindowName: '_self',
-      );
+      await _launchBrowserUrl(baseUri.resolve('keeper/$username/').toString());
     }
   }
 
@@ -159,10 +174,24 @@ class WebTotemRouter extends TotemRouter {
     bool replacement = false,
   ]) async {
     if (sessionSlug != null) {
-      launchUrlString(
+      await _launchBrowserUrl(
         baseUri.resolve('spaces/session/$sessionSlug').toString(),
-        webOnlyWindowName: '_self',
       );
+    }
+  }
+
+  Future<void> _launchBrowserUrl(String url) async {
+    try {
+      final launched = await launchUrlString(url, webOnlyWindowName: '_self');
+      if (!launched) {
+        _onNavigationError(
+          StateError('Could not launch URL: $url'),
+          null,
+          'Browser navigation failed',
+        );
+      }
+    } catch (error, stackTrace) {
+      _onNavigationError(error, stackTrace, 'Browser navigation failed: $url');
     }
   }
 
@@ -234,7 +263,9 @@ class _VersionScreenState extends State<_VersionScreen> {
 }
 
 class _WebRedirectScreen extends StatefulWidget {
-  const _WebRedirectScreen();
+  const _WebRedirectScreen({required this.onRedirect});
+
+  final Future<void> Function() onRedirect;
 
   @override
   State<_WebRedirectScreen> createState() => _WebRedirectScreenState();
@@ -248,12 +279,7 @@ class _WebRedirectScreenState extends State<_WebRedirectScreen> {
     super.didChangeDependencies();
     if (_redirected) return;
     _redirected = true;
-    scheduleMicrotask(_performBrowserRedirect);
-  }
-
-  Future<void> _performBrowserRedirect() async {
-    final uri = TotemRouter.instance.baseUri;
-    await launchUrlString(uri.toString(), webOnlyWindowName: '_self');
+    scheduleMicrotask(() => unawaited(widget.onRedirect()));
   }
 
   @override
