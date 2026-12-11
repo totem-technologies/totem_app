@@ -16,9 +16,6 @@ import 'package:totem_core/shared/widgets/session_button_style.dart';
 import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
-// TODO(prompts): Improve overall error handling.
-//                Display feedback to users when an error occurs.
-
 const _maxPromptLength = 1000;
 
 Future<void> showSessionPromptsModal(
@@ -84,6 +81,8 @@ class SessionPromptsModal extends ConsumerStatefulWidget {
 
 class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
   final Map<int, GlobalKey> _promptKeys = {};
+  bool _editing = false;
+  bool _settingPrompt = false;
 
   Future<void> _addOrEdit([int? promptId]) async {
     final prompts = ref.read(
@@ -93,20 +92,30 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
         ? null
         : prompts.prompts.where((prompt) => prompt.id == promptId).firstOrNull;
     if (promptId != null && prompt == null) return;
-    final text = await _promptText(context, initialText: prompt?.prompt);
-    if (text == null) return;
     final controller = ref.read(
       sessionPromptsControllerProvider(widget.sessionSlug).notifier,
     );
-    if (prompt == null) {
-      await controller.addPrompt(text);
-    } else {
-      await controller.editPrompt(prompt.id, text);
+    _editing = true;
+    try {
+      await _promptText(
+        context,
+        initialText: prompt?.prompt,
+        onSave: (text) => prompt == null
+            ? controller.addPrompt(text)
+            : controller.editPrompt(prompt.id, text),
+        errorMessage: () => mounted
+            ? ref
+                  .read(sessionPromptsControllerProvider(widget.sessionSlug))
+                  .message
+            : null,
+      );
+    } finally {
+      _editing = false;
     }
   }
 
   Future<void> _deletePrompt(int id) async {
-    if (await _confirmPromptDeletion(context) != true) return;
+    if (await _confirmPromptDeletion(context) != true || !mounted) return;
     await ref
         .read(sessionPromptsControllerProvider(widget.sessionSlug).notifier)
         .deletePrompt(id);
@@ -124,23 +133,32 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
     Navigator.of(context).maybePop();
   }
 
-  Future<void> _setCurrentPrompt({
+  Future<bool> _setCurrentPrompt({
     String? customPrompt,
     int? sessionPromptId,
+    bool reportFailure = true,
   }) async {
+    if (!mounted) return false;
     final session = ref.read(currentSessionProvider);
     final prompts = ref.read(
       sessionPromptsControllerProvider(widget.sessionSlug),
     );
-    if (session == null || prompts.mutating) return;
+    if (session == null || prompts.mutating || _settingPrompt) return false;
     final feedback = ref.read(sessionActionFeedbackProvider.notifier);
+    setState(() => _settingPrompt = true);
     try {
       await session.keeper.setPrompt(
         customPrompt: customPrompt,
         sessionPromptId: sessionPromptId,
       );
+      return true;
     } catch (error, stackTrace) {
-      feedback.report(SessionAction.setPrompt, error, stackTrace: stackTrace);
+      if (reportFailure) {
+        feedback.report(SessionAction.setPrompt, error, stackTrace: stackTrace);
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _settingPrompt = false);
     }
   }
 
@@ -150,12 +168,15 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
       sessionPromptsControllerProvider(widget.sessionSlug),
     );
     final localPrompts = prompts.prompts;
-    final saving = prompts.mutating;
+    final saving = prompts.mutating || _settingPrompt;
 
     ref.listen<SessionPromptsState>(
       sessionPromptsControllerProvider(widget.sessionSlug),
       (previous, next) {
-        if (next.message != null && next.message != previous?.message) {
+        if (!_editing &&
+            next.snapshot != null &&
+            next.message != null &&
+            next.message != previous?.message) {
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(SnackBar(content: Text(next.message!)));
@@ -284,15 +305,15 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
                             ),
                             current: true,
                             panelLayout: widget.embedded,
-                            onEdit: () async {
-                              final text = await _promptText(
-                                context,
-                                initialText: currentRoundPrompt,
-                              );
-                              if (text != null) {
-                                await _setCurrentPrompt(customPrompt: text);
-                              }
-                            },
+                            saving: saving,
+                            onEdit: () => _promptText(
+                              context,
+                              initialText: currentRoundPrompt,
+                              onSave: (text) => _setCurrentPrompt(
+                                customPrompt: text,
+                                reportFailure: false,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -385,7 +406,9 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
                 child: SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: saving ? null : _addOrEdit,
+                    onPressed: saving || prompts.snapshot == null
+                        ? null
+                        : _addOrEdit,
                     style: SessionButtonStyle.filled(),
                     child: const Text('Add Prompt'),
                   ),
@@ -582,16 +605,30 @@ Future<bool?> _confirmPromptDeletion(BuildContext context) {
   );
 }
 
-Future<String?> _promptText(BuildContext context, {String? initialText}) =>
-    showDialog<String>(
-      context: sessionNavigatorContext(context),
-      useRootNavigator: false,
-      builder: (_) => _PromptEditorDialog(initialText: initialText),
-    );
+Future<void> _promptText(
+  BuildContext context, {
+  required Future<bool> Function(String) onSave,
+  String? initialText,
+  String? Function()? errorMessage,
+}) => showDialog<void>(
+  context: sessionNavigatorContext(context),
+  useRootNavigator: false,
+  builder: (_) => _PromptEditorDialog(
+    initialText: initialText,
+    onSave: onSave,
+    errorMessage: errorMessage,
+  ),
+);
 
 class _PromptEditorDialog extends StatefulWidget {
-  const _PromptEditorDialog({this.initialText});
+  const _PromptEditorDialog({
+    required this.onSave,
+    this.initialText,
+    this.errorMessage,
+  });
   final String? initialText;
+  final Future<bool> Function(String) onSave;
+  final String? Function()? errorMessage;
   @override
   State<_PromptEditorDialog> createState() => _PromptEditorDialogState();
 }
@@ -600,6 +637,7 @@ class _PromptEditorDialogState extends State<_PromptEditorDialog> {
   late final controller = TextEditingController(text: widget.initialText);
   final focusNode = FocusNode();
   final formKey = GlobalKey<FormState>();
+  String? error;
   @override
   void initState() {
     super.initState();
@@ -622,6 +660,7 @@ class _PromptEditorDialogState extends State<_PromptEditorDialog> {
       content: 'Enter a discussion prompt for this Session.',
       confirmButtonText: 'Save',
       type: ConfirmationDialogType.standard,
+      actionTimeout: null,
       contentWidget: Form(
         key: formKey,
         child: TextFormField(
@@ -633,6 +672,7 @@ class _PromptEditorDialogState extends State<_PromptEditorDialog> {
           style: const TextStyle(color: AppTheme.slate),
           cursorColor: AppTheme.mauve,
           decoration: InputDecoration(
+            errorText: error,
             hintText: 'Discussion prompt',
             hintStyle: const TextStyle(color: AppTheme.gray),
             filled: true,
@@ -668,7 +708,17 @@ class _PromptEditorDialogState extends State<_PromptEditorDialog> {
       ),
       onConfirm: () async {
         if (!formKey.currentState!.validate()) return;
-        Navigator.of(context).pop(controller.text.trim());
+        final saved = await widget.onSave(controller.text.trim());
+        if (!context.mounted) return;
+        if (saved) {
+          Navigator.of(context).pop();
+        } else {
+          setState(
+            () => error =
+                widget.errorMessage?.call() ??
+                'Could not save the prompt. Please try again.',
+          );
+        }
       },
     );
   }

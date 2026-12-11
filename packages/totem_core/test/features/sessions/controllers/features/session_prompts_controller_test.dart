@@ -202,6 +202,50 @@ void main() {
     check(getCount).equals(2);
   });
 
+  test('does not mutate when a pending refresh fails', () async {
+    final initialGetStarted = Completer<void>();
+    final refreshStarted = Completer<void>();
+    final refreshResponse = Completer<ApiResponse>();
+    var getCount = 0;
+    final client = _PromptApiClient((request) {
+      if (request.method == 'GET') {
+        getCount++;
+        if (getCount == 1) {
+          initialGetStarted.complete();
+          return Future.syncValue(_promptsResponse(1, 'Original'));
+        }
+        refreshStarted.complete();
+        return refreshResponse.future;
+      }
+      return Future.syncValue(_promptsResponse(2, 'Unexpected PUT'));
+    });
+    final container = _containerFor(client);
+    addTearDown(container.dispose);
+    final controller = container.read(
+      sessionPromptsControllerProvider('test-session').notifier,
+    );
+    await initialGetStarted.future;
+    await _flushMicrotasks();
+
+    final refresh = controller.refresh();
+    await refreshStarted.future;
+    final mutation = controller.editPrompt(1, 'Unconfirmed');
+    check(controller.state.mutating).isTrue();
+    check(await controller.editPrompt(1, 'Overlapping')).isFalse();
+
+    refreshResponse.complete(ApiResponse(statusCode: 503, body: ''));
+    await refresh;
+    check(await mutation).isFalse();
+
+    check(
+      client.requests.where((request) => request.method == 'PUT'),
+    ).isEmpty();
+    check(controller.state.revision).equals(1);
+    check(controller.state.prompts.single.prompt).equals('Original');
+    check(controller.state.failure).equals(SessionPromptsFailure.network);
+    check(controller.state.mutating).isFalse();
+  });
+
   test('skips overlapping mutations until the first is confirmed', () async {
     final firstGetStarted = Completer<void>();
     final updateStarted = Completer<void>();
@@ -272,7 +316,9 @@ void main() {
     recoveryResponse.complete(_promptsResponse(3, 'Server value'));
     await mutation;
     check(controller.state.mutating).isFalse();
-    check(controller.state.failure).equals(SessionPromptsFailure.network);
+    check(
+      controller.state.failure,
+    ).equals(SessionPromptsFailure.unknownOutcome);
     check(controller.state.revision).equals(3);
     check(controller.state.prompts.single.prompt).equals('Server value');
   });
@@ -312,13 +358,98 @@ void main() {
     check(state.mutating).isFalse();
   });
 
-  test('classifies server API failures as network errors', () async {
+  test(
+    'uses the authoritative snapshot from a stale revision response',
+    () async {
+      final firstGetStarted = Completer<void>();
+      final client = _PromptApiClient((request) {
+        if (request.method == 'GET') {
+          firstGetStarted.complete();
+          return Future.syncValue(_promptsResponse(1, 'Original'));
+        }
+        return Future.syncValue(
+          ApiResponse(
+            statusCode: 409,
+            body: jsonEncode({
+              'revision': 9,
+              'prompts': [
+                {
+                  'id': 2,
+                  'prompt': 'Authoritative',
+                  'position': 0,
+                  'consumed_round_numbers': <int>[],
+                },
+              ],
+              'message': 'A newer prompt list is available.',
+            }),
+          ),
+        );
+      });
+      final container = _containerFor(client);
+      addTearDown(container.dispose);
+      final controller = container.read(
+        sessionPromptsControllerProvider('test-session').notifier,
+      );
+      await firstGetStarted.future;
+      await _flushMicrotasks();
+
+      await controller.editPrompt(1, 'Unconfirmed');
+
+      check(controller.state.failure).equals(SessionPromptsFailure.conflict);
+      check(
+        controller.state.message,
+      ).equals('A newer prompt list is available.');
+      check(controller.state.revision).equals(9);
+      check(controller.state.prompts.single.prompt).equals('Authoritative');
+      check(controller.state.mutating).isFalse();
+    },
+  );
+
+  test(
+    'preserves the confirmed snapshot when failure recovery also fails',
+    () async {
+      final firstGetStarted = Completer<void>();
+      var getCount = 0;
+      final client = _PromptApiClient((request) {
+        if (request.method == 'GET') {
+          getCount++;
+          if (getCount == 1) {
+            firstGetStarted.complete();
+            return Future.syncValue(_promptsResponse(4, 'Confirmed'));
+          }
+          return Future.syncValue(ApiResponse(statusCode: 503, body: ''));
+        }
+        return Future.syncValue(ApiResponse(statusCode: 500, body: ''));
+      });
+      final container = _containerFor(client);
+      addTearDown(container.dispose);
+      final controller = container.read(
+        sessionPromptsControllerProvider('test-session').notifier,
+      );
+      await firstGetStarted.future;
+      await _flushMicrotasks();
+
+      await controller.editPrompt(1, 'Unconfirmed');
+
+      check(
+        controller.state.failure,
+      ).equals(SessionPromptsFailure.unknownOutcome);
+      check(controller.state.message).equals(
+        'The save may have succeeded. Review the prompt list before trying again. Unable to refresh prompts.',
+      );
+      check(controller.state.revision).equals(4);
+      check(controller.state.prompts.single.prompt).equals('Confirmed');
+      check(controller.state.mutating).isFalse();
+    },
+  );
+
+  test('classifies server API failures as unknown outcomes', () async {
     final state = await _runMutationFailure(500);
 
-    check(state.failure).equals(SessionPromptsFailure.network);
-    check(
-      state.message,
-    ).equals('Could not save prompts. Check your connection and try again.');
+    check(state.failure).equals(SessionPromptsFailure.unknownOutcome);
+    check(state.message).equals(
+      'The save may have succeeded. Review the prompt list before trying again.',
+    );
     check(state.revision).equals(2);
     check(state.mutating).isFalse();
   });
