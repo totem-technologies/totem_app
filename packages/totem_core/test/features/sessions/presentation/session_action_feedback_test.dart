@@ -144,6 +144,13 @@ void main() {
         "Couldn't update the prompt",
         'Please try again.',
       ),
+      (
+        SessionAction.sendTimeReminder,
+        SessionCommandFailureKind.network,
+        'Ana',
+        "Couldn't send the time reminder",
+        'Please check your connection and try again.',
+      ),
     ]) {
       test('${action.name} ${kind.name} reads "$title"', () {
         final copy = sessionActionErrorCopy(

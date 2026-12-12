@@ -6,6 +6,8 @@ import 'package:totem_core/features/sessions/services/session_packet_router.dart
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 export 'package:totem_core/features/sessions/models/session_chat_message.dart';
+export 'package:totem_core/features/sessions/services/session_chat_service.dart'
+    show ChatSendOutcome;
 export 'package:totem_core/features/sessions/services/session_packet_router.dart'
     show SessionCommunicationTopics;
 
@@ -24,8 +26,11 @@ class SessionMessagingController extends _$SessionMessagingController {
     admission: session.admission.handleTransportEvent,
   ).handle(TransportPacketReceived(packet));
 
+  Future<ChatSendOutcome> send(String text, {String? recipientIdentity}) =>
+      session.chat.send(text, recipientIdentity: recipientIdentity);
+
   Future<bool> sendMessage(String text, {String? recipientIdentity}) async =>
-      await session.chat.send(text, recipientIdentity: recipientIdentity) ==
+      await send(text, recipientIdentity: recipientIdentity) ==
       ChatSendOutcome.sent;
   Future<void> sendReaction(String emoji) => session.reactions.send(emoji);
   Future<void> sendAdmissionJoined(AdmissionRequest request) =>

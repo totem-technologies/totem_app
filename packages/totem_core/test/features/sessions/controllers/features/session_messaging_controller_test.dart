@@ -535,6 +535,45 @@ void main() {
         ).equals('lucas');
       });
 
+      test('send returns the chat service outcome unchanged', () async {
+        final keeper = MockLocalParticipant('keeper-1');
+        when(
+          () => keeper.publishData(
+            any(),
+            reliable: true,
+            destinationIdentities: const ['lucas'],
+            topic: SessionCommunicationTopics.chat.topic,
+          ),
+        ).thenAnswer((_) async {});
+        final mockSession = FakeSessionController()
+          ..isCurrentUserKeeperValue = true
+          ..mockRoom = FakeRoom(keeper);
+        mockSession.mockTransport = FakeSessionTransport()
+          ..localIdentity = 'keeper-1'
+          ..connectionState = SessionTransportConnectionState.connected
+          ..participants = [
+            testParticipant('keeper-1', isLocal: true),
+            testParticipant('lucas'),
+          ];
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final controller = container.read(
+          sessionMessagingControllerProvider(mockSession).notifier,
+        );
+
+        final sent = await controller.send(
+          'Hi Lucas',
+          recipientIdentity: 'lucas',
+        );
+        check(sent).equals(ChatSendOutcome.sent);
+
+        final invalid = await controller.send(
+          'Hi',
+          recipientIdentity: 'missing',
+        );
+        check(invalid).equals(ChatSendOutcome.invalidRecipient);
+      });
+
       test('participant can send a private message to the keeper', () async {
         final participant = MockLocalParticipant('user-1');
         when(
