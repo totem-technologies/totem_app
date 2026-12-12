@@ -33,6 +33,12 @@ class _PromptApiClient implements ApiClient {
   Future<void> close() async {}
 }
 
+ProviderContainer _containerFor(_PromptApiClient client) => ProviderContainer(
+  overrides: [
+    apiServiceProvider.overrideWithValue(ClientApi(ApiConfig(client: client))),
+  ],
+);
+
 ApiResponse _promptsResponse(int revision, String prompt) => ApiResponse(
   statusCode: 200,
   body: jsonEncode({
@@ -138,6 +144,163 @@ void main() {
     check(controller.state.mutating).isFalse();
     check(controller.state.revision).equals(2);
     check(controller.state.prompts.single.prompt).equals('Updated');
+  });
+
+  test('mutation waits for in-flight refresh and uses its revision', () async {
+    final initialGetStarted = Completer<void>();
+    final refreshStarted = Completer<void>();
+    final refreshResponse = Completer<ApiResponse>();
+    final updateStarted = Completer<void>();
+    final updateResponse = Completer<ApiResponse>();
+    var getCount = 0;
+    late final _PromptApiClient client;
+    client = _PromptApiClient((request) {
+      if (request.method == 'GET') {
+        getCount++;
+        if (getCount == 1) {
+          initialGetStarted.complete();
+          return Future.syncValue(_promptsResponse(1, 'Original'));
+        }
+        refreshStarted.complete();
+        return refreshResponse.future;
+      }
+      updateStarted.complete();
+      return updateResponse.future;
+    });
+    final container = _containerFor(client);
+    addTearDown(container.dispose);
+    final controller = container.read(
+      sessionPromptsControllerProvider('test-session').notifier,
+    );
+    await initialGetStarted.future;
+    await _flushMicrotasks();
+    final refresh = controller.refresh();
+    await refreshStarted.future;
+    final mutation = controller.editPrompt(1, 'Updated');
+    check(controller.state.mutating).isTrue();
+    check(
+      client.requests.where((request) => request.method == 'PUT'),
+    ).isEmpty();
+
+    refreshResponse.complete(_promptsResponse(7, 'Refreshed'));
+    await refresh;
+    await updateStarted.future;
+    final updateRequest = client.requests.singleWhere(
+      (request) => request.method == 'PUT',
+    );
+    check(
+      (jsonDecode(updateRequest.body! as String)
+          as Map<String, dynamic>)['expected_revision'],
+    ).equals(7);
+    check(controller.state.mutating).isTrue();
+
+    updateResponse.complete(_promptsResponse(8, 'Updated'));
+    await mutation;
+    check(controller.state.mutating).isFalse();
+    check(controller.state.revision).equals(8);
+    check(controller.state.prompts.single.prompt).equals('Updated');
+    check(getCount).equals(2);
+  });
+
+  test('skips overlapping mutations until the first is confirmed', () async {
+    final firstGetStarted = Completer<void>();
+    final updateStarted = Completer<void>();
+    final updateResponse = Completer<ApiResponse>();
+    var putCount = 0;
+    final client = _PromptApiClient((request) {
+      if (request.method == 'GET') {
+        firstGetStarted.complete();
+        return Future.syncValue(_promptsResponse(1, 'Original'));
+      }
+      putCount++;
+      updateStarted.complete();
+      return updateResponse.future;
+    });
+    final container = _containerFor(client);
+    addTearDown(container.dispose);
+    final controller = container.read(
+      sessionPromptsControllerProvider('test-session').notifier,
+    );
+    await firstGetStarted.future;
+    await _flushMicrotasks();
+
+    final firstMutation = controller.editPrompt(1, 'First');
+    await updateStarted.future;
+    await controller.editPrompt(1, 'Second');
+    check(controller.state.mutating).isTrue();
+    check(putCount).equals(1);
+
+    updateResponse.complete(_promptsResponse(2, 'First'));
+    await firstMutation;
+    check(controller.state.mutating).isFalse();
+    check(controller.state.revision).equals(2);
+    check(controller.state.prompts.single.prompt).equals('First');
+    check(putCount).equals(1);
+  });
+
+  test('keeps mutation active through failure recovery', () async {
+    final firstGetStarted = Completer<void>();
+    final recoveryStarted = Completer<void>();
+    final recoveryResponse = Completer<ApiResponse>();
+    var getCount = 0;
+    final client = _PromptApiClient((request) {
+      if (request.method == 'GET') {
+        getCount++;
+        if (getCount == 1) {
+          firstGetStarted.complete();
+          return Future.syncValue(_promptsResponse(1, 'Original'));
+        }
+        recoveryStarted.complete();
+        return recoveryResponse.future;
+      }
+      return Future.syncValue(ApiResponse(statusCode: 500, body: ''));
+    });
+    final container = _containerFor(client);
+    addTearDown(container.dispose);
+    final controller = container.read(
+      sessionPromptsControllerProvider('test-session').notifier,
+    );
+    await firstGetStarted.future;
+    await _flushMicrotasks();
+
+    final mutation = controller.editPrompt(1, 'Unconfirmed');
+    await recoveryStarted.future;
+    check(controller.state.mutating).isTrue();
+    check(controller.state.revision).equals(1);
+    check(controller.state.prompts.single.prompt).equals('Original');
+
+    recoveryResponse.complete(_promptsResponse(3, 'Server value'));
+    await mutation;
+    check(controller.state.mutating).isFalse();
+    check(controller.state.failure).equals(SessionPromptsFailure.network);
+    check(controller.state.revision).equals(3);
+    check(controller.state.prompts.single.prompt).equals('Server value');
+  });
+
+  test('does not apply mutation results after disposal', () async {
+    final firstGetStarted = Completer<void>();
+    final updateStarted = Completer<void>();
+    final updateResponse = Completer<ApiResponse>();
+    final client = _PromptApiClient((request) {
+      if (request.method == 'GET') {
+        firstGetStarted.complete();
+        return Future.syncValue(_promptsResponse(1, 'Original'));
+      }
+      updateStarted.complete();
+      return updateResponse.future;
+    });
+    final container = _containerFor(client);
+    final controller = container.read(
+      sessionPromptsControllerProvider('test-session').notifier,
+    );
+    await firstGetStarted.future;
+    await _flushMicrotasks();
+
+    final mutation = controller.editPrompt(1, 'Updated');
+    await updateStarted.future;
+    container.dispose();
+    updateResponse.complete(_promptsResponse(2, 'Updated'));
+    await mutation;
   });
 
   test('classifies validation API failures as validation errors', () async {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:auto_size_text/auto_size_text.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,44 +30,6 @@ import 'package:totem_core/shared/widgets/space_card.dart';
 import 'package:totem_core/shared/widgets/user_feedback.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-// TODO(totem): This should live at the state resolver
-/// Resolves the [SessionDisconnectedReason] from the given
-/// [disconnectReason] and [sessionState].
-@visibleForTesting
-SessionDisconnectedReason resolveDisconnectedReason({
-  DisconnectReason? disconnectReason,
-  SessionRoomState? sessionState,
-}) {
-  if (disconnectReason == DisconnectReason.duplicateIdentity &&
-      sessionState?.roomState.status != RoomStatus.ended) {
-    return SessionDisconnectedReason.movedToAnotherDevice;
-  }
-
-  if (sessionState?.removed ?? false) {
-    final removeReason = sessionState?.participants.removeReason;
-    switch (removeReason) {
-      case RemoveReason.ban:
-        return SessionDisconnectedReason.banned;
-      case RemoveReason.remove:
-      default:
-        return SessionDisconnectedReason.removed;
-    }
-  }
-
-  if (sessionState?.roomState.status == RoomStatus.ended &&
-      sessionState?.roomState.statusDetail is RoomStateStatusDetailEnded) {
-    final detail =
-        sessionState!.roomState.statusDetail as RoomStateStatusDetailEnded;
-    return switch (detail.endedDetail.reason) {
-      EndReason.keeperAbsent => SessionDisconnectedReason.keeperAbsent,
-      EndReason.roomEmpty => SessionDisconnectedReason.roomEmpty,
-      EndReason.keeperEnded || _ => SessionDisconnectedReason.keeperEnded,
-    };
-  }
-
-  return SessionDisconnectedReason.keeperEnded;
-}
 
 class SessionDisconnectedScreen extends ConsumerStatefulWidget {
   const SessionDisconnectedScreen({
@@ -142,29 +105,11 @@ class _SessionDisconnectedScreenState
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!ref.context.mounted) return;
-      _releaseLocalMedia();
       ref.invalidate(spacesSummaryProvider);
     });
     _spacesSummaryRefreshTimer = Timer(const Duration(milliseconds: 2750), () {
       if (mounted) ref.invalidate(spacesSummaryProvider);
     });
-  }
-
-  void _releaseLocalMedia() {
-    final session = ref.read(currentSessionProvider);
-    if (session == null) return;
-    unawaited(
-      session.localMedia.release().catchError((
-        Object error,
-        StackTrace stackTrace,
-      ) {
-        ErrorHandler.logError(
-          error,
-          stackTrace: stackTrace,
-          message: 'Failed to release local media after disconnecting',
-        );
-      }),
-    );
   }
 
   @override
@@ -263,45 +208,31 @@ class _SessionDisconnectedScreenState
   }
 
   Future<void> _sendLike(SessionDetailSchema session) async {
-    await ref.read(
-      sessionFeedbackProvider(session.slug, SessionFeedbackOptions.up).future,
-    );
+    await ref
+        .read(sessionRepositoryProvider)
+        .sendFeedback(session.slug, SessionFeedbackOptions.up);
     await SessionDisconnectedScreen.incrementSessionLikedCount();
   }
 
   Future<void> _sendDislike(SessionDetailSchema session, String message) {
-    return ref.read(
-      sessionFeedbackProvider(
-        session.slug,
-        SessionFeedbackOptions.down,
-        message,
-      ).future,
-    );
+    return ref
+        .read(sessionRepositoryProvider)
+        .sendFeedback(session.slug, SessionFeedbackOptions.down, message);
   }
 
   @override
   Widget build(BuildContext context) {
-    final resolvedReason =
-        widget.sessionDisconnectedReason ??
-        ref.watch(
-          currentSessionStateProvider.select(
-            (sessionState) => resolveDisconnectedReason(
-              disconnectReason:
-                  widget.disconnectReason ?? sessionState?.disconnectReason,
-              sessionState: sessionState,
-            ),
-          ),
-        )!;
-
     final session = widget.session;
-    // The room state may be unavailable or stale here, and explicit reasons
-    // bypass resolveDisconnectedReason, so the session detail is a second
-    // guard against offering rejoin after the event has ended.
-    final sessionReason =
-        session?.ended == true &&
-            resolvedReason == SessionDisconnectedReason.movedToAnotherDevice
-        ? SessionDisconnectedReason.keeperEnded
-        : resolvedReason;
+    final sessionReason = ref.watch(
+      currentSessionStateProvider.select(
+        (state) => resolveDisconnectedReason(
+          sessionState: state,
+          disconnectReason: widget.disconnectReason,
+          explicitReason: widget.sessionDisconnectedReason,
+          sessionEnded: session?.ended == true,
+        ),
+      ),
+    );
     final canGiveFeedback =
         session != null &&
         sessionReason == SessionDisconnectedReason.keeperEnded;
@@ -371,10 +302,10 @@ class SessionDisconnectedView extends StatefulWidget {
 
   /// Sends a thumbs up. The feedback bar shows only when [onLike] and
   /// [onDislike] are set.
-  final Future<void> Function()? onLike;
+  final AsyncCallback? onLike;
 
   /// Sends a thumbs down with the message the participant wrote.
-  final Future<void> Function(String message)? onDislike;
+  final AsyncValueSetter<String>? onDislike;
 
   /// Leaves the screen for home: the close button and "See all upcoming
   /// sessions".
@@ -1067,8 +998,8 @@ class _InteractiveFeedbackWidget extends StatefulWidget {
     super.key,
   });
 
-  final Future<void> Function() onLike;
-  final Future<void> Function(String message) onDislike;
+  final AsyncCallback onLike;
+  final AsyncValueSetter<String> onDislike;
 
   /// Max width of the feedback bar in layouts wider than a phone in portrait.
   static const double maxWidth = 420;

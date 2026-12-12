@@ -54,5 +54,5 @@ class MediaControl {
   /// Turns the device on, capturing it if needed, and resolves with how it
   /// went. Capture failures must already be recorded with the permission
   /// controller, so the permission state reflects them.
-  final Future<TurnOnOutcome> Function() turnOn;
+  final AsyncValueGetter<TurnOnOutcome> turnOn;
 }

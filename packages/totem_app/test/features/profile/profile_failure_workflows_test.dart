@@ -79,9 +79,9 @@ void main() {
         () => repository.updateCurrentUserProfilePicture(file),
       ).thenThrow(StateError('upload failed'));
 
-      check(
-        await controller().updateUserProfile(profileImage: file),
-      ).equals(false);
+      await check(
+        controller().updateUserProfile(profileImage: file),
+      ).throws<StateError>();
 
       reset(repository);
       when(
@@ -89,9 +89,7 @@ void main() {
       ).thenAnswer((_) async => true);
       when(() => repository.currentUser).thenAnswer((_) async => refreshed);
 
-      check(
-        await controller().updateUserProfile(profileImage: file),
-      ).equals(true);
+      await controller().updateUserProfile(profileImage: file);
       verify(() => auth.syncUser(refreshed)).called(1);
     },
   );
@@ -109,11 +107,12 @@ void main() {
         ),
       ).thenThrow(StateError('save failed'));
 
-      check(
-        await controller().updateUserProfile(name: 'New name'),
-      ).equals(false);
+      await check(
+        controller().updateUserProfile(name: 'New name'),
+      ).throws<StateError>();
 
       reset(repository);
+      when(() => repository.currentUser).thenAnswer((_) async => updated);
       when(
         () => repository.updateCurrentUserProfile(
           name: 'New name',
@@ -123,9 +122,7 @@ void main() {
         ),
       ).thenAnswer((_) async => updated);
 
-      check(
-        await controller().updateUserProfile(name: 'New name'),
-      ).equals(true);
+      await controller().updateUserProfile(name: 'New name');
       verify(() => auth.syncUser(updated)).called(1);
     },
   );
@@ -141,9 +138,9 @@ void main() {
         () => repository.currentUser,
       ).thenThrow(StateError('refresh failed'));
 
-      check(
-        await controller().updateUserProfile(profileImage: file),
-      ).equals(false);
+      await check(
+        controller().updateUserProfile(profileImage: file),
+      ).throws<StateError>();
     },
   );
 }

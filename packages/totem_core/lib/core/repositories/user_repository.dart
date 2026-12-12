@@ -16,12 +16,17 @@ Future<PublicUserSchema> userProfile(Ref ref, String slug) {
 }
 
 @riverpod
-Future<bool> submitFeedback(Ref ref, String feedback) {
-  final apiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<bool>(
-    apiCall: () => apiService.users.totemUsersMobileApiSubmitFeedback(
-      body: FeedbackSchema(message: feedback),
-    ),
-    operationName: 'submit feedback',
-  );
+class UserFeedbackRepository extends _$UserFeedbackRepository {
+  @override
+  void build() {}
+
+  Future<bool> submitFeedback(String feedback) {
+    final apiService = ref.read(apiServiceProvider);
+    return RepositoryUtils.handleApiCall<bool>(
+      apiCall: () => apiService.users.totemUsersMobileApiSubmitFeedback(
+        body: FeedbackSchema(message: feedback),
+      ),
+      operationName: 'submit feedback',
+    );
+  }
 }

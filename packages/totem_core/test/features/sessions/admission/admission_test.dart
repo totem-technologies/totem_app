@@ -211,53 +211,34 @@ String _roomMetadata(String status) => jsonEncode({
 });
 
 void main() {
-  test('decision returning metadata is optional and round trips', () {
+  test('optional approval metadata round trips independently', () {
     for (final returning in [false, true]) {
-      final decision = AdmissionDecision(
-        id: 'request',
-        senderIdentity: 'keeper',
-        recipientIdentity: 'guest',
-        expiresAt: _fixedNow.add(const Duration(minutes: 1)),
-        approved: true,
-        isReturningParticipant: returning,
-      );
-      final bytes = AdmissionProtocol.encode(decision);
-      final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      check(payload.containsKey('returning')).equals(returning);
-      if (returning) check(payload['returning']).equals(true);
-      final decoded =
-          AdmissionProtocol.decode(
-                bytes,
-                senderIdentity: 'keeper',
-                now: _fixedNow,
-              )!
-              as AdmissionDecision;
-      check(decoded.isReturningParticipant).equals(returning);
-    }
-  });
-
-  test('session start metadata is optional and round trips', () {
-    for (final started in <bool?>[null, false, true]) {
-      final decision = AdmissionDecision(
-        id: 'request',
-        senderIdentity: 'keeper',
-        recipientIdentity: 'guest',
-        expiresAt: _fixedNow.add(const Duration(minutes: 1)),
-        approved: true,
-        sessionStartedAtAdmission: started,
-      );
-      final bytes = AdmissionProtocol.encode(decision);
-      final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-      check(payload.containsKey('sessionStarted')).equals(started != null);
-      if (started != null) check(payload['sessionStarted']).equals(started);
-      final decoded =
-          AdmissionProtocol.decode(
-                bytes,
-                senderIdentity: 'keeper',
-                now: _fixedNow,
-              )!
-              as AdmissionDecision;
-      check(decoded.sessionStartedAtAdmission).equals(started);
+      for (final started in <bool?>[null, false, true]) {
+        final decision = AdmissionDecision(
+          id: 'request',
+          senderIdentity: 'keeper',
+          recipientIdentity: 'guest',
+          expiresAt: _fixedNow.add(const Duration(minutes: 1)),
+          approved: true,
+          isReturningParticipant: returning,
+          sessionStartedAtAdmission: started,
+        );
+        final bytes = AdmissionProtocol.encode(decision);
+        final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        check(payload.containsKey('returning')).equals(returning);
+        if (returning) check(payload['returning']).equals(true);
+        check(payload.containsKey('sessionStarted')).equals(started != null);
+        if (started != null) check(payload['sessionStarted']).equals(started);
+        final decoded =
+            AdmissionProtocol.decode(
+                  bytes,
+                  senderIdentity: 'keeper',
+                  now: _fixedNow,
+                )!
+                as AdmissionDecision;
+        check(decoded.isReturningParticipant).equals(returning);
+        check(decoded.sessionStartedAtAdmission).equals(started);
+      }
     }
   });
 

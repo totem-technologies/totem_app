@@ -130,6 +130,13 @@ class _TrackFactory extends PreJoinPreviewTrackFactory {
   }
 }
 
+void _checkTracksReleased(_TrackFactory factory) {
+  verify(factory.videoTracks.single.stop).called(1);
+  verify(factory.videoTracks.single.dispose).called(1);
+  verify(factory.audioTracks.single.stop).called(1);
+  verify(factory.audioTracks.single.dispose).called(1);
+}
+
 class _DelayedTrackFactory extends _TrackFactory {
   final cameraStarted = Completer<void>();
   final cameraGate = Completer<void>();
@@ -491,6 +498,14 @@ class _AdmissionFlow extends _DefaultFlow {
   }
 }
 
+class _PreJoinSessionRepository extends SessionRepository {
+  _PreJoinSessionRepository(super.ref, this.join);
+  final Future<JoinResponse> Function() join;
+
+  @override
+  Future<JoinResponse> joinSession(String slug) => join();
+}
+
 class _AlreadyEndedFlow extends _AdmissionFlow {
   @override
   Future<void> connectAdmissionRoom(Room room, String token) async {
@@ -525,9 +540,12 @@ ProviderContainer _container({
         ),
         preJoinPreviewTrackFactoryProvider.overrideWithValue(factory),
 
-        sessionTokenProvider(
-          _slug,
-        ).overrideWith((_) => getToken?.call() ?? Future.syncValue(response)),
+        sessionRepositoryProvider.overrideWith(
+          (ref) => _PreJoinSessionRepository(
+            ref,
+            () => getToken?.call() ?? Future.syncValue(response),
+          ),
+        ),
         if (stableSession) ...[
           sessionProvider(_slug).overrideWithValue(
             AsyncData(
@@ -724,10 +742,7 @@ void main() {
             ).equals(AdmissionStatus.expired);
             check(_AdmissionFlow.room!.disconnected).isTrue();
             check(_AdmissionFlow.room!.disposed).isTrue();
-            verify(factory.videoTracks.single.stop).called(1);
-            verify(factory.videoTracks.single.dispose).called(1);
-            verify(factory.audioTracks.single.stop).called(1);
-            verify(factory.audioTracks.single.dispose).called(1);
+            _checkTracksReleased(factory);
             check(_SuccessfulSessionController.activationCalls).equals(0);
             check(await flow.requestJoin()).equals(PreJoinJoinOutcome.ignored);
           },
@@ -837,10 +852,7 @@ void main() {
           check(_AdmissionFlow.room).isNull();
           check(_AdmissionFlow.transport).isNull();
           check(_AdmissionFlow.connections).equals(0);
-          verify(factory.videoTracks.single.stop).called(1);
-          verify(factory.videoTracks.single.dispose).called(1);
-          verify(factory.audioTracks.single.stop).called(1);
-          verify(factory.audioTracks.single.dispose).called(1);
+          _checkTracksReleased(factory);
           check(await flow.requestJoin()).equals(PreJoinJoinOutcome.ignored);
         },
         zoneSpecification: ZoneSpecification(
@@ -1531,10 +1543,7 @@ void main() {
         container.read(preJoinFlowControllerProvider(_slug)).phase,
       ).equals(PreJoinFlowPhase.idle);
       check(_SuccessfulSessionController.receivedMedia).isNull();
-      verify(factory.videoTracks.single.stop).called(1);
-      verify(factory.videoTracks.single.dispose).called(1);
-      verify(factory.audioTracks.single.stop).called(1);
-      verify(factory.audioTracks.single.dispose).called(1);
+      _checkTracksReleased(factory);
       check(await flow.requestJoin()).equals(PreJoinJoinOutcome.ignored);
       check(_SuccessfulSessionController.receivedMedia).isNull();
     },

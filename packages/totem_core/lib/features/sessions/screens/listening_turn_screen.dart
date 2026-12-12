@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
@@ -15,8 +13,6 @@ import 'package:totem_core/features/sessions/widgets/session_status_notice.dart'
 import 'package:totem_core/features/sessions/widgets/session_text.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
-// TODO(totem): Refactor this screen declaration
-//              A lot of the code is redundant and a lot of this could be suggared
 /// Height the grid and tips share before the tips are dropped on a short
 /// landscape phone, so the participant grid keeps usable room.
 const double _minLandscapeGridHeight = 180;
@@ -81,9 +77,12 @@ class ListeningTurnScreen extends ConsumerWidget {
 
           return const SizedBox.shrink();
         }();
+        final isSmall = viewportKind.isSmall;
         final participantGrid = _ListeningTurnGrid(
-          session: session,
-          speakingNow: activeSpeaker?.identity,
+          viewportKind: viewportKind,
+          speakingNow: roomStatus == RoomStatus.waitingRoom && !isSmall
+              ? null
+              : activeSpeaker?.identity,
         );
 
         // The room's layout doesn't scroll, so long tips are cut at two
@@ -206,20 +205,7 @@ class ListeningTurnScreen extends ConsumerWidget {
                 spacing: 10,
                 children: [
                   const SessionTitle(),
-                  Expanded(
-                    child: Center(
-                      child: _ListeningTurnGrid(
-                        session: session,
-                        // Do not display a bigger participant in the waiting room.
-                        speakingNow: switch (roomStatus) {
-                          RoomStatus.waitingRoom => null,
-                          _ => activeSpeaker?.identity,
-                        },
-                        showSpeakingNowParticipant: true,
-                        gap: 20,
-                      ),
-                    ),
-                  ),
+                  Expanded(child: Center(child: participantGrid)),
                   if (roomStatus == RoomStatus.waitingRoom) ...[
                     const SizedBox.shrink(),
                     ?marquee,
@@ -244,16 +230,12 @@ class ListeningTurnScreen extends ConsumerWidget {
 
 class _ListeningTurnGrid extends ConsumerWidget {
   const _ListeningTurnGrid({
-    required this.session,
+    required this.viewportKind,
     required this.speakingNow,
-    this.showSpeakingNowParticipant = false,
-    this.gap = 10,
   });
 
-  final SessionDetailSchema session;
+  final ViewportKind viewportKind;
   final String? speakingNow;
-  final bool showSpeakingNowParticipant;
-  final double gap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -264,114 +246,68 @@ class _ListeningTurnGrid extends ConsumerWidget {
       talkingOrder: layout.talkingOrder,
       speakingNow: speakingNow ?? layout.speakingNow,
       nextSpeaker: layout.nextSpeaker,
-      showSpeakingNow: showSpeakingNowParticipant,
+      showSpeakingNow: !viewportKind.isSmall,
     );
 
-    // debug:
-    // sortedParticipants = [for (var i = 0; i < 3; i++) ...sortedParticipants];
-    return ViewportResolver(
-      builder: (context, viewportKind) {
-        switch (viewportKind) {
-          case ViewportKind.smallLandscape:
-          case ViewportKind.smallPortrait:
-            final itemCount = sortedParticipants.length;
-            if (itemCount == 0) return const SizedBox.shrink();
+    if (!viewportKind.isSmall) {
+      final speaker = participants.firstWhereOrNull(
+        (participant) => participant.identity == speakingNow,
+      );
+      return AdaptiveCallLayout(
+        speaker: speaker == null
+            ? null
+            : ParticipantCard(key: ValueKey(speaker.sid), participant: speaker),
+        participants: [
+          for (final participant in sortedParticipants)
+            if (participant.identity != speaker?.identity)
+              ParticipantCard(
+                key: ValueKey(participant.sid),
+                participant: participant,
+              ),
+        ],
+      );
+    }
 
-            int minRowCount = 1;
-            late final int crossAxisCount;
-            switch (viewportKind) {
-              case ViewportKind.smallPortrait:
-                minRowCount = 2;
-                if (itemCount <= 6) {
-                  crossAxisCount = 3;
-                } else if (itemCount <= 12) {
-                  crossAxisCount = 4;
-                } else {
-                  crossAxisCount = 5;
-                }
-              case ViewportKind.smallLandscape:
-                if (itemCount <= 4) {
-                  crossAxisCount = 2;
-                } else if (itemCount <= 6) {
-                  crossAxisCount = 3;
-                } else {
-                  crossAxisCount = 4;
-                }
-              case ViewportKind.mediumSmall:
-              case ViewportKind.mediumPlus:
-                if (itemCount <= 2) {
-                  crossAxisCount = 1;
-                } else if (itemCount <= 4) {
-                  crossAxisCount = 2;
-                } else if (itemCount <= 6) {
-                  crossAxisCount = 3;
-                } else if (itemCount <= 12) {
-                  crossAxisCount = 4;
-                } else {
-                  crossAxisCount = math.sqrt(itemCount).ceil();
-                }
-            }
-            final rowCount = (itemCount / crossAxisCount).ceil().clamp(
-              minRowCount,
-              100,
-            );
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisAlignment: MainAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              spacing: gap,
-              children: List.generate(rowCount, (rowIndex) {
-                final startIndex = rowIndex * crossAxisCount;
-
-                return Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: gap,
-                    children: List<Widget>.generate(crossAxisCount, (colIndex) {
-                      final itemIndex = startIndex + colIndex;
-                      if (itemIndex < itemCount) {
-                        final participant = sortedParticipants[itemIndex];
-                        return Expanded(
-                          child: ParticipantCard(
-                            key: ValueKey(participant.sid),
-                            participant: participant,
-                          ),
-                        );
-                      } else {
-                        return const Expanded(child: SizedBox.shrink());
-                      }
-                    }),
-                  ),
-                );
-              }),
-            );
-          case ViewportKind.mediumSmall:
-          case ViewportKind.mediumPlus:
-            final speaker = showSpeakingNowParticipant
-                ? participants.firstWhereOrNull(
-                    (p) => p.identity == speakingNow,
-                  )
-                : null;
-
-            return AdaptiveCallLayout(
-              speaker: speaker == null
-                  ? null
-                  : ParticipantCard(
-                      key: ValueKey(speaker.sid),
-                      participant: speaker,
-                    ),
-              participants: [
-                for (final participant in sortedParticipants.where(
-                  (participant) => participant.identity != speaker?.identity,
-                ))
-                  ParticipantCard(
-                    key: ValueKey(participant.sid),
-                    participant: participant,
-                  ),
-              ],
-            );
-        }
-      },
+    final itemCount = sortedParticipants.length;
+    if (itemCount == 0) return const SizedBox.shrink();
+    final portrait = viewportKind == ViewportKind.smallPortrait;
+    final crossAxisCount = switch ((portrait, itemCount)) {
+      (true, <= 6) => 3,
+      (true, <= 12) => 4,
+      (true, _) => 5,
+      (false, <= 4) => 2,
+      (false, <= 6) => 3,
+      (false, _) => 4,
+    };
+    final rowCount = (itemCount / crossAxisCount).ceil().clamp(
+      portrait ? 2 : 1,
+      100,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      spacing: 10,
+      children: List.generate(rowCount, (rowIndex) {
+        return Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: List.generate(crossAxisCount, (colIndex) {
+              final itemIndex = rowIndex * crossAxisCount + colIndex;
+              if (itemIndex >= itemCount) {
+                return const Expanded(child: SizedBox.shrink());
+              }
+              final participant = sortedParticipants[itemIndex];
+              return Expanded(
+                child: ParticipantCard(
+                  key: ValueKey(participant.sid),
+                  participant: participant,
+                ),
+              );
+            }),
+          ),
+        );
+      }),
     );
   }
 }

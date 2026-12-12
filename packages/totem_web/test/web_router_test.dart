@@ -11,6 +11,7 @@ import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/models/join_response.dart';
 import 'package:totem_core/core/api/api_client/models/profile_avatar_type_enum.dart';
 import 'package:totem_core/core/api/api_client/models/user_schema.dart';
 import 'package:totem_core/core/config/app_config.dart';
@@ -55,6 +56,8 @@ class _FakeBrowserEnvironment implements BrowserEnvironment {
 
 class _FakeUrlLauncher extends UrlLauncherPlatform {
   final launches = <({String url, String? window})>[];
+  bool launchResult = true;
+  Object? launchError;
 
   @override
   LinkDelegate? get linkDelegate => null;
@@ -71,8 +74,17 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
     String? webOnlyWindowName,
   }) async {
     launches.add((url: url, window: webOnlyWindowName));
-    return true;
+    if (launchError case final error?) throw error;
+    return launchResult;
   }
+}
+
+class _FakeSessionRepository extends SessionRepository {
+  _FakeSessionRepository(super.ref);
+
+  @override
+  Future<JoinResponse> joinSession(String slug) =>
+      Future.error(Exception('test'));
 }
 
 class _FakePreJoinMediaController extends PreJoinMediaController {
@@ -128,7 +140,7 @@ final _fakeUser = UserSchema(
 );
 
 List<dynamic> _sessionRouteOverrides(String slug) => [
-  sessionTokenProvider(slug).overrideWith((_) async => throw Exception('test')),
+  sessionRepositoryProvider.overrideWith(_FakeSessionRepository.new),
   sessionProvider(slug).overrideWith((_) async => throw Exception('test')),
   preJoinMediaControllerProvider(
     slug,
@@ -250,6 +262,62 @@ void main() {
     check(browser.tabCloseConfirmationEnabled).isFalse();
     check(browser.reloaded).isTrue();
     check(urlLauncher.launches).isEmpty();
+  });
+
+  group('browser navigation failures', () {
+    testWidgets('reports a false launch result', (tester) async {
+      urlLauncher.launchResult = false;
+      final reports =
+          <({Object error, StackTrace? stackTrace, String message})>[];
+      final router = WebTotemRouter(
+        browser: _FakeBrowserEnvironment(),
+        onNavigationError: (error, stackTrace, message) {
+          reports.add((error: error, stackTrace: stackTrace, message: message));
+        },
+      );
+      await tester.pumpWidget(
+        Builder(builder: (context) => const SizedBox.shrink()),
+      );
+
+      await router.toSpaceSession(
+        tester.element(find.byType(Builder)),
+        'space',
+        'session',
+      );
+
+      check(reports).length.equals(1);
+      check(reports.single.error).isA<StateError>();
+      check(reports.single.message).equals('Browser navigation failed');
+    });
+
+    testWidgets('reports a thrown launch failure', (tester) async {
+      final error = Exception('launcher failed');
+      urlLauncher.launchError = error;
+      final reports =
+          <({Object error, StackTrace? stackTrace, String message})>[];
+      final router = WebTotemRouter(
+        browser: _FakeBrowserEnvironment(),
+        onNavigationError: (error, stackTrace, message) {
+          reports.add((error: error, stackTrace: stackTrace, message: message));
+        },
+      );
+      await tester.pumpWidget(
+        Builder(builder: (context) => const SizedBox.shrink()),
+      );
+
+      await router.toSpaceSession(
+        tester.element(find.byType(Builder)),
+        'space',
+        'session',
+      );
+
+      check(reports).length.equals(1);
+      check(reports.single.error).equals(error);
+      check(reports.single.stackTrace).isNotNull();
+      check(reports.single.message).equals(
+        'Browser navigation failed: https://totem.org/spaces/session/session',
+      );
+    });
   });
 
   test('clearing a page exit handler keeps a newer one', () {

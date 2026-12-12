@@ -44,8 +44,12 @@ Stream<bool> isOffline(Ref ref) {
   final connectivity = ref.watch(connectivityProvider);
   final controller = StreamController<bool>();
   Timer? offlineConfirmationTimer;
-  Object? offlineConfirmation;
-  Object? activeCheck;
+  bool offlineConfirmationCancelled = false;
+  var offlineConfirmationRunning = false;
+  var offlineConfirmationPending = false;
+  Future<void>? activeCheck;
+  var activeCheckInvalidated = false;
+  var refreshPending = false;
   bool? lastValue;
   var disposed = false;
 
@@ -56,21 +60,48 @@ Stream<bool> isOffline(Ref ref) {
   }
 
   void cancelOfflineConfirmation() {
-    offlineConfirmation = null;
+    offlineConfirmationCancelled = true;
+    offlineConfirmationPending = false;
     offlineConfirmationTimer?.cancel();
     offlineConfirmationTimer = null;
   }
 
-  Future<void> confirmOffline(Object confirmation) async {
-    if (!identical(offlineConfirmation, confirmation)) return;
-    offlineConfirmationTimer = null;
+  late Future<void> Function() confirmOffline;
 
-    final isOffline = await _readOfflineStatus(connectivity);
-    if (disposed || !identical(offlineConfirmation, confirmation)) return;
+  void scheduleOfflineConfirmation() {
+    if (disposed || lastValue == true || offlineConfirmationTimer != null) {
+      return;
+    }
 
-    offlineConfirmation = null;
-    emit(isOffline ?? true);
+    offlineConfirmationCancelled = false;
+    offlineConfirmationTimer = Timer(_offlineConfirmationDelay, () {
+      offlineConfirmationTimer = null;
+      unawaited(confirmOffline());
+    });
   }
+
+  confirmOffline = () async {
+    if (offlineConfirmationRunning) {
+      offlineConfirmationPending = true;
+      return;
+    }
+
+    offlineConfirmationRunning = true;
+    offlineConfirmationPending = false;
+    try {
+      final isOffline = await _readOfflineStatus(connectivity);
+      if (!disposed && !offlineConfirmationCancelled) {
+        offlineConfirmationCancelled = true;
+        emit(isOffline ?? true);
+      }
+    } finally {
+      offlineConfirmationRunning = false;
+      if (offlineConfirmationPending) {
+        offlineConfirmationPending = false;
+        scheduleOfflineConfirmation();
+      }
+    }
+  };
 
   void emitStatus(bool value) {
     if (!value) {
@@ -79,26 +110,40 @@ Stream<bool> isOffline(Ref ref) {
       return;
     }
 
-    if (lastValue == true || offlineConfirmation != null) return;
-
-    final confirmation = Object();
-    offlineConfirmation = confirmation;
-    offlineConfirmationTimer = Timer(
-      _offlineConfirmationDelay,
-      () => unawaited(confirmOffline(confirmation)),
-    );
+    if (offlineConfirmationRunning) {
+      if (offlineConfirmationCancelled) offlineConfirmationPending = true;
+      return;
+    }
+    scheduleOfflineConfirmation();
   }
 
   Future<void> refresh() async {
-    final check = Object();
-    activeCheck = check;
+    final existingCheck = activeCheck;
+    if (existingCheck != null) {
+      if (activeCheckInvalidated) refreshPending = true;
+      await existingCheck;
+      return;
+    }
 
-    final isOffline = await _readOfflineStatus(connectivity);
-    if (!identical(activeCheck, check)) return;
-    if (isOffline != null) {
-      emitStatus(isOffline);
-    } else if (lastValue == null) {
-      emitStatus(false);
+    activeCheckInvalidated = false;
+    final check = () async {
+      final isOffline = await _readOfflineStatus(connectivity);
+      if (disposed || activeCheckInvalidated) return;
+      if (isOffline != null) {
+        emitStatus(isOffline);
+      } else if (lastValue == null) {
+        emitStatus(false);
+      }
+    }();
+    activeCheck = check;
+    try {
+      await check;
+    } finally {
+      activeCheck = null;
+      if (refreshPending && !disposed) {
+        refreshPending = false;
+        unawaited(refresh());
+      }
     }
   }
 
@@ -107,7 +152,9 @@ Stream<bool> isOffline(Ref ref) {
       final isOffline = isOfflineConnectivity(result);
       // Duplicate events can contain cached state while a resume check is
       // running. Only a real state transition should supersede that check.
-      if (isOffline != lastValue) activeCheck = null;
+      if (isOffline != lastValue && activeCheck != null) {
+        activeCheckInvalidated = true;
+      }
       emitStatus(isOffline);
     },
     onError: (Object error, StackTrace stackTrace) {

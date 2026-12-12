@@ -2,13 +2,134 @@ import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show ClientException;
 import 'package:livekit_client/livekit_client.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart'
     as state;
+
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 void main() {
+  group('resolveDisconnectedReason', () {
+    state.SessionRoomState sessionState({
+      RoomStatus status = RoomStatus.ended,
+      EndReason? endReason,
+      bool removed = false,
+      RemoveReason? removeReason,
+    }) => state.SessionRoomState(
+      connection: const state.ConnectionState(
+        phase: state.SessionPhase.ended,
+        state: state.RoomConnectionState.disconnected,
+      ),
+      participants: state.ParticipantsState(
+        participants: const [],
+        removed: removed,
+        removeReason: removeReason,
+      ),
+      turn: state.SessionTurnState(
+        roomState: RoomState(
+          keeper: 'keeper',
+          nextSpeaker: const Omittable(''),
+          currentSpeaker: const Omittable(''),
+          status: status,
+          turnState: TurnState.idle,
+          sessionSlug: 'session',
+          statusDetail: status == RoomStatus.ended
+              ? RoomStateStatusDetailEnded(
+                  EndedDetail(reason: endReason ?? EndReason.keeperEnded),
+                )
+              : const RoomStateStatusDetailActive(ActiveDetail()),
+          talkingOrder: const [],
+          version: 1,
+          roundNumber: 1,
+        ),
+      ),
+    );
+
+    test('moderation removal takes precedence over duplicate identity', () {
+      for (final (removeReason, expected) in [
+        (RemoveReason.remove, SessionDisconnectedReason.removed),
+        (RemoveReason.ban, SessionDisconnectedReason.banned),
+      ]) {
+        check(
+          resolveDisconnectedReason(
+            disconnectReason: DisconnectReason.duplicateIdentity,
+            sessionState: sessionState(
+              status: RoomStatus.active,
+              removed: true,
+              removeReason: removeReason,
+            ),
+          ),
+        ).equals(expected);
+      }
+    });
+
+    test('ended session state takes precedence over duplicate identity', () {
+      check(
+        resolveDisconnectedReason(
+          disconnectReason: DisconnectReason.duplicateIdentity,
+          sessionState: sessionState(endReason: EndReason.keeperAbsent),
+        ),
+      ).equals(SessionDisconnectedReason.keeperAbsent);
+    });
+
+    test('maps transport reasons and participant removal explicitly', () {
+      final cases = <(DisconnectReason, SessionDisconnectedReason)>[
+        (DisconnectReason.unknown, SessionDisconnectedReason.other),
+        (
+          DisconnectReason.signalingConnectionFailure,
+          SessionDisconnectedReason.other,
+        ),
+        (
+          DisconnectReason.participantRemoved,
+          SessionDisconnectedReason.removed,
+        ),
+      ];
+      for (final (disconnectReason, expected) in cases) {
+        check(
+          resolveDisconnectedReason(disconnectReason: disconnectReason),
+        ).equals(expected);
+      }
+    });
+
+    test(
+      'session end overrides transport reasons and defaults to keeper ended',
+      () {
+        check(
+          resolveDisconnectedReason(
+            disconnectReason: DisconnectReason.signalingConnectionFailure,
+            sessionEnded: true,
+          ),
+        ).equals(SessionDisconnectedReason.keeperEnded);
+        check(
+          resolveDisconnectedReason(),
+        ).equals(SessionDisconnectedReason.keeperEnded);
+      },
+    );
+
+    test('explicit reason is preserved unless a moved session has ended', () {
+      check(
+        resolveDisconnectedReason(
+          disconnectReason: DisconnectReason.unknown,
+          explicitReason: SessionDisconnectedReason.movedToAnotherDevice,
+        ),
+      ).equals(SessionDisconnectedReason.movedToAnotherDevice);
+      check(
+        resolveDisconnectedReason(
+          explicitReason: SessionDisconnectedReason.movedToAnotherDevice,
+          sessionEnded: true,
+        ),
+      ).equals(SessionDisconnectedReason.keeperEnded);
+      check(
+        resolveDisconnectedReason(
+          explicitReason: SessionDisconnectedReason.banned,
+          sessionEnded: true,
+        ),
+      ).equals(SessionDisconnectedReason.banned);
+    });
+  });
+
   test(
     'provider configuration identity includes changed media preferences',
     () {

@@ -730,6 +730,16 @@ void main() {
       final localIdentity = isKeeper ? 'keeper-1' : 'lucas';
       final recipient = isKeeper ? 'lucas' : 'keeper-1';
       final recipientName = isKeeper ? 'Lucas' : 'Heather';
+      final roleAuthState = AuthState.authenticated(
+        user: UserSchema(
+          email: '$localIdentity@example.com',
+          slug: Omittable(localIdentity),
+          name: Omittable(role),
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          circleCount: 0,
+          dateCreated: DateTime(2024),
+        ),
+      );
 
       testWidgets(
         '$role defaults to private chat and cannot select empty Everyone history',
@@ -739,16 +749,7 @@ void main() {
             isKeeper: isKeeper,
             messages: const [],
             session: session,
-            authState: AuthState.authenticated(
-              user: UserSchema(
-                email: '$localIdentity@example.com',
-                slug: Omittable(localIdentity),
-                name: Omittable(role),
-                profileAvatarType: ProfileAvatarTypeEnum.td,
-                circleCount: 0,
-                dateCreated: DateTime(2024),
-              ),
-            ),
+            authState: roleAuthState,
           );
 
           final container = ProviderScope.containerOf(
@@ -798,16 +799,7 @@ void main() {
             ),
           ],
           session: session,
-          authState: AuthState.authenticated(
-            user: UserSchema(
-              email: '$localIdentity@example.com',
-              slug: Omittable(localIdentity),
-              name: Omittable(role),
-              profileAvatarType: ProfileAvatarTypeEnum.td,
-              circleCount: 0,
-              dateCreated: DateTime(2024),
-            ),
-          ),
+          authState: roleAuthState,
         );
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SessionChatPanel)),

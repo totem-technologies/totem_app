@@ -9,6 +9,69 @@ import 'package:totem_core/features/sessions/widgets/level_bars.dart';
 
 import '../livekit_mocks.dart';
 
+class _DelayedCancelSamples extends Stream<List<double>> {
+  final cancellationStarted = Completer<void>();
+  final cancellation = Completer<void>();
+  void Function(List<double>)? _onData;
+
+  @override
+  StreamSubscription<List<double>> listen(
+    void Function(List<double>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    _onData = onData;
+    return _DelayedCancelSubscription(
+      onDataCallback: onData,
+      cancellationStarted: cancellationStarted,
+      cancellation: cancellation,
+    );
+  }
+
+  void emit(List<double> samples) => _onData?.call(samples);
+}
+
+class _DelayedCancelSubscription implements StreamSubscription<List<double>> {
+  _DelayedCancelSubscription({
+    required this.onDataCallback,
+    required this.cancellationStarted,
+    required this.cancellation,
+  });
+
+  final void Function(List<double>)? onDataCallback;
+  final Completer<void> cancellationStarted;
+  final Completer<void> cancellation;
+
+  @override
+  Future<void> cancel() {
+    if (!cancellationStarted.isCompleted) cancellationStarted.complete();
+    return cancellation.future;
+  }
+
+  @override
+  void onData(void Function(List<double>)? handleData) {}
+
+  @override
+  void onError(Function? handleError) {}
+
+  @override
+  void onDone(void Function()? handleDone) {}
+
+  @override
+  void pause([Future<void>? resumeSignal]) {}
+
+  @override
+  void resume() {}
+
+  @override
+  bool get isPaused => false;
+
+  @override
+  Future<E> asFuture<E>([E? futureValue]) =>
+      Future<E>.sync(() => futureValue as E);
+}
+
 void main() {
   testWidgets('renders louder microphone samples with taller bars', (
     tester,
@@ -57,6 +120,61 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
     check(samples.hasListener).isFalse();
+  });
+
+  testWidgets('ignores samples from a source while replacement is pending', (
+    tester,
+  ) async {
+    final previousSamples = _DelayedCancelSamples();
+    final replacementSamples = StreamController<List<double>>(sync: true);
+    final track = MockLocalAudioTrack();
+    addTearDown(() {
+      if (!previousSamples.cancellation.isCompleted) {
+        previousSamples.cancellation.complete();
+      }
+      return replacementSamples.close();
+    });
+
+    Widget waveform(Stream<List<double>> samples) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(
+        width: 50,
+        height: 20,
+        child: SoundWaveformWidget(
+          key: const ValueKey('waveform'),
+          audioTrack: track,
+          barCount: 5,
+          color: Colors.white,
+          sampleLevels: samples,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(waveform(previousSamples));
+    await tester.pump();
+    await tester.pumpWidget(waveform(replacementSamples.stream));
+    await tester.pump();
+    await previousSamples.cancellationStarted.future;
+
+    previousSamples.emit(const [1, 1, 1, 1, 1]);
+    await tester.pump(const Duration(milliseconds: 140));
+    check(
+      tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+    ).deepEquals(const [0, 0, 0, 0, 0]);
+
+    previousSamples.cancellation.complete();
+    await tester.pump();
+    await tester.pump();
+    replacementSamples.add(const [0.1, 0.2, 0.3, 0.4, 0.5]);
+    await tester.pump(const Duration(milliseconds: 140));
+    check(
+      tester.widget<LevelBars>(find.byType(LevelBars)).levels.value,
+    ).deepEquals(const [0.1, 0.2, 0.3, 0.4, 0.5]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    previousSamples.emit(const [1, 1, 1, 1, 1]);
+    await tester.pump();
+    check(replacementSamples.hasListener).isFalse();
   });
 
   group('AudioVisualizerCircuitBreaker', () {

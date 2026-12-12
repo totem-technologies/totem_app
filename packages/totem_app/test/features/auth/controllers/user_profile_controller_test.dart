@@ -8,6 +8,7 @@ import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
@@ -20,6 +21,23 @@ class MockMobileAuthController extends Mock implements MobileAuthController {}
 class MockFile extends Mock implements File {}
 
 void main() {
+  setUpAll(() {
+    AppConfig.instance = AppConfig(
+      environment: Environment.development,
+      apiUrl: 'https://test.example.com/',
+      liveKitUrl: 'wss://test.livekit.cloud',
+      maxPinAttempts: 5,
+      vapidKey: null,
+      analyticsEnabled: false,
+      sentryDsn: null,
+      posthogApiKey: null,
+      posthogHost: 'https://us.i.posthog.com',
+      privacyPolicyUrl: Uri.parse('https://example.com/privacy'),
+      termsOfServiceUrl: Uri.parse('https://example.com/tos'),
+      communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
+    );
+  });
+
   late MockUserRepository mockUserRepository;
   late MockAnalyticsService mockAnalyticsService;
   late MockMobileAuthController mockAuthController;
@@ -119,6 +137,10 @@ void main() {
       ).thenAnswer((_) async => mockUpdatedUser);
 
       when(
+        () => mockUserRepository.currentUser,
+      ).thenAnswer((_) async => mockUpdatedUser);
+
+      when(
         () => mockUserRepository.completeOnboarding(
           interestTopics: any(named: 'interestTopics'),
           referralSource: any(named: 'referralSource'),
@@ -182,17 +204,90 @@ void main() {
         () => mockUserRepository.currentUser,
       ).thenAnswer((_) async => mockRefreshedUser);
 
-      final success = await getController().updateUserProfile(
-        profileImage: mockFile,
-      );
-
-      check(success).equals(true);
+      await getController().updateUserProfile(profileImage: mockFile);
       verify(
         () => mockUserRepository.updateCurrentUserProfilePicture(mockFile),
       ).called(1);
       verify(() => mockUserRepository.currentUser).called(1);
       verify(() => mockAuthController.syncUser(mockRefreshedUser)).called(1);
     });
+
+    test(
+      'reconciles image success when a later metadata mutation fails',
+      () async {
+        final user = testUserSchema(slug: '1', name: 'John');
+        final serverUser = testUserSchema(
+          slug: '1',
+          name: 'John',
+          profileAvatarSeed: 'uploaded',
+        );
+        final file = MockFile();
+        when(() => mockAuthController.isAuthenticated).thenReturn(true);
+        when(() => mockAuthController.user).thenReturn(user);
+        when(
+          () => mockUserRepository.updateCurrentUserProfilePicture(file),
+        ).thenAnswer((_) async => true);
+        when(
+          () => mockUserRepository.updateCurrentUserProfile(
+            name: 'Jane',
+            email: any(named: 'email'),
+            profileAvatarType: any(named: 'profileAvatarType'),
+            avatarSeed: any(named: 'avatarSeed'),
+          ),
+        ).thenThrow(StateError('metadata failed'));
+        when(
+          () => mockUserRepository.currentUser,
+        ).thenAnswer((_) async => serverUser);
+
+        await check(
+          getController().updateUserProfile(profileImage: file, name: 'Jane'),
+        ).throws<StateError>();
+
+        verify(() => mockUserRepository.currentUser).called(1);
+        verify(() => mockAuthController.syncUser(serverUser)).called(1);
+      },
+    );
+
+    test(
+      'does not reconcile or sync after authenticated account changes',
+      () async {
+        final originalUser = testUserSchema(slug: '1', name: 'John');
+        final otherUser = testUserSchema(slug: '2', name: 'Other');
+        final file = MockFile();
+        when(() => mockAuthController.isAuthenticated).thenReturn(true);
+        var userReads = 0;
+        when(() => mockAuthController.user).thenAnswer((_) {
+          userReads++;
+          return userReads <= 3 ? originalUser : otherUser;
+        });
+        when(
+          () => mockUserRepository.updateCurrentUserProfilePicture(file),
+        ).thenAnswer((_) async => true);
+        when(
+          () => mockUserRepository.updateCurrentUserProfile(
+            name: 'Jane',
+            email: any(named: 'email'),
+            profileAvatarType: any(named: 'profileAvatarType'),
+            avatarSeed: any(named: 'avatarSeed'),
+          ),
+        ).thenAnswer((_) async => originalUser);
+
+        await check(
+          getController().updateUserProfile(profileImage: file, name: 'Jane'),
+        ).throws<StateError>();
+
+        verifyNever(
+          () => mockUserRepository.updateCurrentUserProfile(
+            name: any(named: 'name'),
+            email: any(named: 'email'),
+            profileAvatarType: any(named: 'profileAvatarType'),
+            avatarSeed: any(named: 'avatarSeed'),
+          ),
+        );
+        verifyNever(() => mockUserRepository.currentUser);
+        verifyNever(() => mockAuthController.syncUser(originalUser));
+      },
+    );
 
     test(
       'updates meta profile data successfully and syncs user directly',
@@ -216,12 +311,14 @@ void main() {
           ),
         ).thenAnswer((_) async => mockUpdatedUser);
 
-        final success = await getController().updateUserProfile(
+        when(
+          () => mockUserRepository.currentUser,
+        ).thenAnswer((_) async => mockUpdatedUser);
+
+        await getController().updateUserProfile(
           name: 'John Doe',
           email: 'john@doe.com',
         );
-
-        check(success).equals(true);
         verify(
           () => mockUserRepository.updateCurrentUserProfile(
             name: 'John Doe',
@@ -229,7 +326,7 @@ void main() {
           ),
         ).called(1);
         verify(() => mockAuthController.syncUser(mockUpdatedUser)).called(1);
-        verifyNever(() => mockUserRepository.currentUser);
+        verify(() => mockUserRepository.currentUser).called(1);
       },
     );
   });

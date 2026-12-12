@@ -41,14 +41,14 @@ class SessionAdmissionService extends ChangeNotifier {
   String? _keeperIdentity;
   KeeperAdmissionRosterStore? _attachedKeeperRoster;
   KeeperAdmissionPersistence? _persistence;
-  Future<void> Function()? _saveKeeperRoster;
-  Future<void> Function()? _clearKeeperRoster;
-  Future<void> Function()? _clearDeclinedParticipants;
+  AsyncCallback? _saveKeeperRoster;
+  AsyncCallback? _clearKeeperRoster;
+  AsyncCallback? _clearDeclinedParticipants;
   bool _sessionEnded = false;
   bool _busy = false;
   final Ref ref;
   final SessionController session;
-  final DateTime Function()? now;
+  final ValueGetter<DateTime>? now;
   Set<String> _admittedIdentities = const {};
   Set<String> get admittedIdentities => _admittedIdentities;
   bool approvalRequired = true;
@@ -88,7 +88,7 @@ class SessionAdmissionService extends ChangeNotifier {
     return tracked;
   }
 
-  Future<void> _enqueueLifecycle(Future<void> Function() action) {
+  Future<void> _enqueueLifecycle(AsyncCallback action) {
     final operation = _synchronization.then((_) => action());
     // A failed operation must not prevent later cleanup from running.
     _synchronization = operation.then<void>(
@@ -171,7 +171,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   KeeperAdmissionController? get keeperController => _keeperController;
   bool get busy => _busy;
-  void setState(void Function() action) {
+  void setState(VoidCallback action) {
     if (!mounted) return;
     action();
     notifyListeners();
@@ -519,7 +519,7 @@ class SessionAdmissionService extends ChangeNotifier {
       _clientController != null ||
       _transport != null;
 
-  Future<bool> _persistRoster(Future<void> Function() persist) {
+  Future<bool> _persistRoster(AsyncCallback persist) {
     late final Future<bool> operation;
     operation = _saveRoster(
       persist,
@@ -528,7 +528,7 @@ class SessionAdmissionService extends ChangeNotifier {
     return operation;
   }
 
-  Future<bool> _saveRoster(Future<void> Function() persist) async {
+  Future<bool> _saveRoster(AsyncCallback persist) async {
     final owner = _keeperController;
     try {
       await persist();
@@ -564,7 +564,7 @@ class SessionAdmissionService extends ChangeNotifier {
     }
   }
 
-  Future<void> _clearAdmissionData(Future<void> Function() clear) async {
+  Future<void> _clearAdmissionData(AsyncCallback clear) async {
     try {
       await clear();
     } catch (failure, stackTrace) {
@@ -628,7 +628,7 @@ class SessionAdmissionService extends ChangeNotifier {
       );
     }
 
-    Future<void> attempt(Future<void> Function() action) async {
+    Future<void> attempt(AsyncCallback action) async {
       try {
         await action();
       } catch (error, stack) {
@@ -1024,7 +1024,7 @@ class SessionAdmissionService extends ChangeNotifier {
   // Entries disappear after their final write, so this retains no session owners.
   static final _journalWrites = <String, Future<void>>{};
   late final String _journalScope = session.options.sessionSlug;
-  Future<T> _serializeJournal<T>(Future<T> Function() action) {
+  Future<T> _serializeJournal<T>(AsyncValueGetter<T> action) {
     final scope = _journalScope;
     final previous = _journalWrites[scope] ?? Future<void>.value();
     final work = previous.then((_) => action());
@@ -1295,7 +1295,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   Future<void> _removalPersistence(
     Future<void> work,
-    bool Function() current,
+    ValueGetter<bool> current,
     String message,
   ) async {
     try {
@@ -1315,7 +1315,7 @@ class SessionAdmissionService extends ChangeNotifier {
   Future<void> _recoverRevocations(
     String keeper,
     KeeperAdmissionRosterStore store,
-    Future<void> Function() persist, {
+    AsyncCallback persist, {
     bool serialized = false,
   }) async {
     if (!serialized) {

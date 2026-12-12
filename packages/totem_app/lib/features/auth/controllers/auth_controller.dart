@@ -19,7 +19,7 @@ import 'package:totem_core/shared/logger.dart';
 
 part 'auth_controller.g.dart';
 
-@riverpod
+@Riverpod(keepAlive: true)
 MobileAuthController mobileAuthController(Ref ref) {
   return ref.read(authControllerProvider.notifier) as MobileAuthController;
 }
@@ -43,7 +43,7 @@ class MobileAuthController extends AuthController {
 
   @override
   AuthState build() {
-    final messagingService = _messagingService;
+    final messagingService = ref.watch(firebaseMessagingServiceProvider);
     ref.onDispose(() async {
       _disposed = true;
       _sessionGeneration++;
@@ -129,7 +129,7 @@ class MobileAuthController extends AuthController {
       );
       await _clearTokens();
       if (refreshToken != null) {
-        _authRepository.logout(refreshToken);
+        await _authRepository.logout(refreshToken);
       }
       _analyticsService.logLogout();
       _setState(AuthState.unauthenticated());
@@ -288,13 +288,9 @@ class MobileAuthController extends AuthController {
 
   Future<void> _storeTokens(String accessToken, String refreshToken) async {
     try {
-      await _secureStorage.write(
-        key: AppConsts.accessTokenKey,
-        value: accessToken,
-      );
-      await _secureStorage.write(
-        key: AppConsts.refreshTokenKey,
-        value: refreshToken,
+      await _secureStorage.writeCredentials(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
       );
     } catch (error, stackTrace) {
       ErrorHandler.logError(
@@ -310,8 +306,7 @@ class MobileAuthController extends AuthController {
   Future<void> _clearTokens() async {
     try {
       logger.i('🔑 Clearing stored tokens and user data');
-      await _secureStorage.delete(key: AppConsts.accessTokenKey);
-      await _secureStorage.delete(key: AppConsts.refreshTokenKey);
+      await _secureStorage.deleteCredentials();
       await ref.read(localStorageServiceProvider).clearUser();
       await ref.read(cacheServiceProvider).clearCache();
       // Note: We intentionally don't clear welcome onboarding flag here

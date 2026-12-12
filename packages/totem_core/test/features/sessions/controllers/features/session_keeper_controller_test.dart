@@ -18,6 +18,33 @@ import '../../transport/fake_session_transport.dart';
 import '../core/session_controller_mock.dart';
 import 'session_device_controller_mock.dart';
 
+class _ControlledSessionRepository extends SessionRepository {
+  _ControlledSessionRepository(
+    super.ref, {
+    this.onRemove,
+    this.onAccept,
+    this.started,
+    this.response,
+  });
+  final Future<void> Function()? onRemove;
+  final Future<RoomState> Function()? onAccept;
+  final Completer<void>? started;
+  final Completer<RoomState>? response;
+
+  @override
+  Future<void> removeParticipant(String slug, String identity) =>
+      onRemove?.call() ?? Future.value();
+
+  @override
+  Future<RoomState> acceptTotem(String slug, int version) => onAccept!();
+
+  @override
+  Future<RoomState> forcePassTotem(String slug, int version) {
+    started!.complete();
+    return response!.future;
+  }
+}
+
 class _PresenceDevices extends FakeSessionDeviceController {
   @override
   Future<void> disableMicrophone() async {
@@ -238,12 +265,12 @@ void main() {
           var backendCalls = 0;
           final container = ProviderContainer(
             overrides: [
-              removeParticipantProvider(
-                session.options.sessionSlug,
-                'user-2',
-              ).overrideWith((_) async {
-                backendCalls++;
-              }),
+              sessionRepositoryProvider.overrideWith(
+                (ref) => _ControlledSessionRepository(
+                  ref,
+                  onRemove: () async => backendCalls++,
+                ),
+              ),
             ],
           );
           addTearDown(container.dispose);
@@ -266,12 +293,12 @@ void main() {
         var backendCalls = 0;
         final container = ProviderContainer(
           overrides: [
-            removeParticipantProvider(
-              session.options.sessionSlug,
-              'user-2',
-            ).overrideWith((_) async {
-              backendCalls++;
-            }),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControlledSessionRepository(
+                ref,
+                onRemove: () async => backendCalls++,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -293,13 +320,15 @@ void main() {
         final removed = <String>[];
         final container = ProviderContainer(
           overrides: [
-            removeParticipantProvider(
-              session.options.sessionSlug,
-              'user-2',
-            ).overrideWith((_) async {
-              started.complete();
-              await backend.future;
-            }),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControlledSessionRepository(
+                ref,
+                onRemove: () async {
+                  started.complete();
+                  await backend.future;
+                },
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -327,10 +356,12 @@ void main() {
           final removed = <String>[];
           final container = ProviderContainer(
             overrides: [
-              removeParticipantProvider(
-                session.options.sessionSlug,
-                'user-2',
-              ).overrideWith((_) async => throw StateError('removal failed')),
+              sessionRepositoryProvider.overrideWith(
+                (ref) => _ControlledSessionRepository(
+                  ref,
+                  onRemove: () async => throw StateError('removal failed'),
+                ),
+              ),
             ],
           );
           addTearDown(container.dispose);
@@ -357,12 +388,12 @@ void main() {
         final removed = <String>[];
         final container = ProviderContainer(
           overrides: [
-            removeParticipantProvider(
-              session.options.sessionSlug,
-              'user-2',
-            ).overrideWith((_) async {
-              backendCalls++;
-            }),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControlledSessionRepository(
+                ref,
+                onRemove: () async => backendCalls++,
+              ),
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -404,13 +435,13 @@ void main() {
         final response = Completer<RoomState>();
         final container = ProviderContainer(
           overrides: [
-            forcePassTotemProvider(
-              session.options.sessionSlug,
-              previous.version,
-            ).overrideWith((_) {
-              started.complete();
-              return response.future;
-            }),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControlledSessionRepository(
+                ref,
+                started: started,
+                response: response,
+              ),
+            ),
           ],
         );
         final subscription = container.listen(
@@ -446,14 +477,14 @@ void main() {
         session.mockDevices = devices;
         final container = ProviderContainer(
           overrides: [
-            acceptTotemProvider(
-              session.options.sessionSlug,
-              session.state.roomState.version,
-            ).overrideWith(
-              (_) async => session.state.roomState.copyWith(
-                version: session.state.roomState.version + 1,
-                status: RoomStatus.active,
-                currentSpeaker: const Omittable('user-2'),
+            sessionRepositoryProvider.overrideWith(
+              (ref) => _ControlledSessionRepository(
+                ref,
+                onAccept: () async => session.state.roomState.copyWith(
+                  version: session.state.roomState.version + 1,
+                  status: RoomStatus.active,
+                  currentSpeaker: const Omittable('user-2'),
+                ),
               ),
             ),
           ],

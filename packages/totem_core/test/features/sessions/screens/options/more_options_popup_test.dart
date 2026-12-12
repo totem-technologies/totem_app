@@ -371,9 +371,9 @@ void main() {
         state: state,
         deviceController: deviceController,
       );
-      await tester.tap(find.text('Leave session'));
+      await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Leave without ending'));
+      await tester.tap(find.text('Leave session').last);
       await tester.pumpAndSettle();
       check(started.isCompleted).isTrue();
       check(router.exits).equals(0);
@@ -399,9 +399,9 @@ void main() {
         deviceController: deviceController,
       );
 
-      await tester.tap(find.text('Leave session'));
+      await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('End for everyone'));
+      await tester.tap(find.text('End session for everyone'));
       await tester.pumpAndSettle();
 
       verify(() => keeper.endSession()).called(1);
@@ -413,8 +413,8 @@ void main() {
 
     for (final (label, expectedResult, endsSession) in [
       ('Cancel', null, false),
-      ('Leave without ending', SessionExitAction.leave, false),
-      ('End for everyone', SessionExitAction.end, true),
+      ('Leave session', SessionExitAction.leave, false),
+      ('End session for everyone', SessionExitAction.end, true),
     ]) {
       testWidgets('leave dialog: $label', (tester) async {
         TotemRouter.instance = FakeTotemRouter();

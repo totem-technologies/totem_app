@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
@@ -33,7 +34,7 @@ class SessionAdmissionOverlay extends ConsumerStatefulWidget {
 
   final String sessionSlug;
   final Widget child;
-  final DateTime Function()? now;
+  final ValueGetter<DateTime>? now;
 
   @override
   ConsumerState<SessionAdmissionOverlay> createState() =>
@@ -89,7 +90,7 @@ class _SessionAdmissionOverlayState
       service?.addListener(_changed);
     }
     VoidCallback? retry;
-    Future<void> Function()? resetCorruptData;
+    AsyncCallback? resetCorruptData;
     final keeper = ref.watch(keeperIdentityProvider);
     if (keeper != null &&
         ref.read(currentSessionProvider)?.room?.localParticipant?.identity ==

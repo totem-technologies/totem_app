@@ -142,6 +142,11 @@ void main() {
       tester.widgetList(find.text('Support session')),
     ).length.isGreaterThan(0);
     check(tester.widgetList(find.text('Creative session'))).length.equals(0);
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+
+    check(tester.widgetList(find.byType(SessionCard))).length.equals(2);
   });
 
   testWidgets('discovery groups and orders sessions by local calendar date', (

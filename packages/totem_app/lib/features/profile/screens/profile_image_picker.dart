@@ -184,7 +184,7 @@ class _ProfileImagePickerState extends ConsumerState<ProfileImagePicker> {
     _uploadInProgress = true;
     var updated = false;
     try {
-      updated = await ref
+      await ref
           .read(userProfileControllerProvider.notifier)
           .updateUserProfile(
             profileAvatarType: _state,
@@ -193,6 +193,7 @@ class _ProfileImagePickerState extends ConsumerState<ProfileImagePicker> {
                 : null,
             avatarSeed: _state == ProfileAvatarTypeEnum.td ? _tieDyeSeed : null,
           );
+      updated = true;
     } catch (error, stackTrace) {
       ErrorHandler.logError(
         error,

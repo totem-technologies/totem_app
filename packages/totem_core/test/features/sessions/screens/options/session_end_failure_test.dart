@@ -110,7 +110,9 @@ void main() {
         );
         await tester.tap(find.text('Open confirmation'));
         await tester.pumpAndSettle();
-        final action = fromLeaveDialog ? 'End for everyone' : 'End session';
+        final action = fromLeaveDialog
+            ? 'End session for everyone'
+            : 'End session';
         await tester.tap(find.text(action).last);
         await tester.pump();
         // Ending owns its deadline, so a slow end is not shown as a failure.

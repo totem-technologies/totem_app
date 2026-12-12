@@ -65,34 +65,6 @@ enum RoomScreen {
   listening,
 }
 
-/// The reason the session was diconnected.
-///
-/// See also:
-///
-///  * [SessionTransportDisconnectReason], the transport disconnection reason.
-enum SessionDisconnectedReason {
-  /// The same account joined from another device and replaced this device.
-  movedToAnotherDevice,
-
-  /// The session has ended normally, usually by the keeper.
-  keeperEnded,
-
-  /// The keeper left the session and didn't come back within the timeout period.
-  keeperAbsent,
-
-  /// The keeper never joined the session and it ended after the timeout period.
-  roomEmpty,
-
-  /// The user was kicked out of the session by the keeper.
-  removed,
-
-  /// The user was banned from the session by the keeper.
-  banned,
-
-  /// The user was disconnected for an unknown reason.
-  other,
-}
-
 @riverpod
 class SessionController extends _$SessionController {
   SessionRoomState get admissionState => state;
@@ -536,12 +508,11 @@ class SessionController extends _$SessionController {
     if (state.connectionState != RoomConnectionState.connected) return;
 
     try {
-      final roomState = await ref.read(
-        roomStateProvider(
-          options.sessionSlug,
-          attemptReconcile: attemptReconcile,
-        ).future,
-      );
+      final roomState = attemptReconcile
+          ? await ref
+                .read(sessionRepositoryProvider)
+                .reconcileRoom(options.sessionSlug)
+          : await ref.read(roomStateProvider(options.sessionSlug).future);
       if (!ref.mounted ||
           !identical(_runtime, owner) ||
           connectionGeneration != owner.generation) {
@@ -554,8 +525,9 @@ class SessionController extends _$SessionController {
         );
         _consecutivePollFailures = 0;
       }
-      if (roomState.version > state.roomState.version) {
-        applyRoomState(roomState);
+      final previousState = state;
+      applyRoomState(roomState);
+      if (!identical(state, previousState)) {
         logger.d('Polled server state: version ${roomState.version}');
       }
     } catch (error, stackTrace) {

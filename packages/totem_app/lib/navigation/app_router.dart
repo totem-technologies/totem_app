@@ -10,6 +10,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/widgets/offline_indicator.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
@@ -202,14 +203,12 @@ class AppTotemRouter extends TotemRouter {
   final _navigatorKey = GlobalKey<NavigatorState>();
   GoRouter? _router;
   String? _deferredNotificationLocation;
-  Future<bool> Function()? _activeSessionNotificationHandler;
+  foundation.AsyncValueGetter<bool>? _activeSessionNotificationHandler;
   String? _activeSessionNotificationSlug;
   bool _sessionNotificationRequiresConfirmation = false;
-  bool _sessionNotificationConfirmationPending = false;
-  int _sessionNotificationGeneration = 0;
-  int _routeGeneration = 0;
-  Uri? _observedRouteUri;
-  List<Object?> _observedRoutePageKeys = const [];
+  Future<bool>? _sessionNotificationConfirmation;
+  foundation.AsyncValueGetter<bool>? _sessionNotificationConfirmationHandler;
+  foundation.AsyncValueGetter<bool>? _clearedSessionNotificationHandler;
   GoRouterRefreshStream? _refreshStream;
 
   final shellNavigatorKey = GlobalKey<StatefulNavigationShellState>();
@@ -283,12 +282,23 @@ class AppTotemRouter extends TotemRouter {
   ) async {
     final router = _router;
     if (router == null) return;
-    final routeGeneration = _routeGeneration;
-    final session = ProviderScope.containerOf(
-      context,
-    ).read(currentSessionProvider);
+    final container = ProviderScope.containerOf(context);
+    final authState = container.read(authControllerProvider);
+    final routeUri = router.state.uri;
+    final routePageKeys = router.routerDelegate.currentConfiguration.matches
+        .map((match) => match.pageKey)
+        .toList();
+    final session = container.read(currentSessionProvider);
     if (session != null) await session.leave();
-    if (!context.mounted || _routeGeneration != routeGeneration) {
+    if (!context.mounted ||
+        !identical(container.read(authControllerProvider), authState) ||
+        router.state.uri != routeUri ||
+        !foundation.listEquals(
+          router.routerDelegate.currentConfiguration.matches
+              .map((match) => match.pageKey)
+              .toList(),
+          routePageKeys,
+        )) {
       return;
     }
     context.pushReplacement(
@@ -305,22 +315,16 @@ class AppTotemRouter extends TotemRouter {
     _refreshStream = null;
     _deferredNotificationLocation = null;
     _sessionNotificationRequiresConfirmation = false;
-    _sessionNotificationConfirmationPending = false;
-    _sessionNotificationGeneration++;
-    _observedRouteUri = null;
-    _observedRoutePageKeys = const [];
+    _sessionNotificationConfirmation = null;
+    _sessionNotificationConfirmationHandler = null;
+    _clearedSessionNotificationHandler = null;
   }
 
   @override
   void setActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
-    if (_activeSessionNotificationHandler != handler &&
-        _sessionNotificationConfirmationPending) {
-      _sessionNotificationGeneration++;
-      _sessionNotificationConfirmationPending = false;
-    }
     _activeSessionNotificationHandler = handler;
     _activeSessionNotificationSlug = sessionSlug;
     if (_deferredNotificationLocation != null && _hasActiveSessionPanels) {
@@ -332,16 +336,20 @@ class AppTotemRouter extends TotemRouter {
   @override
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
     if (_activeSessionNotificationHandler == handler &&
         _activeSessionNotificationSlug == sessionSlug) {
       _activeSessionNotificationHandler = null;
       _activeSessionNotificationSlug = null;
-      if (!_sessionNotificationConfirmationPending) {
+      if (identical(_sessionNotificationConfirmationHandler, handler)) {
+        _clearedSessionNotificationHandler = handler;
+      } else {
         _deferredNotificationLocation = null;
         _sessionNotificationRequiresConfirmation = false;
-        _sessionNotificationGeneration++;
+        _sessionNotificationConfirmation = null;
+        _sessionNotificationConfirmationHandler = null;
+        _clearedSessionNotificationHandler = null;
       }
     }
   }
@@ -358,8 +366,11 @@ class AppTotemRouter extends TotemRouter {
     }
     if (router.state.uri.path == location) return;
 
-    if (_sessionNotificationConfirmationPending && !_hasActiveSessionPanels) {
-      _deferredNotificationLocation = location;
+    if (_sessionNotificationConfirmation != null && !_hasActiveSessionPanels) {
+      _deferredNotificationLocation = null;
+      _sessionNotificationRequiresConfirmation = false;
+      _clearedSessionNotificationHandler = null;
+      _goToNotificationLocation(router, location);
       return;
     }
 
@@ -384,22 +395,32 @@ class AppTotemRouter extends TotemRouter {
 
   void _confirmDeferredSessionNotification() {
     if (_deferredNotificationLocation == null ||
-        _sessionNotificationConfirmationPending ||
+        _sessionNotificationConfirmation != null ||
+        _sessionNotificationConfirmationHandler != null ||
         !_hasActiveSessionPanels ||
         _activeSessionNotificationHandler == null) {
       return;
     }
-    unawaited(_confirmSessionNotification());
+    final handler = _activeSessionNotificationHandler;
+    if (handler == null) return;
+    _sessionNotificationConfirmationHandler = handler;
+    _clearedSessionNotificationHandler = null;
+    unawaited(_confirmSessionNotification(handler));
   }
 
-  Future<void> _confirmSessionNotification() async {
-    final handler = _activeSessionNotificationHandler;
-    if (handler == null || _sessionNotificationConfirmationPending) return;
-    _sessionNotificationConfirmationPending = true;
-    final generation = ++_sessionNotificationGeneration;
+  Future<void> _confirmSessionNotification(
+    foundation.AsyncValueGetter<bool> handler,
+  ) async {
+    Future<bool>? operation;
     try {
-      final confirmed = await handler();
-      if (generation != _sessionNotificationGeneration) return;
+      operation = handler();
+      _sessionNotificationConfirmation = operation;
+      final confirmed = await operation;
+      final handlerIsCurrent =
+          identical(_activeSessionNotificationHandler, handler) ||
+          (_activeSessionNotificationHandler == null &&
+              identical(_clearedSessionNotificationHandler, handler));
+      if (!handlerIsCurrent) return;
       final location = _deferredNotificationLocation;
       final router = _router;
       _deferredNotificationLocation = null;
@@ -408,7 +429,8 @@ class AppTotemRouter extends TotemRouter {
         _goToNotificationLocation(router, location);
       }
     } catch (error, stackTrace) {
-      if (generation == _sessionNotificationGeneration) {
+      if (identical(_activeSessionNotificationHandler, handler) ||
+          identical(_clearedSessionNotificationHandler, handler)) {
         _deferredNotificationLocation = null;
         _sessionNotificationRequiresConfirmation = false;
       }
@@ -418,8 +440,15 @@ class AppTotemRouter extends TotemRouter {
         message: 'Failed to handle a session notification while in a room',
       );
     } finally {
-      if (generation == _sessionNotificationGeneration) {
-        _sessionNotificationConfirmationPending = false;
+      if (identical(_sessionNotificationConfirmationHandler, handler) &&
+          (operation == null ||
+              identical(_sessionNotificationConfirmation, operation))) {
+        _sessionNotificationConfirmation = null;
+        _sessionNotificationConfirmationHandler = null;
+        _clearedSessionNotificationHandler = null;
+        if (_deferredNotificationLocation != null && _hasActiveSessionPanels) {
+          _confirmDeferredSessionNotification();
+        }
       }
     }
   }
@@ -429,21 +458,10 @@ class AppTotemRouter extends TotemRouter {
     if (router == null || router.routerDelegate.currentConfiguration.isEmpty) {
       return;
     }
-    final configuration = router.routerDelegate.currentConfiguration;
-    final pageKeys = configuration.matches
-        .map((match) => match.pageKey)
-        .toList();
-    if (_observedRouteUri != null &&
-        (_observedRouteUri != router.state.uri ||
-            !foundation.listEquals(_observedRoutePageKeys, pageKeys))) {
-      _routeGeneration++;
-    }
-    _observedRouteUri = router.state.uri;
-    _observedRoutePageKeys = pageKeys;
     final location = _deferredNotificationLocation;
     if (location == null) return;
     if (_sessionNotificationRequiresConfirmation ||
-        _sessionNotificationConfirmationPending ||
+        _sessionNotificationConfirmation != null ||
         _hasActiveSessionPanels) {
       return;
     }
