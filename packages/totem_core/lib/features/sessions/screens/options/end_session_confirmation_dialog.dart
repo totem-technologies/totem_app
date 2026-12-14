@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/screens/options/session_actions.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 

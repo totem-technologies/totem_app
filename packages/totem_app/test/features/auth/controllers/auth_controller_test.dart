@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:checks/checks.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_app/features/auth/services/firebase_messaging_service.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
@@ -306,33 +307,6 @@ void main() {
     });
   });
 
-  group('MobileAuthController - requestPin', () {
-    test('successfully requests PIN and updates state', () async {
-      final email = 'test@example.com';
-      when(
-        () => mockAuthRepository.requestPin(email, false),
-      ).thenAnswer((_) async => MessageResponse(message: 'Success'));
-      when(
-        () => mockAnalyticsService.logEvent(
-          any(),
-          parameters: any(named: 'parameters'),
-        ),
-      ).thenReturn(null);
-
-      await getController().requestPin(email);
-
-      check(getState().status).equals(AuthStatus.awaitingVerification);
-      check(getState().email).equals(email);
-      verify(() => mockAuthRepository.requestPin(email, false)).called(1);
-      verify(
-        () => mockAnalyticsService.logEvent(
-          'pin_requested',
-          parameters: {'email': email},
-        ),
-      ).called(1);
-    });
-  });
-
   group('MobileAuthController - verifyPin', () {
     test(
       'replaces the authenticated account after signing in as another user',
@@ -380,7 +354,26 @@ void main() {
             parameters: any(named: 'parameters'),
           ),
         ).thenReturn(null);
+        final authEventsFuture = container
+            .read(authStateChangeSourceProvider)
+            .stream
+            .take(2)
+            .toList();
         await getController().requestPin(email);
+        final authEvents = await authEventsFuture;
+
+        check(authEvents).length.equals(2);
+        check(authEvents[0].status).equals(AuthStatus.loading);
+        check(authEvents[1].status).equals(AuthStatus.awaitingVerification);
+        check(getState().status).equals(AuthStatus.awaitingVerification);
+        check(getState().email).equals(email);
+        verify(() => mockAuthRepository.requestPin(email, false)).called(1);
+        verify(
+          () => mockAnalyticsService.logEvent(
+            'pin_requested',
+            parameters: {'email': email},
+          ),
+        ).called(1);
 
         when(
           () => mockAuthRepository.verifyPin(email, pin),
@@ -405,7 +398,6 @@ void main() {
 
         check(getState().status).equals(AuthStatus.authenticated);
         check(getState().user).equals(mockUser);
-        check(getController().isAuthenticated).equals(true);
 
         verify(() => mockAuthRepository.verifyPin(email, pin)).called(1);
         verify(
@@ -623,7 +615,6 @@ void main() {
       await getController().logout();
 
       check(getState().status).equals(AuthStatus.unauthenticated);
-      check(getController().isAuthenticated).equals(false);
       verify(() => mockAuthRepository.logout('refresh_token')).called(1);
       verify(() => mockSecureStorage.deleteCredentials()).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);

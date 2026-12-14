@@ -59,15 +59,6 @@ class _SignedOutAuthController extends AuthController {
   AuthState build() => AuthState.unauthenticated();
 
   @override
-  bool get isAuthenticated => false;
-
-  @override
-  UserSchema? get user => null;
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
   Future<void> logout() async {}
 
   @override

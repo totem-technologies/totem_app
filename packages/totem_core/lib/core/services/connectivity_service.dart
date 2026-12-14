@@ -34,7 +34,7 @@ Future<bool> checkIsOffline(Connectivity connectivity) async {
   return await _readOfflineStatus(connectivity) ?? false;
 }
 
-@riverpod
+@Riverpod(keepAlive: true)
 Connectivity connectivity(Ref ref) {
   return Connectivity();
 }

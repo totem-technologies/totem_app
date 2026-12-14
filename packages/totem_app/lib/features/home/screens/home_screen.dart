@@ -224,7 +224,7 @@ class _ViewAllButton extends ConsumerWidget {
     return TextButton(
       onPressed: () {
         if (route == HomeRoutes.spaces && filterMySessions) {
-          ref.read(mySessionsFilterProvider.notifier).mySessionFilter = true;
+          ref.read(mySessionsFilterProvider.notifier).showMySessionsOnly();
         }
         TotemRouter.instance.toHome(route);
       },

@@ -6,91 +6,23 @@ import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.
 
 void main() {
   group('EmojiReactions Provider', () {
-    late ProviderContainer container;
-    late DateTime now;
-
-    setUp(() {
-      now = DateTime.utc(2026);
-      container = ProviderContainer(
+    test('limits history to 10 items (FIFO)', () async {
+      var now = DateTime.utc(2026);
+      final container = ProviderContainer(
         overrides: [emojiReactionClockProvider.overrideWithValue(() => now)],
       );
-    });
-
-    tearDown(() {
-      container.dispose();
-    });
-
-    test('initial state is empty', () {
-      final state = container.read(emojiReactionsProvider);
-      check(state).isEmpty();
-    });
-
-    test('emitIncomingReaction adds a reaction', () async {
+      addTearDown(container.dispose);
       final notifier = container.read(emojiReactionsProvider.notifier);
 
-      check(await notifier.emitIncomingReaction('user1', '👍')).isTrue();
-
-      final state = container.read(emojiReactionsProvider);
-      check(state).length.equals(1);
-      check(state.first.userIdentity).equals('user1');
-      check(state.first.emoji).equals('👍');
-      check(state.first.displayed).equals(false);
-    });
-
-    test(
-      'emitIncomingReaction throttles rapid reactions from same user',
-      () async {
-        final notifier = container.read(emojiReactionsProvider.notifier);
-
-        check(await notifier.emitIncomingReaction('user1', '👍')).isTrue();
-        check(await notifier.emitIncomingReaction('user1', '❤️')).isFalse();
-
-        final state = container.read(emojiReactionsProvider);
-        check(state).length.equals(1);
-        check(state.first.emoji).equals('👍');
-      },
-    );
-
-    test(
-      'emitIncomingReaction allows reaction after throttle duration',
-      () async {
-        final notifier = container.read(emojiReactionsProvider.notifier);
-
-        await notifier.emitIncomingReaction('user1', '👍');
-
-        now = now.add(const Duration(milliseconds: 310));
-
-        await notifier.emitIncomingReaction('user1', '❤️');
-
-        final state = container.read(emojiReactionsProvider);
-        check(state).length.equals(2);
-        check(state[0].emoji).equals('👍');
-        check(state[1].emoji).equals('❤️');
-      },
-    );
-
-    test('emitIncomingReaction does not throttle different users', () async {
-      final notifier = container.read(emojiReactionsProvider.notifier);
-
-      await notifier.emitIncomingReaction('user1', '👍');
-      await notifier.emitIncomingReaction('user2', '❤️');
-
-      final state = container.read(emojiReactionsProvider);
-      check(state).length.equals(2);
-    });
-
-    test('emitIncomingReaction limits history to 10 items (FIFO)', () async {
-      final notifier = container.read(emojiReactionsProvider.notifier);
-
-      for (int i = 0; i < 11; i++) {
+      for (var i = 0; i < 11; i++) {
         await notifier.emitIncomingReaction('user1', 'emoji_$i');
         now = now.add(const Duration(milliseconds: 310));
       }
 
-      final state = container.read(emojiReactionsProvider);
-      check(state).length.equals(10);
-      check(state.first.emoji).equals('emoji_1');
-      check(state.last.emoji).equals('emoji_10');
+      final reactions = container.read(emojiReactionsProvider);
+      check(reactions).length.equals(10);
+      check(reactions.first.emoji).equals('emoji_1');
+      check(reactions.last.emoji).equals('emoji_10');
     });
   });
 

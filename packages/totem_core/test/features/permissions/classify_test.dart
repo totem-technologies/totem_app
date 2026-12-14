@@ -44,14 +44,6 @@ void main() {
         permissionFromStatus(PermissionStatus.restricted),
       ).equals(MediaPermission.restricted);
     });
-
-    test('A2: Android status says denied even after two refusals', () {
-      // Only request results carry the refusal; the status is a hint that
-      // reconcileQuery keeps from overriding it.
-      check(
-        permissionFromStatus(PermissionStatus.denied),
-      ).equals(MediaPermission.unknown);
-    });
   });
 
   group('permissionFromRequestResult', () {
@@ -155,10 +147,6 @@ void main() {
       check(
         classifyCaptureError('NotFoundError', ios),
       ).equals(const DeviceFailed(DeviceProblem.notFound));
-    });
-
-    test('unrecognized errors are unclassified', () {
-      check(classifyCaptureError(StateError('boom'), ios)).isNull();
     });
 
     test('X10: a native capture with no device is notFound', () {
@@ -306,7 +294,8 @@ void main() {
       ).equals(const PermissionRefused(MediaPermission.unsupported));
     });
 
-    test('unrecognized errors are unclassified', () {
+    test('unrecognized native and web errors are unclassified', () {
+      check(classifyCaptureError(StateError('boom'), ios)).isNull();
       check(classifyCaptureError('TypeError: oops', chrome)).isNull();
     });
   });

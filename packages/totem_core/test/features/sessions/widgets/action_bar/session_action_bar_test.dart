@@ -1,6 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart'
@@ -24,6 +25,7 @@ import '../../controllers/core/session_controller_mock.dart';
 import '../../controllers/features/session_device_controller_mock.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
+import '../../session_test_fixtures.dart';
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
@@ -62,46 +64,6 @@ SessionRoomState _createSessionState() {
         roundNumber: 1,
       ),
     ),
-  );
-}
-
-SessionDetailSchema _createSessionEvent() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 1, 1, 10),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
   );
 }
 
@@ -194,7 +156,9 @@ void main() {
       when(() => participant.isCameraEnabled()).thenReturn(false);
 
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
-      when(() => session.session).thenReturn(_createSessionEvent());
+      when(
+        () => session.session,
+      ).thenReturn(testSession(start: DateTime(2024, 1, 1, 10)));
     });
 
     Future<void> pumpSessionActionBar(

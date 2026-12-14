@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_app/features/auth/services/firebase_messaging_service.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/auth/repositories/auth_repository.dart';
@@ -19,6 +20,11 @@ import 'package:totem_core/shared/logger.dart';
 
 part 'auth_controller.g.dart';
 
+bool isOnboardingCompleted(AuthState authState) =>
+    authState.status == AuthStatus.authenticated &&
+    (authState.user?.name.value != null &&
+        authState.user!.name.requireValue!.isNotEmpty);
+
 @Riverpod(keepAlive: true)
 MobileAuthController mobileAuthController(Ref ref) {
   return ref.read(authControllerProvider.notifier) as MobileAuthController;
@@ -34,43 +40,29 @@ class MobileAuthController extends AuthController {
   FirebaseMessagingService get _messagingService =>
       ref.read(firebaseMessagingServiceProvider);
 
-  final _authStateController = StreamController<AuthState>.broadcast();
-  @override
-  Stream<AuthState> get authStateChanges => _authStateController.stream;
+  late AuthStateChangeSource _authStateChangeSource;
   int _sessionGeneration = 0;
   bool _endingSession = false;
   bool _disposed = false;
 
   @override
   AuthState build() {
+    _authStateChangeSource = ref.watch(authStateChangeSourceProvider);
     final messagingService = ref.watch(firebaseMessagingServiceProvider);
     ref.onDispose(() async {
       _disposed = true;
       _sessionGeneration++;
       unawaited(messagingService.detach());
-      await _authStateController.close();
     });
 
     _initialize();
     return AuthState.unauthenticated();
   }
 
-  @override
-  bool get isAuthenticated => state.status == AuthStatus.authenticated;
-
-  bool get isAuthStateResolved =>
-      state.status != AuthStatus.initial && state.status != AuthStatus.loading;
-
-  bool get isOnboardingCompleted =>
-      isAuthenticated &&
-      (state.user?.name.value != null &&
-          state.user!.name.requireValue!.isNotEmpty);
-
-  @override
-  UserSchema? get user => state.user;
+  bool get _isAuthenticated => state.status == AuthStatus.authenticated;
 
   void _initialize() {
-    _messagingService.start(isAuthenticated: () => isAuthenticated);
+    _messagingService.start(isAuthenticated: () => _isAuthenticated);
     checkExistingAuth();
   }
 
@@ -117,7 +109,7 @@ class MobileAuthController extends AuthController {
 
   @override
   Future<void> logout() async {
-    if (!isAuthenticated || _endingSession) return;
+    if (!_isAuthenticated || _endingSession) return;
     _endingSession = true;
     _sessionGeneration++;
     _messagingService.beginEndingSession();
@@ -146,7 +138,7 @@ class MobileAuthController extends AuthController {
 
   @override
   Future<void> deleteAccount() async {
-    if (!isAuthenticated || _endingSession) return;
+    if (!_isAuthenticated || _endingSession) return;
 
     _endingSession = true;
     _sessionGeneration++;
@@ -361,13 +353,13 @@ class MobileAuthController extends AuthController {
   void _setState(AuthState newState) {
     if (_disposed) return;
     state = newState;
-    _authStateController.add(state);
+    _authStateChangeSource.add(newState);
   }
 
   /// Bridge method allowing other controllers to update the user object
   /// without changing the core authentication status.
   void syncUser(UserSchema updatedUser) {
-    if (isAuthenticated) {
+    if (_isAuthenticated) {
       _setState(AuthState.authenticated(user: updatedUser));
     }
   }

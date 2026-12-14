@@ -1,13 +1,14 @@
 import 'dart:async';
 
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
-import 'package:totem_core/core/api/api_client/api_client.dart';
+
 import 'package:web/web.dart' as web;
 
 class WebAuthController extends AuthController {
-  final _authStateController = StreamController<AuthState>.broadcast();
+  late AuthStateChangeSource _authStateChangeSource;
   Completer<void>? _checkExistingAuthCompleter;
   bool _isLoggingOut = false;
 
@@ -15,24 +16,10 @@ class WebAuthController extends AuthController {
 
   @override
   AuthState build() {
-    ref.onDispose(() async {
-      await _authStateController.close();
-    });
-
+    _authStateChangeSource = ref.watch(authStateChangeSourceProvider);
     unawaited(checkExistingAuth());
     return AuthState.initial();
   }
-
-  @override
-  bool get isAuthenticated {
-    return state.status == AuthStatus.authenticated || _hasSessionCookie();
-  }
-
-  @override
-  UserSchema? get user => state.user;
-
-  @override
-  Stream<AuthState> get authStateChanges => _authStateController.stream;
 
   @override
   Future<void> checkExistingAuth() async {
@@ -80,10 +67,6 @@ class WebAuthController extends AuthController {
     }
   }
 
-  bool _hasSessionCookie() {
-    return readCookieValue('sessionid')?.isNotEmpty ?? false;
-  }
-
   static String? readCookieValue(String cookieName) {
     final cookie = web.document.cookie;
     if (cookie.isEmpty) {
@@ -102,6 +85,6 @@ class WebAuthController extends AuthController {
 
   void _setState(AuthState newState) {
     state = newState;
-    _authStateController.add(state);
+    _authStateChangeSource.add(state);
   }
 }

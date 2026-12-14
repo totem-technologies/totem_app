@@ -12,6 +12,47 @@ class TestAdmittedSessionParticipantIdentities
   Set<String> build() => Set.unmodifiable(identities);
 }
 
+/// A minimal session used by speaking and listening turn screen tests.
+SessionDetailSchema testSession({DateTime? start}) {
+  return SessionDetailSchema(
+    slug: 'test-session',
+    title: 'Test session',
+    space: MobileSpaceDetailSchema(
+      slug: 'test-space',
+      title: 'Test Space',
+      imageLink: null,
+      shortDescription: 'A test space.',
+      content: '',
+      author: PublicUserSchema(
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+        dateCreated: DateTime(2024),
+      ),
+      category: null,
+      subscribers: 0,
+      recurring: null,
+      price: 0,
+      nextEvents: const [],
+    ),
+    content: '',
+    seatsLeft: 10,
+    duration: 60,
+    start: start ?? DateTime(2024, 6, 1),
+    attending: true,
+    open: true,
+    started: true,
+    cancelled: false,
+    joinable: true,
+    ended: false,
+    rsvpUrl: '',
+    joinUrl: null,
+    subscribeUrl: '',
+    calLink: '',
+    subscribed: false,
+    userTimezone: null,
+    meetingProvider: MeetingProviderEnum.livekit,
+  );
+}
+
 AuthState testAuthenticatedState({
   String slug = 'user-1',
   bool isStaff = false,

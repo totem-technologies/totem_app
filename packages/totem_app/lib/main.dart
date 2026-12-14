@@ -12,9 +12,11 @@ import 'package:totem_app/firebase_options.dart';
 import 'package:totem_app/navigation/app_router.dart';
 import 'package:totem_app/widgets/update_alert.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
+
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/router.dart';
@@ -96,8 +98,8 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
     super.didChangeDependencies();
     if (!_imagesPrecached) {
       _imagesPrecached = true;
-      final authController = ref.read(mobileAuthControllerProvider);
-      if (!authController.isOnboardingCompleted) {
+      final authState = ref.read(authControllerProvider);
+      if (!isOnboardingCompleted(authState)) {
         for (final path in <String>[
           TotemImageAssets.onboarding1,
           TotemImageAssets.onboarding2,
@@ -122,10 +124,6 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(authControllerProvider, (previous, next) {
-      _router.refresh();
-    });
-
     return MaterialApp.router(
       title: 'Totem',
       theme: AppTheme.lightTheme,

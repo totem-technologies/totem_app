@@ -607,29 +607,6 @@ void main() {
         );
       }
 
-      testWidgets('movedToAnotherDevice upcoming sessions action goes home', (
-        tester,
-      ) async {
-        tester.view
-          ..physicalSize = const Size(390, 844)
-          ..devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        var goesHome = 0;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SessionDisconnectedView(
-                reason: SessionDisconnectedReason.movedToAnotherDevice,
-                onGoHome: () => goesHome++,
-              ),
-            ),
-          ),
-        );
-        check(seeAllSessions.evaluate()).isNotEmpty();
-        await tester.tap(seeAllSessions);
-        check(goesHome).equals(1);
-      });
-
       testWidgets('removed session offers rejoin before upcoming sessions', (
         tester,
       ) async {

@@ -14,6 +14,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
+
 import 'package:totem_core/shared/router.dart';
 
 class _CountingNotificationPermissions implements NotificationPermissions {
@@ -43,15 +44,6 @@ class _SignedInAuthController extends MobileAuthController {
       dateCreated: DateTime.utc(2024),
     ),
   );
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  bool get isAuthenticated => true;
-
-  @override
-  bool get isOnboardingCompleted => true;
 }
 
 class _BlankRouter extends AppTotemRouter {

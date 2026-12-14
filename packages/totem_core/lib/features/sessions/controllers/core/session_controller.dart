@@ -67,12 +67,11 @@ enum RoomScreen {
 
 @riverpod
 class SessionController extends _$SessionController {
-  SessionRoomState get admissionState => state;
   SessionRuntime? _runtime;
   SessionRuntime get runtime =>
       _runtime ?? (throw StateError('Session runtime is not initialized'));
-  SessionAdmissionService get admission =>
-      runtime.admission ??= SessionAdmissionService(ref, this);
+  SessionAdmissionService get admission => runtime.admission ??=
+      SessionAdmissionService(ref, this, state: () => state);
   SessionTransport? get _transport => _runtime?.transport;
   set _transport(SessionTransport? value) {
     if (value != null) runtime.installCompatibilityTransport(value);

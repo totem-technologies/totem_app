@@ -26,7 +26,8 @@ Future<void> turnOnMedia(
   bool explain = true,
 }) async {
   final permissions = ref.read(mediaPermissionControllerProvider.notifier);
-  final needsHelp = await _attemptTurnOn(permissions, control);
+  final platform = ref.read(platformInfoProvider);
+  final needsHelp = await _attemptTurnOn(permissions, control, platform);
   if (needsHelp && explain && context.mounted) {
     await showMediaRecoveryDialog(context, control);
   }
@@ -37,9 +38,9 @@ Future<void> turnOnMedia(
 Future<bool> _attemptTurnOn(
   MediaPermissionController permissions,
   MediaControl control,
+  PlatformInfo platform,
 ) async {
   final kind = control.kind;
-  final platform = permissions.platform;
   switch (userCaptureStep(permissions.permissionOf(kind), platform)) {
     case UserCaptureStep.recover:
       return true;
@@ -73,7 +74,7 @@ Future<void> recoverMedia(
   final action = recoveryFor(
     permissions.permissionOf(control.kind),
     ref.read(control.problem),
-    permissions.platform,
+    ref.read(platformInfoProvider),
   );
   switch (action) {
     case RecoveryAction.none:
@@ -182,6 +183,7 @@ class _MediaRecoveryDialogState extends ConsumerState<MediaRecoveryDialog> {
               () => _attemptTurnOn(
                 ref.read(mediaPermissionControllerProvider.notifier),
                 _control,
+                ref.read(platformInfoProvider),
               ),
             ),
           )
@@ -258,7 +260,15 @@ class _MediaRecoveryDialogState extends ConsumerState<MediaRecoveryDialog> {
       RecoveryAction.openAppSettings => () => unawaited(
         permissions.openSettings(),
       ),
-      _ => () => unawaited(_act(() => _attemptTurnOn(permissions, _control))),
+      _ => () => unawaited(
+        _act(
+          () => _attemptTurnOn(
+            permissions,
+            _control,
+            ref.read(platformInfoProvider),
+          ),
+        ),
+      ),
     };
     return ElevatedButton(
       onPressed: _acting ? null : onPressed,

@@ -58,47 +58,6 @@ class _TestSessionCuesService extends SessionCuesService {
   void dispose() {}
 }
 
-/// A minimal [SessionDetailSchema] for testing.
-SessionDetailSchema _createTestSession() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 6, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
 ParticipantInfo _mockRemote(String id, String name) =>
     testParticipant(id, name: name);
 
@@ -271,9 +230,7 @@ void main() {
         child: MaterialApp(
           home: ActionFeedbackHost(
             child: SessionKeyboardShortcuts(
-              child: Scaffold(
-                body: SpeakingTurnScreen(session: _createTestSession()),
-              ),
+              child: Scaffold(body: SpeakingTurnScreen(session: testSession())),
             ),
           ),
         ),

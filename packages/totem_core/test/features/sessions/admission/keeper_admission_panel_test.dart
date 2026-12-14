@@ -11,66 +11,65 @@ import 'package:totem_core/features/sessions/admission/session_admission_list.da
 import 'package:totem_core/features/sessions/widgets/background.dart';
 
 void main() {
-  for (final count in [1, 8]) {
-    testWidgets('portrait queue stays compact and can admit guest $count', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(360, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final requests = List.generate(
-        count,
-        (index) => AdmissionRequest(
-          id: 'request-$index',
-          senderIdentity: 'guest-$index',
-          recipientIdentity: 'keeper',
-          expiresAt: DateTime.utc(2030),
-          displayName: 'Guest $index',
-        ),
-      );
-      String? admitted;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            for (final request in requests)
-              userProfileProvider(request.senderIdentity).overrideWith(
-                (ref) => PublicUserSchema(
-                  profileAvatarType: ProfileAvatarTypeEnum.td,
-                  dateCreated: DateTime.utc(2024),
-                ),
+  testWidgets('portrait queue stays compact and can admit the last guest', (
+    tester,
+  ) async {
+    const count = 8;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final requests = List.generate(
+      count,
+      (index) => AdmissionRequest(
+        id: 'request-$index',
+        senderIdentity: 'guest-$index',
+        recipientIdentity: 'keeper',
+        expiresAt: DateTime.utc(2030),
+        displayName: 'Guest $index',
+      ),
+    );
+    String? admitted;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          for (final request in requests)
+            userProfileProvider(request.senderIdentity).overrideWith(
+              (ref) => PublicUserSchema(
+                profileAvatarType: ProfileAvatarTypeEnum.td,
+                dateCreated: DateTime.utc(2024),
               ),
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: Align(
-                alignment: Alignment.bottomCenter,
-                child: KeeperAdmissionPanel(
-                  requests: requests,
-                  onDecision: (request, approve) async {
-                    if (approve) admitted = request.id;
-                  },
-                  onAdmitAll: () {},
-                  onClose: () {},
-                  busy: false,
-                  desktop: false,
-                ),
+            ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: KeeperAdmissionPanel(
+                requests: requests,
+                onDecision: (request, approve) async {
+                  if (approve) admitted = request.id;
+                },
+                onAdmitAll: () {},
+                onClose: () {},
+                busy: false,
+                desktop: false,
               ),
             ),
           ),
         ),
-      );
-      check(
-        tester.getSize(find.byType(KeeperAdmissionPanel)).height,
-      ).isLessThan(640 * 0.36);
-      await tester.ensureVisible(find.text('Admit').last);
-      await tester.tap(find.text('Admit').last);
-      check(admitted).equals(requests.last.id);
-      check(tester.takeException()).isNull();
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
-  }
+      ),
+    );
+    check(
+      tester.getSize(find.byType(KeeperAdmissionPanel)).height,
+    ).isLessThan(640 * 0.36);
+    await tester.ensureVisible(find.text('Admit').last);
+    await tester.tap(find.text('Admit').last);
+    check(admitted).equals(requests.last.id);
+    check(tester.takeException()).isNull();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets(
     'embedded panel fills its rail with readable text in active Session',

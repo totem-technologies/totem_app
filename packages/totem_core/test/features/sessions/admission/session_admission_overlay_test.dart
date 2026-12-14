@@ -26,6 +26,7 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart'
     as session_state;
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
+
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/options/session_start_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
@@ -294,10 +295,15 @@ class _AdmissionHarness {
     ),
     currentSessionProvider.overrideWith((ref) {
       serviceRef = ref;
-      final service = SessionAdmissionService(ref, session, now: _testNow);
+      final service = SessionAdmissionService(
+        ref,
+        session,
+        state: () => state,
+        now: _testNow,
+      );
       _admissionService = service;
       when(() => session.admission).thenReturn(service);
-      when(() => session.admissionState).thenAnswer((_) => state);
+      when(() => session.state).thenAnswer((_) => state);
       when(() => session.options).thenReturn(
         const session_state.SessionOptions(
           sessionSlug: 'session',
@@ -421,7 +427,7 @@ void main() {
   ) {
     final moderation = SessionModerationService(
       backend: backend,
-      state: () => harness.session.admissionState,
+      state: () => harness.session.state,
       isKeeper: () => true,
       transport: () => harness.session.transport,
       applyState: (_) {},
@@ -447,7 +453,7 @@ void main() {
   }
 
   void endSession(_AdmissionHarness harness) {
-    final previous = harness.session.admissionState.roomState;
+    final previous = harness.session.state.roomState;
     when(() => harness.state.roomState).thenReturn(
       previous.copyWith(
         status: RoomStatus.ended,
@@ -2710,6 +2716,81 @@ void main() {
     await closeHost(tester);
     await tester.pump();
     await tester.idle();
+  });
+
+  testWidgets(
+    'admit all shows one error notification when multiple sends fail',
+    (tester) async {
+      setViewport(tester, const Size(1200, 900));
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      silenceLogger();
+      final harness = _AdmissionHarness();
+      final videoBuilds = ValueNotifier(0);
+      addTearDown(videoBuilds.dispose);
+
+      await pumpHost(
+        tester,
+        harness,
+        videoBuilds: videoBuilds,
+        includeDock: true,
+      );
+      final first = harness.request('first', sender: 'alice', name: 'Alice');
+      final second = harness.request(
+        'second',
+        sender: 'bob',
+        name: 'Bob',
+        expiresAt: first.expiresAt.add(const Duration(seconds: 1)),
+      );
+      await harness.sendRequest(first);
+      await harness.sendRequest(second);
+      harness.afterSend = (packet) async {
+        if (packet is AdmissionDecision) throw StateError('offline');
+      };
+      await tester.pump();
+      await tester.pump();
+
+      await tester.tap(find.byType(SessionWaitingQueueButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Admit all'));
+      await tester.pump();
+      await tester.pump();
+
+      check(harness.sent.whereType<AdmissionDecision>()).length.equals(2);
+      check(
+        find
+            .descendant(
+              of: find.byType(NotificationBanner),
+              matching: find.text('Could not update the queue'),
+            )
+            .evaluate(),
+      ).length.equals(1);
+
+      await closeHost(tester);
+      await tester.pump();
+      await tester.idle();
+    },
+    // auto_size_text's notification banner does not dispose its TextPainters.
+    experimentalLeakTesting: LeakTesting.settings.withIgnored(
+      classes: <String>['TextPainter'],
+    ),
+  );
+
+  test('ending a Session removes its local admission data', () async {
+    final preferences = _AdmissionPreferences();
+    await seedDeclined(preferences, 'guest');
+    await seedRoster(preferences, members: ['guest'], revision: 2);
+    final (harness, _, service) = await removalSession(preferences);
+    check(preferences.values).length.equals(2);
+
+    endSession(harness);
+    service.sync();
+    await service.synchronized;
+
+    check(preferences.values).isEmpty();
+    check(service.keeperController).isNull();
+    await service.close();
+    check(preferences.values).isEmpty();
   });
 
   testWidgets(

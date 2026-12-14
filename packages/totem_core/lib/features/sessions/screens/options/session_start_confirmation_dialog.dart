@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_scope.dart';
+
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 

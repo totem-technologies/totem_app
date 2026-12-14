@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
@@ -12,6 +14,10 @@ import 'package:totem_core/core/services/local_storage_service.dart';
 import 'package:totem_core/shared/logger.dart';
 
 part 'user_profile_controller.g.dart';
+
+@riverpod
+Future<bool> hasSeenWelcomeOnboarding(Ref ref) =>
+    ref.watch(localStorageServiceProvider).hasSeenWelcomeOnboarding();
 
 @Riverpod(keepAlive: true)
 class UserProfileController extends _$UserProfileController {
@@ -23,10 +29,7 @@ class UserProfileController extends _$UserProfileController {
   MobileAuthController get _authController =>
       ref.read(mobileAuthControllerProvider);
 
-  /// Check if the user has seen the welcome onboarding screens before
-  Future<bool> get hasSeenWelcomeOnboarding async {
-    return ref.read(localStorageServiceProvider).hasSeenWelcomeOnboarding();
-  }
+  AuthState get _authState => ref.read(authControllerProvider);
 
   /// Mark that the user has completed the welcome onboarding screens
   Future<void> markWelcomeOnboardingCompleted() async {
@@ -44,11 +47,13 @@ class UserProfileController extends _$UserProfileController {
     required bool newsletterConsent,
     String? referralOther,
   }) async {
-    if (!_authController.isAuthenticated || _authController.user == null) {
+    final authState = _authState;
+    final user = authState.user;
+    if (authState.status != AuthStatus.authenticated || user == null) {
       throw Exception('User not authenticated for onboarding.');
     }
 
-    final userSlug = _authController.user!.slug.value;
+    final userSlug = user.slug.value;
     if (userSlug == null) {
       throw StateError('Authenticated user has no account identifier.');
     }
@@ -112,7 +117,9 @@ class UserProfileController extends _$UserProfileController {
     ProfileAvatarTypeEnum? profileAvatarType,
     String? avatarSeed,
   }) async {
-    if (!_authController.isAuthenticated || _authController.user == null) {
+    final authState = _authState;
+    final currentUser = authState.user;
+    if (authState.status != AuthStatus.authenticated || currentUser == null) {
       throw Exception('Cannot update profile when user is not authenticated.');
     }
 
@@ -126,7 +133,7 @@ class UserProfileController extends _$UserProfileController {
       );
     }
 
-    final userSlug = _authController.user!.slug.value;
+    final userSlug = currentUser.slug.value;
     if (userSlug == null) {
       throw StateError('Authenticated user has no account identifier.');
     }
@@ -145,20 +152,20 @@ class UserProfileController extends _$UserProfileController {
         mutationSucceeded = true;
       }
 
-      final currentUser = _authController.user!;
-      final newName = name != null && currentUser.name.value != name
+      final latestUser = _authState.user!;
+      final newName = name != null && latestUser.name.value != name
           ? name
           : null;
-      final newEmail = email != null && currentUser.email != email
+      final newEmail = email != null && latestUser.email != email
           ? email
           : null;
       final newProfileAvatarType =
           profileAvatarType != null &&
-              currentUser.profileAvatarType != profileAvatarType
+              latestUser.profileAvatarType != profileAvatarType
           ? profileAvatarType
           : null;
       final newAvatarSeed =
-          avatarSeed != null && currentUser.profileAvatarSeed != avatarSeed
+          avatarSeed != null && latestUser.profileAvatarSeed != avatarSeed
           ? avatarSeed
           : null;
 
@@ -194,8 +201,9 @@ class UserProfileController extends _$UserProfileController {
   }
 
   void _ensureAccount(String userSlug) {
-    if (!_authController.isAuthenticated ||
-        _authController.user?.slug.value != userSlug) {
+    final authState = _authState;
+    if (authState.status != AuthStatus.authenticated ||
+        authState.user?.slug.value != userSlug) {
       throw StateError('Authenticated user changed during profile mutation.');
     }
   }

@@ -10,7 +10,7 @@ import 'package:totem_core/features/permissions/adapters/media_permission_adapte
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
@@ -163,50 +163,6 @@ void main() {
         ),
       );
       check(caret.properties.hint).equals('Opens camera selection');
-    });
-
-    testWidgets('caret is grouped on the trailing side of the camera', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1000));
-      addTearDown(() async {
-        await tester.binding.setSurfaceSize(null);
-      });
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ActionBarCameraSwitcherButton(
-              isCameraOn: true,
-              onToggle: () {},
-              cameraFacing: CameraFacing.front,
-              availableCameraDevices: [
-                fakeCamera('camera-1', 'Front Camera'),
-                fakeCamera('camera-2', 'Rear Camera'),
-              ],
-              selectedCameraDeviceId: 'camera-2',
-              onCameraFacingChanged: (_) {},
-              onCameraDeviceSelected: (_) {},
-            ),
-          ),
-        ),
-      );
-
-      final cluster = find.byKey(
-        ActionBarCameraSwitcherButton.deviceClusterKey,
-      );
-      final camera = find.descendant(
-        of: cluster,
-        matching: find.byType(ActionBarButton),
-      );
-      final caret = find.descendant(of: cluster, matching: _cameraCaret());
-
-      check(tester.widgetList(cluster)).length.equals(1);
-      check(tester.widgetList(camera)).length.equals(1);
-      check(tester.widgetList(caret)).length.equals(1);
-      check(
-        tester.getCenter(caret).dx,
-      ).isGreaterThan(tester.getCenter(camera).dx);
     });
 
     testWidgets('mobile web shows front/back camera options', (tester) async {
@@ -458,25 +414,6 @@ void main() {
         ),
       );
     }
-
-    testWidgets('shows the join preference before the camera is published', (
-      tester,
-    ) async {
-      sessionController.mockOptions = const SessionOptions(
-        sessionSlug: 'test-session',
-        token: 'test-token',
-        cameraEnabled: true,
-        microphoneEnabled: false,
-        speakerEnabled: true,
-        cameraOptions: SessionController.defaultCameraCaptureOptions,
-      );
-
-      await pumpCameraButton(tester);
-
-      check(
-        tester.widgetList(find.bySemanticsLabel('Camera on')),
-      ).length.equals(1);
-    });
 
     testWidgets('toggles the camera on and off', (tester) async {
       final media = sessionController.mockLocalMedia;

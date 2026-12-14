@@ -6,16 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/cache_service.dart';
-import 'package:totem_core/core/services/secure_storage.dart';
-
-class _MockSecureStorage extends Mock implements SecureStorage {}
+import 'test_support.dart';
 
 void main() {
-  late _MockSecureStorage storage;
+  late MockSecureStorage storage;
   late CacheService cache;
 
   setUp(() {
-    storage = _MockSecureStorage();
+    storage = MockSecureStorage();
     cache = CacheService(storage);
     when(() => storage.delete(key: any(named: 'key'))).thenAnswer((_) async {});
   });

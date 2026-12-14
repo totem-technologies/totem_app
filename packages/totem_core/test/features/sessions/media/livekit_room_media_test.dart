@@ -7,14 +7,12 @@ import 'package:totem_core/features/sessions/media/room_media.dart';
 
 import '../livekit_mocks.dart';
 
-class _MockRoom extends Mock implements Room {}
-
 class _MockRemoteParticipant extends Mock implements RemoteParticipant {}
 
 void main() {
   group('LiveKitRoomMedia', () {
     late EventsEmitter<RoomEvent> roomEvents;
-    late _MockRoom room;
+    late MockRoom room;
     late _MockRemoteParticipant remote;
     late MockRemoteTrackPublication<RemoteVideoTrack> camera;
     late MockRemoteVideoTrack cameraTrack;
@@ -22,7 +20,7 @@ void main() {
 
     setUp(() {
       roomEvents = EventsEmitter<RoomEvent>();
-      room = _MockRoom();
+      room = MockRoom();
       remote = _MockRemoteParticipant();
       camera = MockRemoteTrackPublication<RemoteVideoTrack>();
       cameraTrack = MockRemoteVideoTrack();

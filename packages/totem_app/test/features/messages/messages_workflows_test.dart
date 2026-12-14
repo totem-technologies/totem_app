@@ -87,6 +87,27 @@ void main() {
     },
   );
 
+  testWidgets('messages screen gives a recoverable error state', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository(failReads: true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(home: MessagesScreen()),
+      ),
+    );
+    await tester.pump();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    check(
+      tester.widgetList(find.text('Could not load messages.')),
+    ).length.equals(1);
+  });
+
   test(
     'thread provider prepends a sent message and preserves loaded history',
     () async {
@@ -109,25 +130,4 @@ void main() {
       check(repository.sent).deepEquals(['A reply']);
     },
   );
-
-  testWidgets('messages screen gives a recoverable error state', (
-    tester,
-  ) async {
-    final repository = _FakeMessagesRepository(failReads: true);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
-        child: const MaterialApp(home: MessagesScreen()),
-      ),
-    );
-    await tester.pump();
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
-
-    check(
-      tester.widgetList(find.text('Could not load messages.')),
-    ).length.equals(1);
-  });
 }

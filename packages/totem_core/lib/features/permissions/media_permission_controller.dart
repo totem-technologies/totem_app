@@ -49,8 +49,6 @@ class MediaPermissionController extends _$MediaPermissionController {
     return null;
   }
 
-  PlatformInfo get platform => ref.read(platformInfoProvider);
-
   MediaPermissions get _current => state ?? const MediaPermissions();
 
   /// [kind]'s permission, unknown until the first query completes.
@@ -148,7 +146,7 @@ class MediaPermissionController extends _$MediaPermissionController {
     Object error,
     StackTrace stackTrace,
   ) async {
-    final platform = this.platform;
+    final platform = ref.read(platformInfoProvider);
     final needsDeviceList =
         platform is WebPlatform && captureErrorName(error) == 'NotFoundError';
     final deviceListed = needsDeviceList && await _hasDevice(kind);

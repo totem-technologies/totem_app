@@ -8,36 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
+import '../../auth/screens/auth_screen_test_support.dart';
 import 'package:totem_app/features/profile/screens/profile_details_screen.dart';
+
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
-
-final class _FakeAuthController extends MobileAuthController {
-  _FakeAuthController(this.user);
-
-  @override
-  final UserSchema user;
-
-  @override
-  AuthState build() => AuthState.authenticated(user: user);
-
-  @override
-  bool get isAuthenticated => true;
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-}
 
 final class _FakeUserProfileController extends UserProfileController {
   _FakeUserProfileController(this.onUpdate);
@@ -73,7 +50,9 @@ void main() {
     WidgetTester tester, {
     required _FakeUserProfileController profile,
   }) async {
-    final auth = _FakeAuthController(user);
+    final auth = TestMobileAuthController(
+      initialState: AuthState.authenticated(user: user),
+    );
     var scheduled = false;
     await tester.pumpWidget(
       ProviderScope(

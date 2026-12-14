@@ -12,14 +12,15 @@ import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_app/navigation/app_router.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
 
@@ -34,39 +35,18 @@ UserSchema _testUser({String? slug, String? name}) => UserSchema(
 );
 
 class _FakeMobileAuthController extends MobileAuthController {
-  _FakeMobileAuthController(this._currentState);
+  _FakeMobileAuthController(this._currentState, this._authStateChangeSource);
 
   AuthState _currentState;
-  final _authChanges = StreamController<AuthState>.broadcast();
+  final AuthStateChangeSource _authStateChangeSource;
 
   @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _currentState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _currentState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isAuthStateResolved =>
-      _currentState.status != AuthStatus.initial &&
-      _currentState.status != AuthStatus.loading;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_currentState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _currentState.user;
+  AuthState build() => _currentState;
 
   void emit(AuthState nextState) {
     _currentState = nextState;
     state = nextState;
-    _authChanges.add(nextState);
+    _authStateChangeSource.add(nextState);
   }
 
   @override
@@ -93,18 +73,6 @@ class _FakeSessionController extends SessionController {
     if (!leaveStarted.isCompleted) leaveStarted.complete();
     return leaveCompletion.future;
   }
-}
-
-class _FakeUserProfileController extends UserProfileController {
-  _FakeUserProfileController(this._hasSeenWelcome);
-
-  final bool _hasSeenWelcome;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<bool> get hasSeenWelcomeOnboarding async => _hasSeenWelcome;
 }
 
 List<Override> _notificationRouteOverrides({bool sessionCancelled = false}) {
@@ -166,7 +134,11 @@ Future<GoRouter> _pumpRouter(
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
 }) async {
-  final authController = _FakeMobileAuthController(authState);
+  final authStateChangeSource = AuthStateChangeSource();
+  final authController = _FakeMobileAuthController(
+    authState,
+    authStateChangeSource,
+  );
   onAuthController?.call(authController);
   final routerOwner = AppTotemRouter();
   TotemRouter.instance = routerOwner;
@@ -176,8 +148,13 @@ Future<GoRouter> _pumpRouter(
     ProviderScope(
       overrides: [
         authControllerProvider.overrideWith(() => authController),
-        userProfileControllerProvider.overrideWith(
-          () => _FakeUserProfileController(hasSeenWelcome),
+        authStateChangeSourceProvider.overrideWith((ref) {
+          ref.onDispose(authStateChangeSource.close);
+          return authStateChangeSource;
+        }),
+
+        hasSeenWelcomeOnboardingProvider.overrideWith(
+          (ref) async => hasSeenWelcome,
         ),
         spacesSummaryProvider.overrideWith(
           (ref) async => throw StateError('not part of this routing test'),
@@ -382,7 +359,7 @@ void main() {
       ).length.equals(2);
     });
 
-    testWidgets('preserves a protected destination through login', (
+    testWidgets('preserves protected destinations through login', (
       tester,
     ) async {
       final router = await _pumpRouter(
@@ -391,13 +368,20 @@ void main() {
         hasSeenWelcome: true,
       );
 
-      router.go(RouteNames.spaceSession('garden', 'gathering'));
+      final sessionDestination = RouteNames.spaceSession('garden', 'gathering');
+      router.go(sessionDestination);
       await tester.pump();
 
       check(router.state.uri.path).equals(RouteNames.login);
       check(
         router.state.uri.queryParameters['next'],
-      ).equals(RouteNames.spaceSession('garden', 'gathering'));
+      ).equals(sessionDestination);
+
+      router.go(RouteNames.spaces);
+      await tester.pump();
+
+      check(router.state.uri.path).equals(RouteNames.login);
+      check(router.state.uri.queryParameters['next']).equals(RouteNames.spaces);
     });
 
     testWidgets('rejects external and authentication-loop destinations', (
@@ -418,21 +402,6 @@ void main() {
       router.go('${RouteNames.login}?next=%2F%2Fevil.example');
       await tester.pump();
       check(router.state.uri.path).equals(RouteNames.home);
-    });
-
-    testWidgets('unauthenticated users cannot open protected routes', (
-      tester,
-    ) async {
-      final router = await _pumpRouter(
-        tester,
-        authState: AuthState.unauthenticated(),
-        hasSeenWelcome: true,
-      );
-
-      router.go(RouteNames.spaces);
-      await tester.pump();
-
-      check(router.state.uri.path).equals(RouteNames.login);
     });
 
     testWidgets(
@@ -1030,25 +999,4 @@ void main() {
       router.state.uri.queryParameters['next'],
     ).equals(RouteNames.spaceSession('garden', 'gathering'));
   });
-
-  testWidgets(
-    'invalid participant deep links show a recoverable error screen',
-    (tester) async {
-      final router = await _pumpRouter(
-        tester,
-        authState: AuthState.authenticated(
-          user: _testUser(slug: 'user', name: 'Alex'),
-        ),
-        hasSeenWelcome: true,
-      );
-
-      router.go('/messages/session/session-1/participants');
-      await tester.pump();
-      await tester.pump();
-
-      check(
-        router.state.uri.path,
-      ).equals('/messages/session/session-1/participants');
-    },
-  );
 }

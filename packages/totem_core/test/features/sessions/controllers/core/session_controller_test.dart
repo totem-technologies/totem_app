@@ -41,7 +41,7 @@ class _ControllerSessionRepository extends SessionRepository {
 
   @override
   Future<RoomState> reconcileRoom(String slug) =>
-      reconcile?.call() ?? Future.value(fallback);
+      reconcile?.call() ?? Future.syncValue(fallback);
 }
 
 class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {

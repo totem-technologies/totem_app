@@ -22,8 +22,7 @@ class _FakeMicrophone extends Notifier<DeviceProblem?> {
   @override
   DeviceProblem? build() => null;
 
-  DeviceProblem? get problem => state;
-  set problem(DeviceProblem? problem) => state = problem;
+  void loseDevice() => state = DeviceProblem.lost;
 
   Future<TurnOnOutcome> turnOn() async {
     captures++;
@@ -42,6 +41,22 @@ void main() {
   setUpAll(setupAppConfig);
 
   late ProviderContainer container;
+
+  Future<void> createContainer(
+    FakeMediaPermissionAdapter adapter, {
+    PlatformInfo platform = const IosApp(),
+  }) async {
+    _FakeMicrophone.captures = 0;
+    _FakeMicrophone.works = false;
+    container = ProviderContainer(
+      overrides: [
+        platformInfoProvider.overrideWithValue(platform),
+        mediaPermissionAdapterProvider.overrideWithValue(adapter),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(mediaPermissionControllerProvider.notifier).refresh();
+  }
 
   // Like a real capture owner, a capture that works proves the permission.
   MediaControl control() => MediaControl(
@@ -67,16 +82,7 @@ void main() {
     Future<void> Function(BuildContext, WidgetRef) action, {
     PlatformInfo platform = const IosApp(),
   }) async {
-    _FakeMicrophone.captures = 0;
-    _FakeMicrophone.works = false;
-    container = ProviderContainer(
-      overrides: [
-        platformInfoProvider.overrideWithValue(platform),
-        mediaPermissionAdapterProvider.overrideWithValue(adapter),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(mediaPermissionControllerProvider.notifier).refresh();
+    await createContainer(adapter, platform: platform);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -100,16 +106,7 @@ void main() {
     FakeMediaPermissionAdapter adapter, {
     PlatformInfo platform = const IosApp(),
   }) async {
-    _FakeMicrophone.captures = 0;
-    _FakeMicrophone.works = false;
-    container = ProviderContainer(
-      overrides: [
-        platformInfoProvider.overrideWithValue(platform),
-        mediaPermissionAdapterProvider.overrideWithValue(adapter),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(mediaPermissionControllerProvider.notifier).refresh();
+    await createContainer(adapter, platform: platform);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -126,7 +123,7 @@ void main() {
       FakeMediaPermissionAdapter(),
       (context, ref) => recoverMedia(context, ref, control()),
     );
-    container.read(_microphoneProvider.notifier).problem = DeviceProblem.lost;
+    container.read(_microphoneProvider.notifier).loseDevice();
 
     await tester.tap(find.text('Go'));
     await tester.pumpAndSettle();
@@ -144,7 +141,7 @@ void main() {
       FakeMediaPermissionAdapter(),
       (context, ref) => recoverMedia(context, ref, control(), explain: false),
     );
-    container.read(_microphoneProvider.notifier).problem = DeviceProblem.lost;
+    container.read(_microphoneProvider.notifier).loseDevice();
 
     await tester.tap(find.text('Go'));
     await tester.pumpAndSettle();

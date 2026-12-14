@@ -42,9 +42,7 @@ class _MySessionsFilterNotifier extends Notifier<bool> {
 
   void toggle() => state = !state;
 
-  bool get mySessionFilter => state;
-
-  set mySessionFilter(bool enabled) => state = enabled;
+  void showMySessionsOnly() => state = true;
 }
 
 // Memoized data providers - only recompute when dependencies change

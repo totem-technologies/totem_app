@@ -49,7 +49,7 @@ class _PresenceDevices extends FakeSessionDeviceController {
   @override
   Future<void> disableMicrophone() async {
     await super.disableMicrophone();
-    microphoneOn = false;
+    controlState.microphoneOn = false;
   }
 }
 
@@ -471,7 +471,8 @@ void main() {
         final session = FakeSessionController()
           ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
         await attachAttempt(session);
-        final devices = FakeSessionDeviceController()
+        final devices = FakeSessionDeviceController();
+        devices.controlState
           ..microphoneOn = false
           ..microphoneStarts = microphoneStarts;
         session.mockDevices = devices;
@@ -502,15 +503,19 @@ void main() {
         () async {
           final devices = await accept(microphoneStarts: false);
 
-          check(devices.turnedOn).deepEquals([MediaKind.microphone]);
-          check(devices.flagged).deepEquals([MediaKind.microphone]);
+          check(
+            devices.controlState.turnedOn,
+          ).deepEquals([MediaKind.microphone]);
+          check(
+            devices.controlState.flagged,
+          ).deepEquals([MediaKind.microphone]);
         },
       );
 
       test('a mic that comes on is not flagged', () async {
         final devices = await accept(microphoneStarts: true);
 
-        check(devices.flagged).isEmpty();
+        check(devices.controlState.flagged).isEmpty();
       });
     });
   });

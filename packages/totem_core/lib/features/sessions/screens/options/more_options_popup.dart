@@ -16,6 +16,7 @@ import 'package:totem_core/features/sessions/controllers/features/session_device
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
+
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
@@ -82,7 +83,7 @@ class MoreOptions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final currentSession = ref.watch(currentSessionProvider)!;
+    final activeSession = ref.watch(currentSessionProvider)!;
     final state = ref.watch(
       currentSessionStateProvider.select(
         (state) => state == null ? null : (roomState: state.roomState),
@@ -90,7 +91,7 @@ class MoreOptions extends ConsumerWidget {
     )!;
     final participants = ref.watch(sessionParticipantsProvider);
     final deviceState = ref.watch(
-      sessionDeviceControllerProvider(currentSession),
+      sessionDeviceControllerProvider(activeSession),
     );
     final isSelfViewEnabled = ref.watch(
       selfViewSettingsProvider.select((s) => s.enabled),
@@ -112,7 +113,7 @@ class MoreOptions extends ConsumerWidget {
 
     Widget buildContent([ScrollController? scrollController]) {
       final cameraTile = MoreOptionsTile.camera(deviceState.cameraFacing, () {
-        currentSession.devices.switchCameraPosition();
+        activeSession.devices.switchCameraPosition();
         Navigator.of(context).pop();
       });
 
@@ -121,10 +122,10 @@ class MoreOptions extends ConsumerWidget {
         selectedDeviceId: deviceState.selectedAudioOutputDeviceId,
         supportsSelection: deviceState.supportsAudioOutputSelection,
         supportsOutputChooser: deviceState.supportsAudioOutputChooser,
-        onSpeakerChanged: currentSession.devices.setSpeakerphone,
-        onDeviceSelect: currentSession.devices.selectAudioOutputDevice,
+        onSpeakerChanged: activeSession.devices.setSpeakerphone,
+        onDeviceSelect: activeSession.devices.selectAudioOutputDevice,
         onOutputChooserRequested:
-            currentSession.devices.requestAudioOutputDevice,
+            activeSession.devices.requestAudioOutputDevice,
       );
 
       final content = SingleChildScrollView(
@@ -163,7 +164,7 @@ class MoreOptions extends ConsumerWidget {
               onTap: () async {
                 final navigator = Navigator.of(context)..pop();
                 final action = await showLeaveDialog(context);
-                if (action != null) await currentSession.leave();
+                if (action != null) await activeSession.leave();
                 if (action != null && navigator.mounted) {
                   TotemRouter.instance.popOrHome(navigator.context);
                 }
@@ -184,7 +185,7 @@ class MoreOptions extends ConsumerWidget {
                   type: MoreOptionsTileType.destructive,
                   onTap: () {
                     Navigator.of(context).pop();
-                    _onStartSession(context, currentSession);
+                    _onStartSession(context, activeSession);
                   },
                 ),
               if (state.roomState.status != mobile_api.RoomStatus.ended)
@@ -247,7 +248,7 @@ class MoreOptions extends ConsumerWidget {
                                 onForcePass(
                                   context,
                                   nextParticipantName,
-                                  currentSession,
+                                  activeSession,
                                   sessionState,
                                 );
                               }
@@ -266,7 +267,7 @@ class MoreOptions extends ConsumerWidget {
                     sessionActionFeedbackProvider.notifier,
                   );
                   Navigator.of(context).pop();
-                  unawaited(_onMuteEveryone(currentSession, feedback));
+                  unawaited(_onMuteEveryone(activeSession, feedback));
                 },
               ),
               MoreOptionsTile<void>(
@@ -294,7 +295,7 @@ class MoreOptions extends ConsumerWidget {
                   if (sessionState != null) {
                     showBannedParticipantsModal(
                       context,
-                      currentSession,
+                      activeSession,
                       sessionState,
                     );
                   }

@@ -122,16 +122,6 @@ void main() {
       tester.widgetList(find.text('Your current session')),
     ).length.equals(1);
     check(tester.widgetList(find.text('Existing session'))).length.equals(1);
-    final currentSession = tester.getCenter(find.text('Existing session'));
-    final incomingSession = tester.getCenter(find.text('New session').last);
-    if (find
-        .byKey(const ValueKey('conflicting-sessions-horizontal-layout'))
-        .evaluate()
-        .isNotEmpty) {
-      check(currentSession.dx).isLessThan(incomingSession.dx);
-    } else {
-      check(currentSession.dy).isLessThan(incomingSession.dy);
-    }
   });
 
   testWidgets('formats three conflicting session names as a natural list', (

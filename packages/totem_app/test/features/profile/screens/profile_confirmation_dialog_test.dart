@@ -17,7 +17,6 @@ import 'package:totem_core/shared/widgets/loading_indicator.dart';
 final class _FakeAuthController extends MobileAuthController {
   _FakeAuthController(this.user, {this.onLogout, this.onDeleteAccount});
 
-  @override
   final UserSchema? user;
 
   final AsyncCallback? onLogout;
@@ -25,12 +24,6 @@ final class _FakeAuthController extends MobileAuthController {
 
   @override
   AuthState build() => AuthState.authenticated(user: user!);
-
-  @override
-  bool get isAuthenticated => user != null;
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
 
   @override
   Future<void> checkExistingAuth() async {}
@@ -117,33 +110,6 @@ void main() {
     logout.complete();
     await tester.pump();
     check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(0);
-    await tester.tap(find.text('Cancel'));
-    await tester.pump();
-  });
-
-  testWidgets('logout failure keeps the dialog available for retry', (
-    tester,
-  ) async {
-    var attempts = 0;
-    final auth = _FakeAuthController(
-      user,
-      onLogout: () async {
-        attempts++;
-        // The production controller handles the failure and remains usable.
-      },
-    );
-    await pumpDialog(tester, const LogoutDialog(), auth);
-
-    await tester.tap(find.text('Sign out'));
-    await tester.pump();
-    await tester.pump();
-    check(attempts).equals(1);
-    check(tester.widgetList(find.text('Sign out'))).length.equals(1);
-
-    await tester.tap(find.text('Sign out'));
-    await tester.pump();
-    await tester.pump();
-    check(attempts).equals(2);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
   });

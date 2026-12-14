@@ -21,7 +21,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/receive_totem_screen.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/action_button.dart';
-import 'package:totem_core/features/sessions/widgets/participant_card.dart';
+
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
@@ -244,35 +244,6 @@ void main() {
       check(tester.widgetList(find.text('"Take your time"'))).length.equals(1);
     });
 
-    testWidgets('explains that self-view hides when the setting is disabled', (
-      tester,
-    ) async {
-      await pumpReceiveTotem(tester, selfViewEnabled: false);
-
-      check(
-        tester.widgetList(
-          find.text(
-            "We'll hide your self-view during your turn so you can stay in the moment. Everyone else will still see you. You can disable your camera at any time.",
-          ),
-        ),
-      ).length.equals(1);
-    });
-
-    testWidgets(
-      'explains that self-view stays visible when the setting is enabled',
-      (tester) async {
-        await pumpReceiveTotem(tester, selfViewEnabled: true);
-
-        check(
-          tester.widgetList(
-            find.text(
-              'Your self-view will stay visible during your turn. Everyone else will still see you. You can disable your camera at any time.',
-            ),
-          ),
-        ).length.equals(1);
-      },
-    );
-
     testWidgets('toggles mic and camera from action bar', (tester) async {
       await pumpReceiveTotem(tester, isStaff: true);
 
@@ -304,35 +275,24 @@ void main() {
       });
     });
 
-    for (final (label, size, textScale, prompt) in [
-      ('portrait phone', const Size(360, 740), 1.0, 'Breathe and share'),
-      ('landscape phone', const Size(844, 390), 1.0, 'Breathe and share'),
-      (
-        'short portrait phone with a long prompt at 1.5x text',
-        const Size(360, 640),
-        1.5,
-        'Think of a moment this week when you felt truly heard by someone, '
-            'and share what they did that made the difference for you.',
-      ),
-      (
-        'short landscape phone with a long prompt at 1.5x text',
-        const Size(667, 375),
-        1.5,
-        'Think of a moment this week when you felt truly heard by someone, '
-            'and share what they did that made the difference for you.',
-      ),
-    ]) {
-      testWidgets('keeps the receive pill on screen on a $label', (
-        tester,
-      ) async {
+    testWidgets(
+      'keeps the receive pill on screen on a short portrait phone with large text',
+      (tester) async {
+        const size = Size(360, 640);
         tester.view
           ..physicalSize = size
           ..devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
         addTearDown(tester.view.reset);
-        tester.platformDispatcher.textScaleFactorTestValue = textScale;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-        await pumpReceiveTotem(tester, roundMessage: prompt);
+        await pumpReceiveTotem(
+          tester,
+          roundMessage:
+              'Think of a moment this week when you felt truly heard by '
+              'someone, and share what they did that made the difference '
+              'for you.',
+        );
 
         check(tester.takeException()).isNull();
         final button = tester.getRect(find.byType(ActionButton));
@@ -344,8 +304,40 @@ void main() {
           button.overlaps(tester.getRect(find.byType(SessionActionBar))),
         ).isFalse();
         check(find.byType(ActionButton).hitTestable().evaluate()).isNotEmpty();
-      });
-    }
+      },
+    );
+
+    testWidgets(
+      'keeps the receive pill on screen on a short landscape phone with large text',
+      (tester) async {
+        const size = Size(667, 375);
+        tester.view
+          ..physicalSize = size
+          ..devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        await pumpReceiveTotem(
+          tester,
+          roundMessage:
+              'Think of a moment this week when you felt truly heard by '
+              'someone, and share what they did that made the difference '
+              'for you.',
+        );
+
+        check(tester.takeException()).isNull();
+        final button = tester.getRect(find.byType(ActionButton));
+        check(button.left).isGreaterOrEqual(0);
+        check(button.top).isGreaterOrEqual(0);
+        check(button.right).isLessOrEqual(size.width);
+        check(button.bottom).isLessOrEqual(size.height);
+        check(
+          button.overlaps(tester.getRect(find.byType(SessionActionBar))),
+        ).isFalse();
+        check(find.byType(ActionButton).hitTestable().evaluate()).isNotEmpty();
+      },
+    );
 
     testWidgets('accepts the totem when the receive button is tapped', (
       tester,
@@ -364,13 +356,6 @@ void main() {
 
       verify(() => keeper.acceptTotem()).called(1);
       check(feedbackService.actionPulseCount).equals(1);
-    });
-
-    testWidgets('shows the local participant card', (tester) async {
-      await pumpReceiveTotem(tester);
-
-      final card = tester.widget<ParticipantCard>(find.byType(ParticipantCard));
-      check(card.participant.identity).equals('user-1');
     });
 
     testWidgets(

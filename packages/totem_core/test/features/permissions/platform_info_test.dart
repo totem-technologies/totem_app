@@ -125,14 +125,11 @@ void main() {
         'Safari/605.1.15';
 
     test('reports macOS, with touch only as a hint', () {
-      final info = WebPlatform.fromUserAgent(ua, maxTouchPoints: 5);
-      check(info.os).equals(HostOs.macos);
-      check(info.browser).equals(WebBrowser.safari);
-      check(info.inAppBrowser).isFalse();
-      check(info.hasTouchScreen).isTrue();
-    });
-
-    test('a Mac reports no touchscreen', () {
+      final ipad = WebPlatform.fromUserAgent(ua, maxTouchPoints: 5);
+      check(ipad.os).equals(HostOs.macos);
+      check(ipad.browser).equals(WebBrowser.safari);
+      check(ipad.inAppBrowser).isFalse();
+      check(ipad.hasTouchScreen).isTrue();
       check(WebPlatform.fromUserAgent(ua).hasTouchScreen).isFalse();
     });
   });

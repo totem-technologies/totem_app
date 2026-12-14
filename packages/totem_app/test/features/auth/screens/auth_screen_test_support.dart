@@ -22,41 +22,34 @@ class TestMobileAuthController extends MobileAuthController {
     : _initialState = initialState ?? AuthState.unauthenticated();
 
   final AuthState _initialState;
-  final _authChanges = StreamController<AuthState>.broadcast();
-  AsyncValueSetter<String>? onRequestPin;
-  AsyncValueSetter<String>? onVerifyPin;
-  int requestPinCalls = 0;
-  int verifyPinCalls = 0;
+
+  AsyncValueSetter<String>? _onRequestPin;
+  AsyncValueSetter<String>? _onVerifyPin;
+  int _requestPinCalls = 0;
+  int _verifyPinCalls = 0;
+
+  void setRequestPinHandler(AsyncValueSetter<String> handler) =>
+      _onRequestPin = handler;
+
+  void setVerifyPinHandler(AsyncValueSetter<String> handler) =>
+      _onVerifyPin = handler;
+
+  int requestPinCallCount() => _requestPinCalls;
+  int verifyPinCallCount() => _verifyPinCalls;
 
   @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _initialState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _initialState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_initialState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _initialState.user;
+  AuthState build() => _initialState;
 
   @override
   Future<void> requestPin(String email) async {
-    requestPinCalls++;
-    await onRequestPin?.call(email);
+    _requestPinCalls++;
+    await _onRequestPin?.call(email);
   }
 
   @override
   Future<void> verifyPin(String pin) async {
-    verifyPinCalls++;
-    await onVerifyPin?.call(pin);
+    _verifyPinCalls++;
+    await _onVerifyPin?.call(pin);
   }
 
   @override
@@ -70,18 +63,26 @@ class TestMobileAuthController extends MobileAuthController {
 }
 
 class TestUserProfileController extends UserProfileController {
-  int markWelcomeCalls = 0;
-  int completeOnboardingCalls = 0;
-  AsyncCallback? onMarkWelcome;
-  AsyncCallback? onCompleteOnboarding;
+  int _markWelcomeCalls = 0;
+  int _completeOnboardingCalls = 0;
+  AsyncCallback? _onMarkWelcome;
+  AsyncCallback? _onCompleteOnboarding;
+
+  void setMarkWelcomeHandler(AsyncCallback handler) => _onMarkWelcome = handler;
+
+  void setCompleteOnboardingHandler(AsyncCallback handler) =>
+      _onCompleteOnboarding = handler;
+
+  int markWelcomeCallCount() => _markWelcomeCalls;
+  int completeOnboardingCallCount() => _completeOnboardingCalls;
 
   @override
   FutureOr<void> build() {}
 
   @override
   Future<void> markWelcomeOnboardingCompleted() async {
-    markWelcomeCalls++;
-    await onMarkWelcome?.call();
+    _markWelcomeCalls++;
+    await _onMarkWelcome?.call();
   }
 
   @override
@@ -93,8 +94,8 @@ class TestUserProfileController extends UserProfileController {
     required bool newsletterConsent,
     String? referralOther,
   }) async {
-    completeOnboardingCalls++;
-    await onCompleteOnboarding?.call();
+    _completeOnboardingCalls++;
+    await _onCompleteOnboarding?.call();
   }
 }
 

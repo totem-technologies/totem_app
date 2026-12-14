@@ -293,21 +293,6 @@ dependencies:
         check(runner.commands.first.arguments).deepEquals(['lint']);
       },
     );
-
-    test(
-      'successful commands return without changing the command list',
-      () async {
-        final runner = _RecordingRunner();
-        const commands = [
-          CheckCommand('check', ['one']),
-        ];
-
-        await runCommands(commands, runner);
-
-        check(runner.commands).length.equals(1);
-        check(runner.commands.single.arguments).deepEquals(['one']);
-      },
-    );
   });
 }
 

@@ -121,7 +121,7 @@ void main() {
       check(media.cameraCommands).deepEquals([false]);
     });
 
-    test('a turn-off with no room sends nothing', () async {
+    test('a turn-on with no room says so', () async {
       media.isAvailable = false;
 
       await controller().disableMicrophone();

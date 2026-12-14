@@ -181,10 +181,14 @@ class _DelayedUnavailableTrackFactory extends PreJoinPreviewTrackFactory {
 }
 
 class _SuccessfulSessionController extends SessionController {
+  static final _messaging = _SuccessfulSessionMessagingController();
   static SessionJoinMedia? receivedMedia;
   static Room? activatedRoom;
   static int activationCalls = 0;
   static int joinCalls = 0;
+
+  @override
+  SessionMessagingController get messaging => _messaging;
 
   @override
   SessionRoomState build(SessionOptions options) => _sessionState;
@@ -208,13 +212,18 @@ class _SuccessfulSessionController extends SessionController {
   }
 }
 
+class _SuccessfulSessionMessagingController extends SessionMessagingController {
+  @override
+  Future<void> sendAdmissionJoined(AdmissionRequest request) async {}
+}
+
 class _PendingReceiptMessagingController extends SessionMessagingController {
   final receiptGate = Completer<void>();
-  AdmissionRequest? receivedRequest;
+  AdmissionRequest? _receivedRequest;
 
   @override
   Future<void> sendAdmissionJoined(AdmissionRequest request) {
-    receivedRequest = request;
+    _receivedRequest = request;
     return receiptGate.future;
   }
 }
@@ -250,20 +259,20 @@ class _RetryableSessionController extends SessionController {
 class _FailureReceiptMessaging extends SessionMessagingController {
   final requests = <AdmissionRequest>[];
   final joinedRequests = <AdmissionRequest>[];
-  Completer<void>? finished;
-  Completer<void>? gate;
+  Completer<void>? _finished;
+  Completer<void>? _gate;
 
   @override
   Future<void> sendAdmissionJoined(AdmissionRequest request) async {
     joinedRequests.add(request);
-    finished?.complete();
+    _finished?.complete();
   }
 
   @override
   Future<void> sendAdmissionJoinFailed(AdmissionRequest request) {
     requests.add(request);
     _FailureReceiptSession.events.add('failure receipt');
-    return gate?.future ?? Future<void>.value();
+    return _gate?.future ?? Future<void>.value();
   }
 }
 
@@ -273,9 +282,9 @@ class _FailureReceiptSession extends _RetryableSessionController {
   static bool throwActivation = false;
   static bool throwReset = false;
   static final events = <String>[];
-  Room? adoptedRoom;
+  Room? _adoptedRoom;
   @override
-  Room? get room => adoptedRoom;
+  Room? get room => _adoptedRoom;
   @override
   SessionMessagingController get messaging => receiptMessaging;
   @override
@@ -283,7 +292,7 @@ class _FailureReceiptSession extends _RetryableSessionController {
     required Room room,
     SessionJoinMedia? joinMedia,
   }) async {
-    adoptedRoom = room;
+    _adoptedRoom = room;
     if (throwActivation) throw StateError('activation failed');
     return result;
   }
@@ -305,7 +314,7 @@ class _PendingActivationSession extends _FailureReceiptSession {
     required Room room,
     SessionJoinMedia? joinMedia,
   }) {
-    adoptedRoom = room;
+    _adoptedRoom = room;
     started.complete();
     return gate.future;
   }
@@ -313,7 +322,7 @@ class _PendingActivationSession extends _FailureReceiptSession {
   @override
   Future<bool> resetAfterFailedJoin() async {
     final applied = await super.resetAfterFailedJoin();
-    _FailureReceiptSession.receiptMessaging.finished?.complete();
+    _FailureReceiptSession.receiptMessaging._finished?.complete();
     return applied;
   }
 }
@@ -429,12 +438,12 @@ class _AdmissionRoom extends Room {
 
 class _ObservedSessionController extends SessionController {
   static final instances = <_ObservedSessionController>[];
-  bool disposed = false;
+  bool _disposed = false;
 
   @override
   SessionRoomState build(SessionOptions options) {
     instances.add(this);
-    ref.onDispose(() => disposed = true);
+    ref.onDispose(() => _disposed = true);
     return super.build(options);
   }
 }
@@ -1101,7 +1110,7 @@ void main() {
       await pumpEventQueue();
 
       check(
-        messaging.receivedRequest?.id,
+        messaging._receivedRequest?.id,
       ).equals(_AdmissionFlow.transport!.request!.id);
       check(
         container.read(preJoinFlowControllerProvider(_slug)).phase,
@@ -1114,7 +1123,7 @@ void main() {
     'cancellation during approved room activation rejects late success',
     () async {
       final messaging = _FailureReceiptMessaging()
-        ..finished = Completer<void>();
+        .._finished = Completer<void>();
       _FailureReceiptSession.receiptMessaging = messaging;
       _FailureReceiptSession.throwReset = false;
       _FailureReceiptSession.events.clear();
@@ -1147,7 +1156,7 @@ void main() {
         container.read(preJoinFlowControllerProvider(_slug)).admissionStatus,
       ).equals(AdmissionStatus.cancelled);
       _PendingActivationSession.gate.complete(SessionJoinResult.success);
-      await messaging.finished!.future;
+      await messaging._finished!.future;
       await pumpEventQueue();
 
       check(phases.contains(PreJoinFlowPhase.joined)).isFalse();
@@ -1179,7 +1188,7 @@ void main() {
       await runZoned(
         () async {
           final messaging = _FailureReceiptMessaging();
-          if (scenario == 'stalled') messaging.gate = Completer<void>();
+          if (scenario == 'stalled') messaging._gate = Completer<void>();
           _FailureReceiptSession.receiptMessaging = messaging;
           _FailureReceiptSession.result = scenario == 'fatal'
               ? SessionJoinResult.fatalFailure
@@ -1233,7 +1242,7 @@ void main() {
                 PreJoinFlowPhase.joined,
           ).isFalse();
           check(messaging.requests).length.equals(1);
-          messaging.gate?.complete();
+          messaging._gate?.complete();
           check(tokenRequests).equals(1);
           check(_AdmissionFlow.connections).equals(1);
         },
@@ -1335,7 +1344,7 @@ void main() {
       check(room.disposed).isFalse();
       container.invalidate(preJoinFlowControllerProvider(_slug));
       await pumpEventQueue();
-      check(session.disposed).isTrue();
+      check(session._disposed).isTrue();
       check(room.disposed).isTrue();
     },
   );
@@ -1418,7 +1427,7 @@ void main() {
       check(flowState.sessionOptions).equals(options);
       check(_ObservedSessionController.instances.length).equals(1);
       final session = _ObservedSessionController.instances.single;
-      check(session.disposed).isFalse();
+      check(session._disposed).isFalse();
       check(identical(session.room, room)).isTrue();
       check(
         session.state.connectionState,
@@ -1427,7 +1436,7 @@ void main() {
 
       container.invalidate(preJoinFlowControllerProvider(_slug));
       await pumpEventQueue();
-      check(session.disposed).isTrue();
+      check(session._disposed).isTrue();
       check(room.disposed).isTrue();
     });
   }

@@ -6,10 +6,12 @@ import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+
+import '../../../support/fake_auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+
 import 'package:totem_core/shared/assets.dart';
 
 import 'package:totem_core/shared/totem_icons.dart';
@@ -33,29 +35,6 @@ class _FakeSpaceRepository extends SpaceRepository {
 
   @override
   Future<bool> confirmRsvp(String sessionSlug) => confirm(sessionSlug);
-}
-
-final class _FakeAuthController extends AuthController {
-  @override
-  AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  bool get isAuthenticated => false;
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  UserSchema? get user => null;
 }
 
 MobileSpaceDetailSchema _space(
@@ -146,7 +125,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
+          authControllerProvider.overrideWith(FakeAuthController.new),
           spaceProvider(space.slug).overrideWith((_) async => space),
           sessionProvider(session.slug).overrideWith((_) async => session),
         ],
@@ -213,7 +192,7 @@ void main() {
       container == null
           ? ProviderScope(
               overrides: [
-                authControllerProvider.overrideWith(_FakeAuthController.new),
+                authControllerProvider.overrideWith(FakeAuthController.new),
                 spaceProvider(space.slug).overrideWith((_) async => space),
                 sessionProvider(
                   session.slug,
@@ -298,7 +277,7 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
+          authControllerProvider.overrideWith(FakeAuthController.new),
           spaceProvider(space.slug).overrideWith((_) async => space),
           sessionProvider(
             currentSession.slug,
@@ -372,7 +351,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(_FakeAuthController.new),
+        authControllerProvider.overrideWith(FakeAuthController.new),
         spaceProvider(space.slug).overrideWith((_) async => space),
         sessionProvider(
           currentSession.slug,
@@ -473,7 +452,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            authControllerProvider.overrideWith(_FakeAuthController.new),
+            authControllerProvider.overrideWith(FakeAuthController.new),
             spaceProvider(newSpace.slug).overrideWith((_) async => newSpace),
             sessionProvider(
               newSession.slug,
@@ -540,7 +519,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(_FakeAuthController.new),
+        authControllerProvider.overrideWith(FakeAuthController.new),
         spaceProvider(space.slug).overrideWith((_) async => space),
         sessionProvider(session.slug).overrideWith((_) async => session),
         spaceRepositoryProvider.overrideWith(
@@ -637,7 +616,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(_FakeAuthController.new),
+        authControllerProvider.overrideWith(FakeAuthController.new),
         spaceProvider(space.slug).overrideWith((_) async {
           spaceLoads++;
           return space;

@@ -12,6 +12,8 @@ import 'package:livekit_client/src/core/engine.dart';
 import 'package:livekit_client/src/track/video_track_view_registration.dart';
 import 'package:mocktail/mocktail.dart';
 
+class MockRoom extends Mock implements Room {}
+
 class MockMediaStream extends Mock implements webrtc.MediaStream {
   @override
   String get id => 'mock-stream-id';

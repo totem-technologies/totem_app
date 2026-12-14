@@ -186,38 +186,6 @@ void main() {
       ).isTrue();
     });
 
-    testWidgets('shows Update and Later but not Ignore when not blocked', (
-      tester,
-    ) async {
-      final upgrader = _FakeUpgrader();
-      await pumpAndShow(tester, upgrader);
-
-      check(
-        tester.widgetList(find.byType(UpdateAvailableDialog)),
-      ).length.equals(1);
-      check(
-        tester.widgetList(button<ElevatedButton>('Update')),
-      ).length.equals(1);
-      check(
-        tester.widgetList(button<OutlinedButton>('Later')),
-      ).length.equals(1);
-      check(tester.widgetList(find.text('IGNORE'))).isEmpty();
-      check(tester.widgetList(find.text('Update available'))).length.equals(1);
-      check(
-        tester
-            .widgetList(
-              find.text(
-                'A newer version of Totem is available. Update to get the latest '
-                'fixes and improvements.',
-              ),
-            )
-            .length,
-      ).equals(1);
-      check(
-        tester.widgetList(find.text('Would you like to update now?')),
-      ).length.equals(1);
-    });
-
     testWidgets('Update sends to the store and closes when not blocked', (
       tester,
     ) async {

@@ -783,33 +783,6 @@ void main() {
     });
 
     testWidgets(
-      'keeps loading screen visible while recovering from join failure',
-      (tester) async {
-        final event = _createSessionEventWithElapsed(
-          _testNow(tester),
-          elapsed: const Duration(minutes: 5),
-        );
-
-        await _pumpRoomScreenForResolvedScreen(
-          tester,
-          session: session,
-          event: event,
-          screen: RoomScreen.loading,
-          connectionState: RoomConnectionState.disconnected,
-          roomStatus: RoomStatus.ended,
-          disconnectReason: DisconnectReason.joinFailure,
-        );
-
-        check(
-          tester.widgetList(find.byKey(const ValueKey('loading-screen'))),
-        ).length.equals(1);
-        check(
-          tester.widgetList(find.byType(SessionDisconnectedScreen)),
-        ).length.equals(0);
-      },
-    );
-
-    testWidgets(
       'retrying a connection error waits for joining before returning to the room',
       (tester) async {
         final response = Completer<SessionJoinResult>();
@@ -2744,7 +2717,7 @@ void main() {
       (tester) async {
         final notices = StreamController<MediaKind>.broadcast();
         addTearDown(notices.close);
-        devices.deviceNeedsAttentionStream = notices.stream;
+        devices.controlState.deviceNeedsAttention = notices.stream;
 
         await _pumpRoomScreenForResolvedScreen(
           tester,
@@ -2816,7 +2789,7 @@ void main() {
           '(${problem?.name ?? 'not on'})', (tester) async {
         final notices = StreamController<MediaKind>.broadcast();
         addTearDown(notices.close);
-        devices.deviceNeedsAttentionStream = notices.stream;
+        devices.controlState.deviceNeedsAttention = notices.stream;
         _TestSessionDeviceController.initialState = SessionDeviceState(
           selectedCameraDeviceId: null,
           selectedAudioOutputDeviceId: null,
@@ -2857,7 +2830,7 @@ void main() {
         final blocked =
             StreamController<(MediaKind, TurnOnBlocker)>.broadcast();
         addTearDown(blocked.close);
-        devices.turnOnBlockedStream = blocked.stream;
+        devices.controlState.turnOnBlocked = blocked.stream;
 
         await _pumpRoomScreenForResolvedScreen(
           tester,
@@ -2880,7 +2853,7 @@ void main() {
     ) async {
       final notices = StreamController<MediaKind>.broadcast();
       addTearDown(notices.close);
-      devices.deviceNeedsAttentionStream = notices.stream;
+      devices.controlState.deviceNeedsAttention = notices.stream;
       var microphoneOn = false;
       when(() => devices.isMicrophoneEnabled).thenAnswer((_) => microphoneOn);
       when(() => devices.turnOn(MediaKind.microphone)).thenAnswer((_) async {

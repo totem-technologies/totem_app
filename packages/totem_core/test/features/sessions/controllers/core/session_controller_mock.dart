@@ -157,17 +157,17 @@ class FakeSessionController implements SessionController {
   SessionAttempt? activeAttempt;
   @override
   SessionAdmissionService admission = FakeAdmissionService();
+  List<SessionChatMessage> get addedChatMessages => chat.messages;
+  Set<String> mediaRecipients = {};
+
   SessionRoomState mockState = _createSessionState();
   SessionDeviceController mockDevices = FakeSessionDeviceController();
   bool disconnectFromRoomCalled = false;
-  List<SessionChatMessage> get addedChatMessages => chat.messages;
   bool isCurrentUserKeeperValue = false;
   SessionOptions mockOptions = testSessionOptions;
   Room? mockRoom;
   FakeLocalMedia mockLocalMedia = FakeLocalMedia();
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
-
-  /// Whether the room's turn rules allow the microphone on at join.
   bool mockShouldEnableMicrophone = true;
 
   @override
@@ -176,8 +176,6 @@ class FakeSessionController implements SessionController {
 
   @override
   SessionRoomState get state => mockState;
-  @override
-  SessionRoomState get admissionState => state;
 
   @override
   void applyRoomState(RoomState roomState) {
@@ -222,7 +220,6 @@ class FakeSessionController implements SessionController {
   @override
   void markParticipantRemoved(RemoveReason reason) {}
 
-  Set<String> mediaRecipients = {};
   @override
   void updateAdmittedMediaRecipients(Set<String> identities) {
     mediaRecipients = Set.of(identities);

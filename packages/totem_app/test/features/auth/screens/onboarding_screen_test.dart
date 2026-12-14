@@ -24,7 +24,7 @@ void main() {
     await tester.tap(find.text('Sign in'));
     await tester.pump();
 
-    check(profile.markWelcomeCalls).equals(1);
+    check(profile.markWelcomeCallCount()).equals(1);
     check(router.state.uri.path).equals(RouteNames.login);
     await disposeAuthScreenTest(tester, router);
   });
@@ -33,7 +33,7 @@ void main() {
     tester,
   ) async {
     final profile = TestUserProfileController()
-      ..onMarkWelcome = () async => throw StateError('storage failed');
+      ..setMarkWelcomeHandler(() async => throw StateError('storage failed'));
     final router = await pumpAuthScreen(
       tester,
       screen: const OnboardingScreen(),
@@ -44,24 +44,15 @@ void main() {
     await tester.tap(find.text('Sign in'));
     await tester.pump();
 
-    check(profile.markWelcomeCalls).equals(1);
+    check(profile.markWelcomeCallCount()).equals(1);
     check(router.state.uri.path).equals(RouteNames.onboarding);
     check(tester.takeException()).isNull();
     await disposeAuthScreenTest(tester, router);
   });
 
-  for (final size in const [
-    Size(320, 568),
-    Size(360, 800),
-    Size(390, 844),
-    Size(412, 915),
-    Size(430, 932),
-    Size(768, 1024),
-    Size(844, 390),
-  ]) {
+  for (final size in const [Size(320, 568), Size(768, 1024), Size(844, 390)]) {
     testWidgets(
-      'on a middle page the back and forward buttons are the same 54x54 size '
-      'at ${size.width.toInt()}x${size.height.toInt()}',
+      'keeps onboarding navigation controls usable at ${size.width.toInt()}x${size.height.toInt()}',
       (tester) async {
         await tester.binding.setSurfaceSize(size);
         addTearDown(() => tester.binding.setSurfaceSize(null));

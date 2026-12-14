@@ -912,7 +912,11 @@ void _attachAdmission(
   FakeSessionController session,
 ) {
   final provider = Provider<SessionAdmissionService>((ref) {
-    final service = SessionAdmissionService(ref, session);
+    final service = SessionAdmissionService(
+      ref,
+      session,
+      state: () => session.state,
+    );
     final subscription = session.transport!.events.listen(
       service.handleTransportEvent,
     );

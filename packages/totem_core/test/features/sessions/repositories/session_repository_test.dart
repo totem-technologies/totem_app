@@ -8,6 +8,15 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 
+ProviderContainer _containerFor(_RecordingApiClient client) =>
+    ProviderContainer(
+      overrides: [
+        apiServiceProvider.overrideWithValue(
+          ClientApi(ApiConfig(client: client)),
+        ),
+      ],
+    );
+
 class _RecordingApiClient implements ApiClient {
   _RecordingApiClient(this.respond);
 
@@ -36,13 +45,7 @@ void main() {
     final client = _RecordingApiClient(
       (_) async => ApiResponse(statusCode: 204, body: ''),
     );
-    final container = ProviderContainer(
-      overrides: [
-        apiServiceProvider.overrideWithValue(
-          ClientApi(ApiConfig(client: client)),
-        ),
-      ],
-    );
+    final container = _containerFor(client);
     addTearDown(container.dispose);
 
     final repository = container.read(sessionRepositoryProvider);
@@ -59,13 +62,7 @@ void main() {
     final client = _RecordingApiClient(
       (_) async => ApiResponse(statusCode: 500, body: ''),
     );
-    final container = ProviderContainer(
-      overrides: [
-        apiServiceProvider.overrideWithValue(
-          ClientApi(ApiConfig(client: client)),
-        ),
-      ],
-    );
+    final container = _containerFor(client);
     addTearDown(container.dispose);
 
     final repository = container.read(sessionRepositoryProvider);
@@ -91,13 +88,7 @@ void main() {
           body: jsonEncode({'code': 'not_joinable', 'message': 'Not joinable'}),
         ),
       );
-      final container = ProviderContainer(
-        overrides: [
-          apiServiceProvider.overrideWithValue(
-            ClientApi(ApiConfig(client: client)),
-          ),
-        ],
-      );
+      final container = _containerFor(client);
       addTearDown(container.dispose);
 
       final repository = container.read(sessionRepositoryProvider);

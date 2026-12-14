@@ -25,7 +25,14 @@ class CorruptAdmissionRemovalJournal implements Exception {
 
 /// Admission coordinator retained by the active session, independently of UI.
 class SessionAdmissionService extends ChangeNotifier {
-  SessionAdmissionService(this.ref, this.session, {this.now});
+  SessionAdmissionService(
+    this.ref,
+    this.session, {
+    required SessionRoomState Function() state,
+    this.now,
+  }) : _sessionState = state;
+
+  final SessionRoomState Function() _sessionState;
 
   SessionAdmissionChannel? _transport;
   KeeperAdmissionController? _keeperController;
@@ -151,8 +158,7 @@ class SessionAdmissionService extends ChangeNotifier {
             SessionTransportConnectionState.connected ||
         connection.localIdentity != request.senderIdentity ||
         (joined &&
-            session.admissionState.connectionState !=
-                RoomConnectionState.connected)) {
+            _sessionState().connectionState != RoomConnectionState.connected)) {
       throw StateError('Admission sender is not connected to the session room');
     }
     if (_room != null && !identical(_room, connection)) {
@@ -303,7 +309,7 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!mounted || _disconnecting) return;
     _sessionEnded =
         _sessionEnded ||
-        session.admissionState.roomState.status == RoomStatus.ended ||
+        _sessionState().roomState.status == RoomStatus.ended ||
         session.session?.ended == true;
     final generation = ++_generation;
     unawaited(
@@ -329,7 +335,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   Future<void> _sync() async {
     if (!mounted) return;
-    final state = session.admissionState;
+    final state = _sessionState();
     final event = session.session;
     final room = session.transport;
     final keeperIdentity = state.roomState.keeper;
@@ -363,7 +369,7 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!mounted ||
         generation != _generation ||
         !identical(session.transport, room) ||
-        session.admissionState.roomState.keeper != keeperIdentity) {
+        _sessionState().roomState.keeper != keeperIdentity) {
       return;
     }
     final isKeeper = room.localIdentity == keeperIdentity;
@@ -431,7 +437,7 @@ class SessionAdmissionService extends ChangeNotifier {
       if (!mounted ||
           generation != _generation ||
           !identical(session.transport, room) ||
-          session.admissionState.roomState.keeper != keeperIdentity) {
+          _sessionState().roomState.keeper != keeperIdentity) {
         persistence.release();
         return;
       }
@@ -458,7 +464,7 @@ class SessionAdmissionService extends ChangeNotifier {
         channel: transport,
         keeperIdentity: _currentKeeperIdentity,
         isSessionStarted: () =>
-            session.admissionState.roomState.status == RoomStatus.active,
+            _sessionState().roomState.status == RoomStatus.active,
         sessionIdentity: session.options.sessionSlug,
         rosterStore: restoredRoster,
         approvalRequired:
@@ -511,7 +517,7 @@ class SessionAdmissionService extends ChangeNotifier {
   }
 
   String _currentKeeperIdentity() => mounted && !_detaching && !_disconnecting
-      ? session.admissionState.roomState.keeper
+      ? _sessionState().roomState.keeper
       : '';
 
   bool get _hasAdmission =>
@@ -1081,7 +1087,7 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!_corruptRemovalJournal || !mounted || _detaching || _disconnecting) {
       throw StateError('Removal recovery journal is not resettable');
     }
-    final keeper = session.admissionState.roomState.keeper;
+    final keeper = _sessionState().roomState.keeper;
     final preferences = await ref.read(
       sessionAdmissionPreferencesProvider.future,
     );
@@ -1096,7 +1102,7 @@ class SessionAdmissionService extends ChangeNotifier {
           ).notifier,
         )
         .clear();
-    if (!mounted || session.admissionState.roomState.keeper != keeper) {
+    if (!mounted || _sessionState().roomState.keeper != keeper) {
       throw StateError('Keeper changed while resetting removal recovery');
     }
     await _serializeJournal(() async {
@@ -1224,7 +1230,7 @@ class SessionAdmissionService extends ChangeNotifier {
               .toList(),
         );
       }
-      if (mounted && session.admissionState.roomState.keeper == keeper) {
+      if (mounted && _sessionState().roomState.keeper == keeper) {
         _unresolvedRevocations.remove(identity);
         _pendingRevocations.add(identity);
         _committedRevocations.add(identity);
@@ -1329,7 +1335,7 @@ class SessionAdmissionService extends ChangeNotifier {
     );
     final key = _revocationKey(keeper);
     final records = _readRevocations(preferences.getString(key));
-    if (!mounted || session.admissionState.roomState.keeper != keeper) {
+    if (!mounted || _sessionState().roomState.keeper != keeper) {
       throw StateError('Keeper changed during removal recovery');
     }
     if (_revocationKeeper == keeper) {

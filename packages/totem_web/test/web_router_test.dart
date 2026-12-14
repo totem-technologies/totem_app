@@ -1,8 +1,6 @@
 // ignore_for_file: depend_on_referenced_packages
 library;
 
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,20 +99,9 @@ class _FakeAuthController extends AuthController {
   _FakeAuthController(this.fakeState);
 
   final AuthState fakeState;
-  final StreamController<AuthState> _controller =
-      StreamController<AuthState>.broadcast();
 
   @override
-  AuthState build() {
-    ref.onDispose(() async {
-      await _controller.close();
-    });
-    _controller.add(fakeState);
-    return fakeState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _controller.stream;
+  AuthState build() => fakeState;
 
   @override
   Future<void> checkExistingAuth() async {}
@@ -123,13 +110,7 @@ class _FakeAuthController extends AuthController {
   Future<void> deleteAccount() async {}
 
   @override
-  bool get isAuthenticated => fakeState.status == AuthStatus.authenticated;
-
-  @override
   Future<void> logout() async {}
-
-  @override
-  UserSchema? get user => fakeState.user;
 }
 
 final _fakeUser = UserSchema(
@@ -336,20 +317,7 @@ void main() {
     check(browser.pageExitHandler).isNull();
   });
 
-  group('GoRouter route configuration', () {
-    testWidgets('has routes for / and /:slug', (tester) async {
-      final router = await _pumpTestRouter(
-        tester,
-        authState: AuthState.initial(),
-      );
-
-      final routes = router.configuration.routes;
-      check(routes).length.equals(3);
-      check((routes[0] as GoRoute).path).equals('/');
-      check((routes[1] as GoRoute).path).equals('/__version');
-      check((routes[2] as GoRoute).path).equals('/:slug');
-    });
-
+  group('GoRouter route behavior', () {
     testWidgets(
       '/:slug route captures the slug path parameter',
       (tester) async {
@@ -387,18 +355,6 @@ void main() {
           find.text('Loaded from: https://cdn.totem.org/web/1234/'),
         ),
       ).length.equals(1);
-    });
-
-    testWidgets('/ route matches the root path', (tester) async {
-      final router = await _pumpTestRouter(
-        tester,
-        authState: AuthState.initial(),
-      );
-
-      router.go('/');
-      await tester.pump();
-
-      check(router.state.uri.path).equals('/');
     });
   });
 

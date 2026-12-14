@@ -10,7 +10,9 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/widgets/offline_indicator.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
@@ -18,6 +20,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -490,9 +493,9 @@ class AppTotemRouter extends TotemRouter {
   @override
   GoRouter createRouter(WidgetRef ref) {
     _refreshStream?.dispose();
-    final authController = ref.read(mobileAuthControllerProvider);
-    _refreshStream = GoRouterRefreshStream(authController.authStateChanges);
-    final profileController = ref.read(userProfileControllerProvider.notifier);
+    _refreshStream = GoRouterRefreshStream(
+      ref.read(authStateChangeSourceProvider).stream,
+    );
 
     final router = GoRouter(
       navigatorKey: navigatorKey,
@@ -510,7 +513,11 @@ class AppTotemRouter extends TotemRouter {
             state.matchedLocation == RouteNames.welcome; // '/'
         final nextRoute = _safeNextRoute(state.uri.queryParameters['next']);
 
-        if (!authController.isAuthStateResolved) {
+        final authState = ref.read(authControllerProvider);
+        final isAuthStateResolved =
+            authState.status != AuthStatus.initial &&
+            authState.status != AuthStatus.loading;
+        if (!isAuthStateResolved) {
           if (isAuthRoute || isWelcomeRoute) return null;
           final pendingRoute =
               nextRoute ??
@@ -521,13 +528,14 @@ class AppTotemRouter extends TotemRouter {
           ).toString();
         }
 
-        final isLoggedIn = authController.isAuthenticated;
-        final isOnboardingCompleted = authController.isOnboardingCompleted;
+        final isLoggedIn = authState.status == AuthStatus.authenticated;
+        final onboardingCompleted = isOnboardingCompleted(authState);
 
         // Unauthenticated flow
         if (!isLoggedIn) {
-          final hasSeenWelcomeOnboarding =
-              await profileController.hasSeenWelcomeOnboarding;
+          final hasSeenWelcomeOnboarding = await ref.read(
+            hasSeenWelcomeOnboardingProvider.future,
+          );
 
           if (isWelcomeRoute) {
             // First-time users stay on welcome; returning users go to login
@@ -542,7 +550,7 @@ class AppTotemRouter extends TotemRouter {
         }
 
         // Logged-in flow
-        if (!isOnboardingCompleted) {
+        if (!onboardingCompleted) {
           // Force onboarding until completed
           return isOnboardingRoute
               ? null

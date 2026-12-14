@@ -6,7 +6,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
+
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
@@ -52,8 +53,9 @@ class WebTotemRouter extends TotemRouter {
   @override
   GoRouter createRouter(WidgetRef ref) {
     _refreshStream?.dispose();
-    final authController = ref.read(authControllerProvider.notifier);
-    _refreshStream = GoRouterRefreshStream(authController.authStateChanges);
+    _refreshStream = GoRouterRefreshStream(
+      ref.read(authStateChangeSourceProvider).stream,
+    );
 
     return GoRouter(
       initialLocation: '/',

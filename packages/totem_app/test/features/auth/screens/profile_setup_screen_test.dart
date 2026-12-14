@@ -27,7 +27,7 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
     await tester.pump();
 
-    check(profile.completeOnboardingCalls).equals(0);
+    check(profile.completeOnboardingCallCount()).equals(0);
     check(
       tester.widgetList(find.text('Please enter your age')),
     ).length.equals(1);
@@ -39,7 +39,7 @@ void main() {
   ) async {
     final completion = Completer<void>();
     final profile = TestUserProfileController()
-      ..onCompleteOnboarding = () => completion.future;
+      ..setCompleteOnboardingHandler(() => completion.future);
     final router = await _pumpProfile(tester, profile);
 
     await _openProfileTab(tester);
@@ -51,7 +51,7 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
     await tester.pump();
 
-    check(profile.completeOnboardingCalls).equals(1);
+    check(profile.completeOnboardingCallCount()).equals(1);
     check(
       tester
           .widget<ElevatedButton>(
@@ -71,7 +71,9 @@ void main() {
     tester,
   ) async {
     final profile = TestUserProfileController()
-      ..onCompleteOnboarding = () async => throw StateError('save failed');
+      ..setCompleteOnboardingHandler(
+        () async => throw StateError('save failed'),
+      );
     final router = await _pumpProfile(tester, profile);
 
     await _openProfileTab(tester);
@@ -82,7 +84,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    check(profile.completeOnboardingCalls).equals(1);
+    check(profile.completeOnboardingCallCount()).equals(1);
     check(
       tester
           .widget<ElevatedButton>(

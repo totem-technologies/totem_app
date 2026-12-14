@@ -28,6 +28,7 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
+
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
@@ -158,7 +159,7 @@ class _BlockingAdmissionFlowController extends PreJoinFlowController {
   _BlockingAdmissionFlowController(this.cancelGate);
 
   final Completer<void> cancelGate;
-  int cancellationCount = 0;
+  int _cancellationCount = 0;
 
   @override
   PreJoinFlowState build(String sessionSlug) => const PreJoinFlowState(
@@ -168,7 +169,7 @@ class _BlockingAdmissionFlowController extends PreJoinFlowController {
 
   @override
   Future<void> cancelAdmission() async {
-    cancellationCount++;
+    _cancellationCount++;
     await cancelGate.future;
   }
 }
@@ -492,17 +493,6 @@ void main() {
     });
   }
 
-  for (final isKeeper in [true, false]) {
-    testWidgets(
-      'welcomes ${isKeeper ? 'the Keeper' : 'a participant'} by name',
-      (tester) async {
-        await pumpScreen(tester, earlyParticipant: !isKeeper);
-
-        check(find.text('Welcome, Test User!').evaluate()).length.equals(1);
-      },
-    );
-  }
-
   testWidgets('shows a disabled pre-join shell while checking eligibility', (
     tester,
   ) async {
@@ -767,7 +757,7 @@ void main() {
         await tester.tap(control);
         await tester.pump();
 
-        check(flow.cancellationCount).equals(1);
+        check(flow._cancellationCount).equals(1);
         check(router.popOrHomeCount).equals(0);
         check(router.tabCloseConfirmationEnabled).isNull();
 

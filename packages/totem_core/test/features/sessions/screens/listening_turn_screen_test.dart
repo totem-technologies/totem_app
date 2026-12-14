@@ -38,47 +38,6 @@ import '../media/test_room_transport.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 
-/// A minimal [SessionDetailSchema] for testing.
-SessionDetailSchema _createTestSession() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 6, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
 /// Creates a [MockRemoteParticipant] with [createListener] stubbed.
 ParticipantInfo _mockRemote(String id, String name) =>
     testParticipant(id, name: name);
@@ -303,15 +262,13 @@ void main() {
           home: SessionKeyboardShortcuts(
             child: Scaffold(
               body: mutableState == null
-                  ? ListeningTurnScreen(session: _createTestSession())
+                  ? ListeningTurnScreen(session: testSession())
                   : Consumer(
                       builder: (context, ref, child) {
                         return ref.watch(resolveCurrentScreenProvider) ==
                                 RoomScreen.speaking
-                            ? SpeakingTurnScreen(session: _createTestSession())
-                            : ListeningTurnScreen(
-                                session: _createTestSession(),
-                              );
+                            ? SpeakingTurnScreen(session: testSession())
+                            : ListeningTurnScreen(session: testSession());
                       },
                     ),
             ),

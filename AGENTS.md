@@ -19,9 +19,11 @@
 
 # Testing
 
-- Prefer meaningful, deterministic, inexpensive behavioral tests and `package:checks`. Do not add tests merely for coverage or count; preserve important regression scenarios when consolidating.
-- Keep unit tests free of network, real filesystem, platform channels, media devices, credentials, and wall-clock waits. Use small fakes, `Completer`, `fakeAsync`, or controlled widget pumps. Use `pumpAndSettle` only for finite animations.
-- Keep leak tracking enabled and fix first-party leaks. Third-party exceptions must be narrow and test-local; LiveKit may remain suite-allowlisted. Never suppress router-stream leaks.
+- Optimize for confidence per test, not coverage percentages or test count. Each test must protect meaningful behavior; remove or merge redundant tests rather than adding coverage at multiple layers or packages without justification. Preserve distinct lifecycle and regression scenarios.
+- Default to unit tests and exercise business behavior at the lowest appropriate layer. Use widget tests only for widget-specific behavior; prefer real application logic with fake external dependencies and `package:checks`.
+- Before adding a fake, fixture, or helper, inspect existing package `test/` support, including `packages/totem_core/test/setup.dart`, `packages/totem_core/test/features/sessions/session_test_fixtures.dart`, `packages/totem_core/test/features/sessions/livekit_mocks.dart`, and `packages/totem_app/test/support/` and `test/features/auth/`. Reuse support; keep setup minimal and opt-in.
+- Tests must be deterministic and independently runnable. Keep unit tests free of network, real filesystem, platform channels, media devices, credentials, and wall-clock waits. Use small fakes, `Completer`, `fakeAsync`, or controlled widget pumps; avoid unnecessary pumping and use `pumpAndSettle` only for finite animations.
+- Preserve resource ownership and keep leak tracking enabled; fix first-party leaks. Third-party exceptions must be narrow and test-local; LiveKit may remain suite-allowlisted. Never suppress router-stream leaks.
 
 # Tooling and validation
 
@@ -33,3 +35,14 @@
 # Final self-review
 
 - Review the diff for unnecessary code, accidental scope changes, lifecycle errors, stale documentation, generated-code drift, weak tests, and unsuppressed failures before declaring work complete.
+
+## Task completion
+
+- For repository-wide tasks, inventory the full scope and maintain a checklist of outstanding work.
+- Continue autonomously until every requirement and acceptance criterion is satisfied.
+- Do not treat partial progress, successful compilation, or passing focused tests as task completion.
+- Review the complete diff before finishing.
+- Resolve actionable problems instead of reporting them as recommendations for future work.
+- Preserve progress across context compaction.
+- If blocked, complete all independent work before reporting the specific blocker.
+- Ask the user only when a material decision, authorization, or unavailable information is required.

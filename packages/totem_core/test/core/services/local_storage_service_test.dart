@@ -6,16 +6,14 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
-import 'package:totem_core/core/services/secure_storage.dart';
-
-class _MockSecureStorage extends Mock implements SecureStorage {}
+import 'test_support.dart';
 
 void main() {
-  late _MockSecureStorage storage;
+  late MockSecureStorage storage;
   late LocalStorageService localStorage;
 
   setUp(() {
-    storage = _MockSecureStorage();
+    storage = MockSecureStorage();
     localStorage = LocalStorageService(storage);
   });
 
