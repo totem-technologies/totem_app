@@ -75,11 +75,11 @@ Future<MobileSpaceDetailSchema> space(Ref ref, String spaceSlug) {
 }
 
 @riverpod
-Future<List<SpaceSchema>> listSubscribedSpaces(Ref ref) async {
+Future<List<SpaceSchema2>> listSubscribedSpaces(Ref ref) async {
   final mobileApiService = ref.read(apiServiceProvider);
   final cache = ref.read(cacheServiceProvider);
   try {
-    final spaces = await RepositoryUtils.handleApiCall<List<SpaceSchema>>(
+    final spaces = await RepositoryUtils.handleApiCall<List<SpaceSchema2>>(
       apiCall: () =>
           mobileApiService.spaces.totemSpacesMobileApiListSubscriptions(),
       operationName: 'list subscribed spaces',
@@ -170,40 +170,48 @@ Future<List<SessionDetailSchema>> listSessionsHistory(Ref ref) async {
   }
 }
 
-// TODO(totem): These hard coded categories should be fetched from the API.
-// It is safe for now since there are only a few spaces to categorize.
-enum SpaceCategories {
-  allies('allies'),
-  loveAndEmotions('love-emotions'),
-  mothers('mothers'),
-  queer('queer'),
-  selfImprovement('self-improvement');
+@riverpod
+Future<List<CategoryFilterSchema>> listSpaceCategories(Ref ref) {
+  final mobileApiService = ref.read(apiServiceProvider);
+  return RepositoryUtils.handleApiCall<List<CategoryFilterSchema>>(
+    apiCall: () => mobileApiService.spaces.totemSpacesMobileApiListCategories(),
+    operationName: 'list space categories',
+    retryOnNetworkError: true,
+  );
+}
 
-  const SpaceCategories(this.slug);
+@immutable
+final class CategorySlugs {
+  CategorySlugs(Iterable<String> slugs)
+    : slugs = List.unmodifiable(slugs.toSet().toList()..sort());
 
-  final String slug;
+  final List<String> slugs;
+
+  @override
+  bool operator ==(Object other) =>
+      other is CategorySlugs && listEquals(slugs, other.slugs);
+
+  @override
+  int get hashCode => Object.hashAll(slugs);
 }
 
 @riverpod
 Future<List<SessionDetailSchema>> getRecommendedSessions(
   Ref ref, {
-  Set<SpaceCategories>? topics,
+  CategorySlugs? categorySlugs,
   int? limit,
 }) {
   final mobileApiService = ref.read(apiServiceProvider);
   return RepositoryUtils.handleApiCall<List<SessionDetailSchema>>(
     apiCall: () =>
         mobileApiService.spaces.totemSpacesMobileApiGetRecommendedSpaces(
-          categories: topics?.map((topic) => topic.slug).toList(),
+          categories: categorySlugs?.slugs,
           limit: limit,
         ),
     operationName: 'get recommended sessions',
     maxRetries: 0,
     timeout: const Duration(seconds: 5),
-    diagnostics: {
-      if (topics != null)
-        'topics': topics.map((topic) => topic.slug).toList(growable: false),
-    },
+    diagnostics: {if (categorySlugs != null) 'categories': categorySlugs.slugs},
   );
 }
 

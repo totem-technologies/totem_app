@@ -14,7 +14,7 @@ import 'package:totem_app/features/auth/controllers/user_profile_controller.dart
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
-import 'package:totem_core/core/repositories/space_repository.dart';
+
 import 'package:totem_core/shared/router.dart';
 
 class TestMobileAuthController extends MobileAuthController {
@@ -89,7 +89,7 @@ class TestUserProfileController extends UserProfileController {
     required String firstName,
     required int? age,
     required ReferralChoices? referralSource,
-    required Set<SpaceCategories> interestTopics,
+    required Set<String> interestTopics,
     required bool newsletterConsent,
     String? referralOther,
   }) async {

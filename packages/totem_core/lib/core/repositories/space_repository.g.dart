@@ -210,13 +210,13 @@ final listSubscribedSpacesProvider = ListSubscribedSpacesProvider._();
 final class ListSubscribedSpacesProvider
     extends
         $FunctionalProvider<
-          AsyncValue<List<SpaceSchema>>,
-          List<SpaceSchema>,
-          FutureOr<List<SpaceSchema>>
+          AsyncValue<List<SpaceSchema2>>,
+          List<SpaceSchema2>,
+          FutureOr<List<SpaceSchema2>>
         >
     with
-        $FutureModifier<List<SpaceSchema>>,
-        $FutureProvider<List<SpaceSchema>> {
+        $FutureModifier<List<SpaceSchema2>>,
+        $FutureProvider<List<SpaceSchema2>> {
   ListSubscribedSpacesProvider._()
     : super(
         from: null,
@@ -233,18 +233,18 @@ final class ListSubscribedSpacesProvider
 
   @$internal
   @override
-  $FutureProviderElement<List<SpaceSchema>> $createElement(
+  $FutureProviderElement<List<SpaceSchema2>> $createElement(
     $ProviderPointer pointer,
   ) => $FutureProviderElement(pointer);
 
   @override
-  FutureOr<List<SpaceSchema>> create(Ref ref) {
+  FutureOr<List<SpaceSchema2>> create(Ref ref) {
     return listSubscribedSpaces(ref);
   }
 }
 
 String _$listSubscribedSpacesHash() =>
-    r'fb3688c7eb419bc4142ed03b31fb4cc0e4f74fba';
+    r'7291d62ac56275d19416fecc290b49421d6c8af1';
 
 @ProviderFor(subscribeToSpace)
 final subscribeToSpaceProvider = SubscribeToSpaceFamily._();
@@ -509,6 +509,48 @@ final class ListSessionsHistoryProvider
 String _$listSessionsHistoryHash() =>
     r'8811a6e37f71c7d0ce9685e88c33cca191a09bad';
 
+@ProviderFor(listSpaceCategories)
+final listSpaceCategoriesProvider = ListSpaceCategoriesProvider._();
+
+final class ListSpaceCategoriesProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<CategoryFilterSchema>>,
+          List<CategoryFilterSchema>,
+          FutureOr<List<CategoryFilterSchema>>
+        >
+    with
+        $FutureModifier<List<CategoryFilterSchema>>,
+        $FutureProvider<List<CategoryFilterSchema>> {
+  ListSpaceCategoriesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'listSpaceCategoriesProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$listSpaceCategoriesHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<List<CategoryFilterSchema>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<CategoryFilterSchema>> create(Ref ref) {
+    return listSpaceCategories(ref);
+  }
+}
+
+String _$listSpaceCategoriesHash() =>
+    r'35e907cad85ecef335a41b613e7a99bfc0334342';
+
 @ProviderFor(getRecommendedSessions)
 final getRecommendedSessionsProvider = GetRecommendedSessionsFamily._();
 
@@ -524,7 +566,7 @@ final class GetRecommendedSessionsProvider
         $FutureProvider<List<SessionDetailSchema>> {
   GetRecommendedSessionsProvider._({
     required GetRecommendedSessionsFamily super.from,
-    required ({Set<SpaceCategories>? topics, int? limit}) super.argument,
+    required ({CategorySlugs? categorySlugs, int? limit}) super.argument,
   }) : super(
          retry: null,
          name: r'getRecommendedSessionsProvider',
@@ -552,10 +594,10 @@ final class GetRecommendedSessionsProvider
   @override
   FutureOr<List<SessionDetailSchema>> create(Ref ref) {
     final argument =
-        this.argument as ({Set<SpaceCategories>? topics, int? limit});
+        this.argument as ({CategorySlugs? categorySlugs, int? limit});
     return getRecommendedSessions(
       ref,
-      topics: argument.topics,
+      categorySlugs: argument.categorySlugs,
       limit: argument.limit,
     );
   }
@@ -573,13 +615,13 @@ final class GetRecommendedSessionsProvider
 }
 
 String _$getRecommendedSessionsHash() =>
-    r'1615f67f108f6c03af4db330ce3a817fc2f20b87';
+    r'9a2f088a70a9d8d45c29af33c5a03815ad697ce8';
 
 final class GetRecommendedSessionsFamily extends $Family
     with
         $FunctionalFamilyOverride<
           FutureOr<List<SessionDetailSchema>>,
-          ({Set<SpaceCategories>? topics, int? limit})
+          ({CategorySlugs? categorySlugs, int? limit})
         > {
   GetRecommendedSessionsFamily._()
     : super(
@@ -591,10 +633,10 @@ final class GetRecommendedSessionsFamily extends $Family
       );
 
   GetRecommendedSessionsProvider call({
-    Set<SpaceCategories>? topics,
+    CategorySlugs? categorySlugs,
     int? limit,
   }) => GetRecommendedSessionsProvider._(
-    argument: (topics: topics, limit: limit),
+    argument: (categorySlugs: categorySlugs, limit: limit),
     from: this,
   );
 
