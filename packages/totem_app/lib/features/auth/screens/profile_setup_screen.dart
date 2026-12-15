@@ -550,6 +550,8 @@ class _TopicsTab extends ConsumerWidget {
         categories.when(
           data: (items) => Column(
             children: [
+              if (items.isEmpty)
+                const InfoText('No topics available right now.'),
               for (final category in items)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(bottom: 10),
@@ -684,7 +686,7 @@ class _SuggestionsTab extends ConsumerWidget {
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton(
+                  child: ElevatedButton(
                     onPressed: () => ref.invalidate(
                       getRecommendedSessionsProvider(
                         categorySlugs: CategorySlugs(selectedTopics),
@@ -694,9 +696,13 @@ class _SuggestionsTab extends ConsumerWidget {
                     child: const Text('Retry'),
                   ),
                 ),
-                OutlinedButton(
-                  onPressed: onSeeAllSpaces,
-                  child: const Text('See all sessions'),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
+                    onPressed: onSeeAllSpaces,
+                    child: const Text('See all sessions'),
+                  ),
                 ),
               ],
             );

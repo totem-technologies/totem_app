@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -59,6 +58,7 @@ void main() {
     const categories = [
       CategoryFilterSchema(name: 'Community Care', slug: 'community-care'),
     ];
+    var recommendationRequests = 0;
     final profile = TestUserProfileController();
     final router = await _pumpProfile(
       tester,
@@ -67,6 +67,7 @@ void main() {
         categoryLoads++;
         return categories;
       },
+      onRecommendationsRequested: () => recommendationRequests++,
     );
     check(categoryLoads).equals(0);
 
@@ -82,11 +83,9 @@ void main() {
     check(find.text('Community Care').evaluate().length).equals(1);
     await tester.tap(find.text('Community Care'));
     await tester.pump();
-    check(
-      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
-    ).equals(true);
     await tester.tap(find.text('Next'));
     await tester.pumpAndSettle();
+    check(recommendationRequests).equals(1);
     check(find.text("Couldn't load suggestions.").evaluate().length).equals(1);
 
     await disposeAuthScreenTest(tester, router);
@@ -284,6 +283,7 @@ Future<GoRouter> _pumpProfile(
   WidgetTester tester,
   TestUserProfileController profile, {
   Future<List<CategoryFilterSchema>> Function()? loadCategories,
+  void Function()? onRecommendationsRequested,
 }) {
   return pumpAuthScreen(
     tester,
@@ -307,7 +307,10 @@ Future<GoRouter> _pumpProfile(
       getRecommendedSessionsProvider(
         categorySlugs: CategorySlugs(['community-care']),
         limit: 10,
-      ).overrideWith((ref) async => throw StateError('recommendation failed')),
+      ).overrideWith((ref) async {
+        onRecommendationsRequested?.call();
+        throw StateError('recommendation failed');
+      }),
       getRecommendedSessionsProvider(
         categorySlugs: CategorySlugs(const []),
         limit: 10,
