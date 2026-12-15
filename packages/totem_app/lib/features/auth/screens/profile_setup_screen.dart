@@ -34,7 +34,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   final _firstNameController = TextEditingController();
   final _ageController = TextEditingController();
 
-  final _selectedTopics = <SpaceCategories>{};
+  Set<String> _selectedTopics = const {};
   ReferralChoices? _referralSource;
   String? _referralOther;
   bool _isLoading = false;
@@ -57,13 +57,12 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
     }
   }
 
-  void _handleTopicSelection(SpaceCategories topic, bool isSelected) {
+  void _handleTopicSelection(String slug, bool isSelected) {
     setState(() {
-      if (isSelected) {
-        _selectedTopics.add(topic);
-      } else {
-        _selectedTopics.remove(topic);
-      }
+      _selectedTopics = Set.unmodifiable(
+        {..._selectedTopics, if (isSelected) slug}
+          ..removeWhere((selected) => !isSelected && selected == slug),
+      );
     });
   }
 
@@ -128,12 +127,10 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
             newsletterConsent: _newsletterConsent,
             onNewsletterConsentChanged: (consent) =>
                 setState(() => _newsletterConsent = consent),
-            onContinue: () async {
+            onContinue: () {
               FocusScope.of(context).unfocus();
               if (_formKeyTab1.currentState!.validate()) {
-                setState(() => _isLoading = true);
-                await _submitProfile();
-                if (mounted) setState(() => _isLoading = false);
+                _nextPage();
               }
             },
           ),
@@ -141,7 +138,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
             selectedTopics: _selectedTopics,
             isLoading: _isLoading,
             onTopicSelectionChanged: _handleTopicSelection,
-            onContinue: _nextPage,
+            onContinue: _submitProfile,
           ),
           _SuggestionsTab(
             selectedTopics: _selectedTopics,
@@ -513,25 +510,25 @@ class _ProfileTabState extends State<_ProfileTab>
   bool get wantKeepAlive => true;
 }
 
-typedef _TopicSelectionChanged =
-    void Function(SpaceCategories topic, bool isSelected);
+typedef _TopicSelectionChanged = void Function(String slug, bool isSelected);
 
 /// Third tab: Topics selection.
-class _TopicsTab extends StatelessWidget {
+class _TopicsTab extends ConsumerWidget {
   const _TopicsTab({
     required this.selectedTopics,
     required this.isLoading,
     required this.onTopicSelectionChanged,
     required this.onContinue,
   });
-  final Set<SpaceCategories> selectedTopics;
+  final Set<String> selectedTopics;
   final bool isLoading;
   final _TopicSelectionChanged onTopicSelectionChanged;
   final VoidCallback onContinue;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final categories = ref.watch(listSpaceCategoriesProvider);
     return CardScreen(
       isLoading: isLoading,
       children: [
@@ -550,35 +547,53 @@ class _TopicsTab extends StatelessWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 24),
-        ...SpaceCategories.values.map((topic) {
-          final isSelected = selectedTopics.contains(topic);
-          return Padding(
-            padding: const EdgeInsetsDirectional.only(bottom: 10),
-            child: CheckboxListTile(
-              title: Text(switch (topic) {
-                SpaceCategories.allies => 'Allies',
-                SpaceCategories.loveAndEmotions => 'Love & Emotions',
-                SpaceCategories.mothers => 'Mothers',
-                SpaceCategories.queer => 'Queer',
-                SpaceCategories.selfImprovement => 'Self-Improvement',
-              }),
-              value: isSelected,
-              onChanged: isLoading
-                  ? null
-                  : (value) => onTopicSelectionChanged(topic, value ?? false),
-              checkboxScaleFactor: 1.35,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: isSelected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.primaryContainer,
-                  width: 2,
+        categories.when(
+          data: (items) => Column(
+            children: [
+              if (items.isEmpty)
+                const InfoText('No topics available right now.'),
+              for (final category in items)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(bottom: 10),
+                  child: CheckboxListTile(
+                    title: Text(category.name),
+                    value: selectedTopics.contains(category.slug),
+                    onChanged: isLoading
+                        ? null
+                        : (value) => onTopicSelectionChanged(
+                            category.slug,
+                            value ?? false,
+                          ),
+                    checkboxScaleFactor: 1.35,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      side: BorderSide(
+                        color: selectedTopics.contains(category.slug)
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.primaryContainer,
+                        width: 2,
+                      ),
+                    ),
+                  ),
                 ),
+            ],
+          ),
+          error: (error, stack) => Column(
+            children: [
+              const InfoText("Couldn't load topics."),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: isLoading
+                    ? null
+                    : () => ref.invalidate(listSpaceCategoriesProvider),
+                child: const Text('Retry'),
               ),
-            ),
-          );
-        }),
+            ],
+          ),
+          loading: () => const Center(
+            child: CircularProgressIndicator.adaptive(strokeWidth: 1.5),
+          ),
+        ),
         const SizedBox(height: 24),
         ElevatedButton(
           onPressed: isLoading ? null : onContinue,
@@ -597,7 +612,7 @@ class _SuggestionsTab extends ConsumerWidget {
     required this.onSeeAllSpaces,
   });
 
-  final Set<SpaceCategories> selectedTopics;
+  final Set<String> selectedTopics;
   final bool isLoading;
   final VoidCallback onSeeAllSpaces;
 
@@ -605,7 +620,10 @@ class _SuggestionsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final recommended = ref.watch(
-      getRecommendedSessionsProvider(topics: selectedTopics, limit: 10),
+      getRecommendedSessionsProvider(
+        categorySlugs: CategorySlugs(selectedTopics),
+        limit: 10,
+      ),
     );
 
     return CardScreen(
@@ -668,7 +686,20 @@ class _SuggestionsTab extends ConsumerWidget {
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
-                  child: OutlinedButton(
+                  child: ElevatedButton(
+                    onPressed: () => ref.invalidate(
+                      getRecommendedSessionsProvider(
+                        categorySlugs: CategorySlugs(selectedTopics),
+                        limit: 10,
+                      ),
+                    ),
+                    child: const Text('Retry'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton(
                     onPressed: onSeeAllSpaces,
                     child: const Text('See all sessions'),
                   ),

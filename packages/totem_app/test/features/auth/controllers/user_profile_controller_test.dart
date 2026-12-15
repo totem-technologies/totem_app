@@ -8,7 +8,6 @@ import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
 
@@ -98,7 +97,7 @@ void main() {
           firstName: 'John',
           age: 30,
           referralSource: null,
-          interestTopics: {SpaceCategories.allies},
+          interestTopics: {'allies'},
           newsletterConsent: true,
         ),
       ).throws<Exception>();
@@ -138,11 +137,19 @@ void main() {
         firstName: 'John Doe',
         age: 30,
         referralSource: null,
-        interestTopics: {SpaceCategories.allies},
+        interestTopics: {'allies'},
         newsletterConsent: true,
       );
 
       verify(() => mockAuthController.syncUser(mockUpdatedUser)).called(1);
+      verify(
+        () => mockUserRepository.completeOnboarding(
+          interestTopics: {'allies'},
+          referralSource: null,
+          referralOther: null,
+          yearBorn: any(named: 'yearBorn'),
+        ),
+      ).called(1);
       verify(
         () => mockAnalyticsService.logEvent('onboarding_completed'),
       ).called(1);

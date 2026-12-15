@@ -6,28 +6,18 @@ import 'profile_avatar_type_enum.dart';
 @immutable
 final class PublicUserSchema {
   const PublicUserSchema({
-    required this.profileAvatarType,
     required this.dateCreated,
-    this.circleCount = const Omittable.absent(),
+    required this.profileAvatarType,
     this.name = const Omittable.absent(),
     this.slug = const Omittable.absent(),
     this.isStaff,
     this.profileAvatarSeed,
     this.profileImage = const Omittable.absent(),
+    this.circleCount = const Omittable.absent(),
   });
 
   factory PublicUserSchema.fromJson(Map<String, dynamic> json) {
     return PublicUserSchema(
-      profileAvatarType: ProfileAvatarTypeEnum.fromJson(
-        json['profile_avatar_type'] as String,
-      ),
-      circleCount: json.containsKey('circle_count')
-          ? Omittable(
-              json['circle_count'] != null
-                  ? (json['circle_count'] as num).toInt()
-                  : null,
-            )
-          : const Omittable.absent(),
       name: json.containsKey('name')
           ? Omittable(json['name'] as String?)
           : const Omittable.absent(),
@@ -40,12 +30,18 @@ final class PublicUserSchema {
           ? Omittable(json['profile_image'] as String?)
           : const Omittable.absent(),
       dateCreated: DateTime.parse(json['date_created'] as String),
+      profileAvatarType: ProfileAvatarTypeEnum.fromJson(
+        json['profile_avatar_type'] as String,
+      ),
+      circleCount: json.containsKey('circle_count')
+          ? Omittable(
+              json['circle_count'] != null
+                  ? (json['circle_count'] as num).toInt()
+                  : null,
+            )
+          : const Omittable.absent(),
     );
   }
-
-  final ProfileAvatarTypeEnum profileAvatarType;
-
-  final Omittable<int?> circleCount;
 
   final Omittable<String?> name;
 
@@ -61,6 +57,10 @@ final class PublicUserSchema {
 
   final DateTime dateCreated;
 
+  final ProfileAvatarTypeEnum profileAvatarType;
+
+  final Omittable<int?> circleCount;
+
   /// The value with the schema default applied when absent.
   bool get isStaffOrDefault {
     return isStaff ?? false;
@@ -68,36 +68,34 @@ final class PublicUserSchema {
 
   Map<String, dynamic> toJson() {
     return {
-      'profile_avatar_type': profileAvatarType.toJson(),
-      if (circleCount.isPresent) 'circle_count': circleCount.value,
       if (name.isPresent) 'name': name.value,
       if (slug.isPresent) 'slug': slug.value,
       'is_staff': ?isStaff,
       'profile_avatar_seed': ?profileAvatarSeed,
       if (profileImage.isPresent) 'profile_image': profileImage.value,
       'date_created': dateCreated.toIso8601String(),
+      'profile_avatar_type': profileAvatarType.toJson(),
+      if (circleCount.isPresent) 'circle_count': circleCount.value,
     };
   }
 
   static bool canParse(Map<String, dynamic> json) {
-    return json.containsKey('profile_avatar_type') &&
-        json.containsKey('date_created') &&
-        json['date_created'] is String;
+    return json.containsKey('date_created') &&
+        json['date_created'] is String &&
+        json.containsKey('profile_avatar_type');
   }
 
   PublicUserSchema copyWith({
-    ProfileAvatarTypeEnum? profileAvatarType,
-    Omittable<int?>? circleCount,
     Omittable<String?>? name,
     Omittable<String?>? slug,
     bool? Function()? isStaff,
     String? Function()? profileAvatarSeed,
     Omittable<String?>? profileImage,
     DateTime? dateCreated,
+    ProfileAvatarTypeEnum? profileAvatarType,
+    Omittable<int?>? circleCount,
   }) {
     return PublicUserSchema(
-      profileAvatarType: profileAvatarType ?? this.profileAvatarType,
-      circleCount: circleCount ?? this.circleCount,
       name: name ?? this.name,
       slug: slug ?? this.slug,
       isStaff: isStaff != null ? isStaff() : this.isStaff,
@@ -106,6 +104,8 @@ final class PublicUserSchema {
           : this.profileAvatarSeed,
       profileImage: profileImage ?? this.profileImage,
       dateCreated: dateCreated ?? this.dateCreated,
+      profileAvatarType: profileAvatarType ?? this.profileAvatarType,
+      circleCount: circleCount ?? this.circleCount,
     );
   }
 
@@ -113,32 +113,32 @@ final class PublicUserSchema {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is PublicUserSchema &&
-            profileAvatarType == other.profileAvatarType &&
-            circleCount == other.circleCount &&
             name == other.name &&
             slug == other.slug &&
             isStaff == other.isStaff &&
             profileAvatarSeed == other.profileAvatarSeed &&
             profileImage == other.profileImage &&
-            dateCreated == other.dateCreated;
+            dateCreated == other.dateCreated &&
+            profileAvatarType == other.profileAvatarType &&
+            circleCount == other.circleCount;
   }
 
   @override
   int get hashCode {
     return Object.hash(
-      profileAvatarType,
-      circleCount,
       name,
       slug,
       isStaff,
       profileAvatarSeed,
       profileImage,
       dateCreated,
+      profileAvatarType,
+      circleCount,
     );
   }
 
   @override
   String toString() {
-    return 'PublicUserSchema(profileAvatarType: $profileAvatarType, circleCount: $circleCount, name: $name, slug: $slug, isStaff: $isStaff, profileAvatarSeed: $profileAvatarSeed, profileImage: $profileImage, dateCreated: $dateCreated)';
+    return 'PublicUserSchema(name: $name, slug: $slug, isStaff: $isStaff, profileAvatarSeed: $profileAvatarSeed, profileImage: $profileImage, dateCreated: $dateCreated, profileAvatarType: $profileAvatarType, circleCount: $circleCount)';
   }
 }

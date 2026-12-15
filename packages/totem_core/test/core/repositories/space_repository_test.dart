@@ -18,7 +18,7 @@ class _FakeCache extends CacheService {
   _FakeCache({this.spaces, this.subscribed}) : super(SecureStorage());
 
   List<MobileSpaceDetailSchema>? spaces;
-  List<SpaceSchema>? subscribed;
+  List<SpaceSchema2>? subscribed;
   int savedSpaces = 0;
   int savedSubscribed = 0;
 
@@ -26,7 +26,7 @@ class _FakeCache extends CacheService {
   Future<List<MobileSpaceDetailSchema>?> getSpaces() async => spaces;
 
   @override
-  Future<List<SpaceSchema>?> getSubscribedSpaces() async => subscribed;
+  Future<List<SpaceSchema2>?> getSubscribedSpaces() async => subscribed;
 
   @override
   Future<void> saveSpaces(List<MobileSpaceDetailSchema> value) async {
@@ -34,7 +34,7 @@ class _FakeCache extends CacheService {
   }
 
   @override
-  Future<void> saveSubscribedSpaces(List<SpaceSchema> value) async {
+  Future<void> saveSubscribedSpaces(List<SpaceSchema2> value) async {
     savedSubscribed++;
   }
 }
@@ -75,6 +75,59 @@ void main() {
   setupAppConfig();
 
   group('space repository network boundaries', () {
+    test('loads category names and slugs from the API', () async {
+      final client = RecordingClient(
+        nextResponse: ApiResponse(
+          statusCode: 200,
+          body: '[{"name":"Love & Emotions","slug":"love-emotions"}]',
+        ),
+      );
+      final container = _container(client: client, cache: _FakeCache());
+      addTearDown(container.dispose);
+
+      final categories = await container.read(
+        listSpaceCategoriesProvider.future,
+      );
+
+      check(categories.single.name).equals('Love & Emotions');
+      check(categories.single.slug).equals('love-emotions');
+      check(
+        client.requests.single.path,
+      ).equals('/api/mobile/protected/spaces/categories');
+    });
+
+    test('passes category slugs to the recommendations endpoint', () async {
+      final client = RecordingClient(
+        nextResponse: ApiResponse(statusCode: 200, body: '[]'),
+      );
+      final container = _container(client: client, cache: _FakeCache());
+      addTearDown(container.dispose);
+
+      final recommendations = getRecommendedSessionsProvider(
+        categorySlugs: CategorySlugs(const ['love-emotions']),
+        limit: 4,
+      );
+      check(recommendations).equals(
+        getRecommendedSessionsProvider(
+          categorySlugs: CategorySlugs(const ['love-emotions']),
+          limit: 4,
+        ),
+      );
+      check(
+        CategorySlugs(const ['allies', 'love-emotions']),
+      ).equals(CategorySlugs(const ['love-emotions', 'allies']));
+
+      await container.read(recommendations.future);
+
+      check(
+        client.requests.single.path,
+      ).equals('/api/mobile/protected/spaces/sessions/recommended');
+      check(client.requests.single.queryParameters['limit']).equals('4');
+      final categoryParameter =
+          client.requests.single.queryParametersList.single;
+      check(categoryParameter.name).equals('categories');
+      check(categoryParameter.value).equals('love-emotions');
+    });
     test(
       'returns cached spaces when the listing request has a network failure',
       () async {
