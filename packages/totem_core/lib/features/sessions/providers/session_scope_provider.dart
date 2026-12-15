@@ -345,16 +345,32 @@ List<SessionChatMessage> sessionThreadMessages(
       .toList(growable: false);
 }
 
-enum SessionPanel { none, chat, prompts, admission }
+/// The room's right-hand side panel. All but [chat] are keeper-only.
+enum SessionPanel {
+  none,
+  chat,
+  prompts,
+  admission,
+  reorder,
+  banned,
+  declined;
+
+  bool get keeperOnly => this != none && this != chat;
+}
 
 /// Immutable intent for one panel. Routes remain owned by SessionPanels.
 class SessionPresentationState {
   const SessionPresentationState({
     this.panel = SessionPanel.none,
     this.revision = 0,
+    this.busy = false,
   });
   final SessionPanel panel;
   final int revision;
+
+  /// Whether [panel] is finishing work that must not be interrupted, such as
+  /// a save. Escape and back leave a busy panel open.
+  final bool busy;
 }
 
 @Riverpod(keepAlive: true, dependencies: [sessionScope])
@@ -370,6 +386,16 @@ class SessionPresentation extends _$SessionPresentation {
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision + 1,
+    );
+  }
+
+  /// Marks [panel] busy or idle while it is the selected panel.
+  void setBusy(SessionPanel panel, {required bool busy}) {
+    if (state.panel != panel || state.busy == busy) return;
+    state = SessionPresentationState(
+      panel: panel,
+      revision: state.revision,
+      busy: busy,
     );
   }
 

@@ -17,6 +17,7 @@ import 'package:totem_core/features/sessions/media/participant_info.dart';
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
@@ -24,7 +25,6 @@ import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-const _headerHorizontalPadding = 20.0;
 const _recipientMenuRadius = 20.0;
 const _chatPopupDecoration = BoxDecoration(
   color: AppTheme.white,
@@ -48,7 +48,7 @@ const _recipientRowVerticalPadding = 12.0;
 
 /// Leading offset so row content (inset + padding) lines up with the header.
 const double _recipientMenuLeading =
-    _headerHorizontalPadding -
+    sessionPanelHorizontalPadding -
     (_recipientRowInset + _recipientRowHorizontalPadding);
 
 const _messageChromeGap = 12.0;
@@ -782,75 +782,40 @@ class _SessionChatHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 68,
-      decoration: const BoxDecoration(
-        color: AppTheme.surfaceCard,
-        border: Border(bottom: BorderSide(color: AppTheme.divider)),
-      ),
-      padding: const EdgeInsetsDirectional.symmetric(
-        horizontal: _headerHorizontalPadding,
-      ),
-      child: Row(
-        spacing: 12.0,
-        children: [
-          Expanded(
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: InkWell(
-                onTap: onToggleDropdown,
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  height: 44,
-                  child: Row(
-                    children: [
-                      _HeaderAvatar(threadTarget: threadTarget),
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: _HeaderTitle(
-                          threadTarget: threadTarget,
-                          keeperIdentity: keeperIdentity,
-                          isKeeper: isKeeper,
-                          participants: participants,
-                        ),
-                      ),
-                      const SizedBox(width: 8.0),
-                      AnimatedRotation(
-                        turns: dropdownOpen ? 0.5 : 0,
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        child: const TotemIcon(
-                          TotemIcons.chevronDown,
-                          size: 12,
-                          color: AppTheme.gray,
-                        ),
-                      ),
-                    ],
-                  ),
+    return SessionPanelHeader(
+      onClose: onClose,
+      closeLabel: 'Close chat',
+      title: InkWell(
+        onTap: onToggleDropdown,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            children: [
+              _HeaderAvatar(threadTarget: threadTarget),
+              const SizedBox(width: 12),
+              Flexible(
+                child: _HeaderTitle(
+                  threadTarget: threadTarget,
+                  keeperIdentity: keeperIdentity,
+                  isKeeper: isKeeper,
+                  participants: participants,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 44, child: VerticalDivider(width: 1)),
-          Semantics(
-            button: true,
-            label: 'Close chat',
-            child: IconButton(
-              onPressed: onClose,
-              mouseCursor: SystemMouseCursors.click,
-              padding: EdgeInsetsDirectional.zero,
-              constraints: const BoxConstraints.tightFor(
-                width: 32.0,
-                height: 32.0,
+              const SizedBox(width: 8.0),
+              AnimatedRotation(
+                turns: dropdownOpen ? 0.5 : 0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: const TotemIcon(
+                  TotemIcons.chevronDown,
+                  size: 12,
+                  color: AppTheme.gray,
+                ),
               ),
-              icon: const TotemIcon(
-                TotemIcons.close,
-                size: 18,
-                color: AppTheme.textHeading,
-              ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -920,11 +885,7 @@ class _HeaderTitle extends StatelessWidget {
         'Everyone',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: AppTheme.textHeading,
-          fontSize: 17,
-          fontWeight: FontWeight.w500,
-        ),
+        style: sessionPanelTitleStyle,
       );
     }
 
@@ -939,11 +900,7 @@ class _HeaderTitle extends StatelessWidget {
         name,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: AppTheme.textHeading,
-          fontSize: 17,
-          fontWeight: FontWeight.w500,
-        ),
+        style: sessionPanelTitleStyle,
       );
     }
 
@@ -956,20 +913,9 @@ class _HeaderTitle extends StatelessWidget {
           name,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: AppTheme.textHeading,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
-          ),
+          style: sessionPanelTitleStyle,
         ),
-        const Text(
-          'Keeper',
-          style: TextStyle(
-            color: AppTheme.gray,
-            fontSize: 12,
-            fontWeight: FontWeight.w400,
-          ),
-        ),
+        const Text('Keeper', style: sessionPanelSubtitleStyle),
       ],
     );
   }
@@ -1197,7 +1143,7 @@ class _RecipientDropdownOverlay extends StatelessWidget {
         return PositionedDirectional(
           top: 10,
           start: _recipientMenuLeading,
-          end: _headerHorizontalPadding,
+          end: sessionPanelHorizontalPadding,
           child: IgnorePointer(
             ignoring: !interactive || t < 0.5,
             child: Opacity(

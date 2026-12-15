@@ -8,11 +8,9 @@ void main() {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final controller = container.read(sessionPresentationProvider.notifier);
-    for (final panel in [
-      SessionPanel.chat,
-      SessionPanel.prompts,
-      SessionPanel.admission,
-    ]) {
+    for (final panel in SessionPanel.values.where(
+      (panel) => panel != SessionPanel.none,
+    )) {
       controller.openPanel(panel);
       final selected = container.read(sessionPresentationProvider);
       controller.openPanel(panel);

@@ -1,157 +1,127 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
-import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
+import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
-import 'package:totem_core/shared/widgets/responsive_modal.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
-import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
-import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-Future<void> showBannedParticipantsModal(
-  BuildContext context,
-  SessionController session,
-  SessionRoomState state,
-) {
-  return showResponsiveModal<void>(
-    context: sessionNavigatorContext(context),
-    useRootNavigator: false,
-    showDragHandle: false,
-    bottomSheetBackgroundColor: AppTheme.cream,
-    dialogBackgroundColor: AppTheme.cream,
-    bottomSheetBuilder: (context) =>
-        BannedParticipants(session: session, state: state),
-    largeScreenBuilder: (context) => SizedBox(
-      width: 400,
-      child: BannedParticipants(session: session, state: state),
-    ),
-  );
+const sessionBannedParticipantsRouteName = 'session-banned-participants';
+
+/// Opens Banned Participants in the room's side panel.
+void showBannedParticipantsModal(BuildContext context) =>
+    openSessionPanel(context, SessionPanel.banned);
+
+/// Presents Banned Participants where the side panel does not dock.
+Future<void> presentBannedParticipants(BuildContext context) =>
+    showSessionPanelOverlay(
+      context,
+      routeName: sessionBannedParticipantsRouteName,
+      builder: (sheet) => BannedParticipantsPanel(sheet: sheet),
+    );
+
+/// Banned Participants for the live session's keeper.
+class BannedParticipantsPanel extends ConsumerWidget {
+  const BannedParticipantsPanel({this.sheet = false, super.key});
+
+  final bool sheet;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final banned = ref.watch(
+      currentSessionStateProvider.select(
+        (state) =>
+            state?.roomState.bannedParticipantsOrDefault ?? const <String>[],
+      ),
+    );
+    return BannedParticipants(
+      participants: banned,
+      sheet: sheet,
+      onUnban: (slug) async {
+        final session = ref.read(currentSessionProvider);
+        if (session == null) throw StateError('No active session');
+        await session.keeper.unbanParticipant(slug);
+      },
+      onClose: () => closeSessionPanel(context, ref, SessionPanel.banned),
+    );
+  }
 }
 
-class BannedParticipants extends ConsumerStatefulWidget {
+/// Lists banned participants and lets the keeper unban them.
+class BannedParticipants extends StatefulWidget {
   const BannedParticipants({
-    required this.session,
-    required this.state,
+    required this.participants,
+    required this.onUnban,
+    required this.onClose,
+    this.sheet = false,
     super.key,
   });
 
-  final SessionController session;
-  final SessionRoomState state;
+  /// Slugs of the banned participants.
+  final List<String> participants;
+  final Future<void> Function(String slug) onUnban;
+  final VoidCallback? onClose;
+  final bool sheet;
 
   @override
-  ConsumerState<BannedParticipants> createState() => _BannedParticipantsState();
+  State<BannedParticipants> createState() => _BannedParticipantsState();
 }
 
-class _BannedParticipantsState extends ConsumerState<BannedParticipants> {
+class _BannedParticipantsState extends State<BannedParticipants> {
+  /// Hidden right away; the room state catches up after the unban.
   final _unbannedSlugs = <String>{};
 
   @override
+  void didUpdateWidget(covariant BannedParticipants oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Forget slugs the room state has dropped, so someone banned again
+    // shows up.
+    _unbannedSlugs.retainAll(widget.participants);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bannedParticipants = widget
-        .state
-        .roomState
-        .bannedParticipantsOrDefault
+    final bannedParticipants = widget.participants
         .where((slug) => !_unbannedSlugs.contains(slug))
         .toList();
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const SheetDragHandle(),
-        Flexible(
-          child: CustomScrollView(
-            shrinkWrap: true,
-            slivers: [
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(
-                    start: 20,
-                    end: 20,
-                    bottom: 6,
-                  ),
-                  child: Stack(
-                    children: [
-                      Center(
-                        child: Text(
-                          'Banned Participants',
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: IconButton(
-                          key: const Key('close-banned-participants-modal'),
-                          icon: const TotemIcon(
-                            TotemIcons.x,
-                            size: 20,
-                            color: Colors.black,
-                          ),
-                          onPressed: () => Navigator.of(context).pop(),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(
-                    start: 20,
-                    end: 20,
-                    bottom: 20,
-                  ),
-                  child: Text(
-                    bannedParticipants.isEmpty
-                        ? 'No participants have been banned'
-                        : 'Tap Unban to allow a participant to rejoin',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.black,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-              if (bannedParticipants.isNotEmpty)
-                SliverPadding(
-                  padding: const EdgeInsetsDirectional.symmetric(
-                    horizontal: 20,
-                  ),
-                  sliver: SliverList.builder(
-                    itemCount: bannedParticipants.length,
-                    itemBuilder: (context, index) {
-                      final participantSlug = bannedParticipants[index];
-                      return _BannedParticipantItem(
-                        key: ValueKey(participantSlug),
-                        participantSlug: participantSlug,
-                        session: widget.session,
-                        onUnbanned: () {
-                          if (!mounted) return;
-                          setState(() {
-                            _unbannedSlugs.add(participantSlug);
-                          });
-                        },
-                      );
-                    },
-                  ),
-                ),
-              const SliverSafeArea(
-                top: false,
-                bottom: true,
-                sliver: SliverToBoxAdapter(),
-              ),
-            ],
-          ),
-        ),
-      ],
+    return SessionPanelScaffold(
+      title: 'Banned Participants',
+      subtitle: bannedParticipants.isEmpty
+          ? null
+          : 'Tap Unban to allow a participant to rejoin',
+      closeKey: const Key('close-banned-participants-modal'),
+      closeLabel: 'Close banned participants',
+      onClose: widget.onClose,
+      sheet: widget.sheet,
+      body: bannedParticipants.isEmpty
+          ? const SingleChildScrollView(
+              padding: sessionPanelBodyPadding,
+              child: SessionPanelMessage('No participants have been banned'),
+            )
+          : ListView.builder(
+              shrinkWrap: widget.sheet,
+              padding: sessionPanelBodyPadding,
+              itemCount: bannedParticipants.length,
+              itemBuilder: (context, index) {
+                final participantSlug = bannedParticipants[index];
+                return _BannedParticipantItem(
+                  key: ValueKey(participantSlug),
+                  participantSlug: participantSlug,
+                  onUnban: widget.onUnban,
+                  onUnbanned: () {
+                    // The room state may have dropped the slug before the
+                    // unban returned; hiding it then would hide a later ban.
+                    if (!mounted ||
+                        !widget.participants.contains(participantSlug)) {
+                      return;
+                    }
+                    setState(() => _unbannedSlugs.add(participantSlug));
+                  },
+                );
+              },
+            ),
     );
   }
 }
@@ -159,13 +129,13 @@ class _BannedParticipantsState extends ConsumerState<BannedParticipants> {
 class _BannedParticipantItem extends ConsumerStatefulWidget {
   const _BannedParticipantItem({
     required this.participantSlug,
-    required this.session,
+    required this.onUnban,
     required this.onUnbanned,
     super.key,
   });
 
   final String participantSlug;
-  final SessionController session;
+  final Future<void> Function(String slug) onUnban;
   final VoidCallback onUnbanned;
 
   @override
@@ -181,7 +151,7 @@ class _BannedParticipantItemState
     if (_loading) return;
     setState(() => _loading = true);
     try {
-      await widget.session.keeper.unbanParticipant(widget.participantSlug);
+      await widget.onUnban(widget.participantSlug);
       if (!mounted) return;
       widget.onUnbanned();
     } catch (error) {
@@ -198,87 +168,26 @@ class _BannedParticipantItemState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final user = ref.watch(userProfileProvider(widget.participantSlug));
+    final name = user.value?.name.value;
 
-    return Container(
-      margin: const EdgeInsetsDirectional.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.primaryFixedDim,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: ListTile(
-        leading: SizedBox(
-          width: 32,
-          height: 32,
-          child: AnimatedSwitcher(
-            duration: kThemeChangeDuration,
-            child: UserAvatar.slug(
-              widget.participantSlug,
-              borderRadius: BorderRadius.circular(20),
-              borderWidth: 0,
-              loading: const SizedBox.shrink(),
-              error: const CircleAvatar(
-                backgroundColor: Colors.grey,
-                child: TotemIcon(
-                  TotemIcons.person,
-                  size: 20,
-                  color: Colors.white,
+    return SessionPanelParticipantTile(
+      avatar: SessionPanelAvatar(slug: widget.participantSlug),
+      name: name ?? widget.participantSlug,
+      trailing: SizedBox(
+        width: 88,
+        child: _loading
+            ? const Center(
+                child: SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator.adaptive(strokeWidth: 2),
                 ),
+              )
+            : OutlinedButton(
+                style: SessionButtonStyle.outlined(compact: true),
+                onPressed: () => _onUnban(name),
+                child: const Text('Unban'),
               ),
-            ),
-          ),
-        ),
-        title: user.when(
-          data: (userData) => Text(
-            userData.name.value ?? widget.participantSlug,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onPrimary,
-            ),
-          ),
-          error: (error, stackTrace) => Text(
-            widget.participantSlug,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onPrimary,
-            ),
-          ),
-          loading: () => Text(
-            widget.participantSlug,
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onPrimary,
-            ),
-          ),
-        ),
-        trailing: SizedBox(
-          width: 100,
-          child: _loading
-              ? const Center(
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
-                  ),
-                )
-              : Padding(
-                  padding: const EdgeInsetsDirectional.symmetric(vertical: 8),
-                  child: OutlinedButton(
-                    style: SessionButtonStyle.outlined(
-                      compact: true,
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white),
-                    ),
-                    onPressed: () {
-                      final name = user.value?.name.value;
-                      _onUnban(name);
-                    },
-                    child: const Text('Unban'),
-                  ),
-                ),
-        ),
-        contentPadding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
       ),
     );
   }

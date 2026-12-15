@@ -3,16 +3,19 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_roster.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
+import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
 import '../controllers/core/session_controller_mock.dart';
@@ -92,10 +95,12 @@ Future<void> _pumpReorderWidget(
   _ReorderTestHarness harness, {
   required Widget child,
   Set<String>? admittedIdentities,
+  List<Override> extraOverrides = const <Override>[],
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        ...extraOverrides,
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
         keeperAdmissionRosterProvider('test-session', 'keeper-1').overrideWith(
@@ -113,6 +118,29 @@ Future<void> _pumpReorderWidget(
   );
   await tester.pump();
 }
+
+/// Mounts the panel as the room's selected Reorder Participants panel.
+Future<ProviderContainer> _pumpOpenReorderPanel(
+  WidgetTester tester,
+  _ReorderTestHarness harness,
+) async {
+  await _pumpReorderWidget(
+    tester,
+    harness,
+    child: const MaterialApp(home: Scaffold(body: ParticipantReorderWidget())),
+  );
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(ParticipantReorderWidget)),
+    listen: false,
+  );
+  container
+      .read(sessionPresentationProvider.notifier)
+      .openPanel(SessionPanel.reorder);
+  return container;
+}
+
+SessionPanel _selectedPanel(ProviderContainer container) =>
+    container.read(sessionPresentationProvider).panel;
 
 void main() {
   setUpAll(() {
@@ -152,7 +180,7 @@ void main() {
       tester.widgetList(find.text('Reorder Participants')),
     ).length.equals(1);
 
-    final handle = find.byType(ReorderableDragStartListener).at(2);
+    final handle = find.bySemanticsLabel('Drag to reorder User 3');
     final gesture = await tester.startGesture(tester.getCenter(handle));
     await tester.pump(const Duration(milliseconds: 120));
     await gesture.moveBy(const Offset(0, -120));
@@ -174,6 +202,43 @@ void main() {
     check(
       captured,
     ).not((it) => it.equals(['keeper-1', 'user-1', 'user-2', 'user-3']));
+  });
+
+  testWidgets('without session state shows the empty panel and closes', (
+    tester,
+  ) async {
+    final session = MockSessionController();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentSessionProvider.overrideWith((ref) => session),
+          currentSessionStateProvider.overrideWith((ref) => null),
+          admittedSessionParticipantIdentitiesProvider.overrideWithValue(
+            <String>{},
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: ParticipantReorderWidget()),
+        ),
+      ),
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ParticipantReorderWidget)),
+      listen: false,
+    );
+    container
+        .read(sessionPresentationProvider.notifier)
+        .openPanel(SessionPanel.reorder);
+    await tester.pump();
+
+    check(find.text('Reorder Participants').evaluate()).length.equals(1);
+    check(find.text('No participants to reorder').evaluate()).length.equals(1);
+
+    await tester.tap(find.byTooltip('Close reorder participants'));
+    await tester.pump();
+    check(_selectedPanel(container)).equals(SessionPanel.none);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets('updates the order as participants are admitted while open', (
@@ -425,6 +490,47 @@ void main() {
     check(keeperTop).isLessThan(firstParticipantTop);
   });
 
+  testWidgets('shows room display names when profiles cannot be loaded', (
+    tester,
+  ) async {
+    const roomState = RoomState(
+      sessionSlug: 'test-session',
+      version: 1,
+      status: RoomStatus.waitingRoom,
+      turnState: TurnState.idle,
+      statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
+      talkingOrder: ['keeper-1', 'user-1', 'user-2'],
+      keeper: 'keeper-1',
+      roundNumber: 1,
+    );
+    final harness = _createHarness(
+      participantIds: ['keeper-1', 'user-1', 'user-2'],
+      roomState: roomState,
+      speakingNow: 'keeper-1',
+    );
+
+    await _pumpReorderWidget(
+      tester,
+      harness,
+      extraOverrides: [
+        userProfileProvider.overrideWith(
+          (ref, slug) => Future.error(StateError('No profile for $slug')),
+        ),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(body: ParticipantReorderWidget()),
+      ),
+    );
+    await tester.pump();
+
+    for (final name in ['Keeper', 'User 1', 'User 2']) {
+      check(tester.widgetList(find.text(name))).length.equals(1);
+    }
+    for (final identity in ['keeper-1', 'user-1', 'user-2']) {
+      check(tester.widgetList(find.text(identity))).isEmpty();
+    }
+  });
+
   testWidgets('save shows loading until reorder completes', (tester) async {
     const roomState = RoomState(
       sessionSlug: 'test-session',
@@ -485,42 +591,9 @@ void main() {
       reorderHandler: (order) => reorderCompleter.future,
     );
 
-    await tester.binding.setSurfaceSize(const Size(900, 1000));
-    addTearDown(() async {
-      await tester.binding.setSurfaceSize(null);
-    });
+    when(harness.session.isCurrentUserKeeper).thenReturn(true);
 
-    await _pumpReorderWidget(
-      tester,
-      harness,
-      child: MaterialApp(
-        home: Navigator(
-          onGenerateRoute: (settings) {
-            return MaterialPageRoute<void>(
-              builder: (routeContext) {
-                return Scaffold(
-                  body: Builder(
-                    builder: (context) {
-                      return Center(
-                        child: ElevatedButton(
-                          onPressed: () {
-                            showParticipantReorderModals(context);
-                          },
-                          child: const Text('Open reorder modal'),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Open reorder modal'));
-    await tester.pumpAndSettle();
+    final container = await _pumpOpenReorderPanel(tester, harness);
 
     check(
       tester.widgetList(find.text('Reorder Participants')),
@@ -531,12 +604,20 @@ void main() {
 
     check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
+    check(_selectedPanel(container)).equals(SessionPanel.reorder);
+
+    // Escape and back can't close the panel while the save is in flight.
+    final ref =
+        tester.element(find.byType(ParticipantReorderWidget)) as WidgetRef;
+    check(closeDockedSessionPanel(ref)).isTrue();
+    await tester.pump();
+    check(_selectedPanel(container)).equals(SessionPanel.reorder);
+    check(find.text('Reorder Participants').evaluate()).length.equals(1);
+
     reorderCompleter.complete();
     await tester.pumpAndSettle();
 
-    check(
-      tester.widgetList(find.text('Reorder Participants')),
-    ).length.equals(0);
+    check(_selectedPanel(container)).equals(SessionPanel.none);
     verify(() => harness.keeper.reorder(any())).called(1);
   });
 
@@ -558,42 +639,7 @@ void main() {
       speakingNow: 'keeper-1',
     );
 
-    await tester.binding.setSurfaceSize(const Size(900, 1000));
-    addTearDown(() async {
-      await tester.binding.setSurfaceSize(null);
-    });
-
-    await _pumpReorderWidget(
-      tester,
-      harness,
-      child: MaterialApp(
-        home: Navigator(
-          onGenerateRoute: (settings) {
-            return MaterialPageRoute<void>(
-              builder: (routeContext) {
-                return Scaffold(
-                  body: Builder(
-                    builder: (context) {
-                      return Center(
-                        child: ElevatedButton(
-                          onPressed: () {
-                            showParticipantReorderModals(context);
-                          },
-                          child: const Text('Open reorder modal'),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Open reorder modal'));
-    await tester.pumpAndSettle();
+    final container = await _pumpOpenReorderPanel(tester, harness);
 
     check(
       tester.widgetList(find.text('Reorder Participants')),
@@ -602,9 +648,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    check(
-      tester.widgetList(find.text('Reorder Participants')),
-    ).length.equals(0);
+    check(_selectedPanel(container)).equals(SessionPanel.none);
     verifyNever(() => harness.keeper.reorder(any()));
   });
 
@@ -631,42 +675,7 @@ void main() {
       },
     );
 
-    await tester.binding.setSurfaceSize(const Size(900, 1000));
-    addTearDown(() async {
-      await tester.binding.setSurfaceSize(null);
-    });
-
-    await _pumpReorderWidget(
-      tester,
-      harness,
-      child: MaterialApp(
-        home: Navigator(
-          onGenerateRoute: (settings) {
-            return MaterialPageRoute<void>(
-              builder: (routeContext) {
-                return Scaffold(
-                  body: Builder(
-                    builder: (context) {
-                      return Center(
-                        child: ElevatedButton(
-                          onPressed: () {
-                            showParticipantReorderModals(context);
-                          },
-                          child: const Text('Open reorder modal'),
-                        ),
-                      );
-                    },
-                  ),
-                );
-              },
-            );
-          },
-        ),
-      ),
-    );
-
-    await tester.tap(find.text('Open reorder modal'));
-    await tester.pumpAndSettle();
+    final container = await _pumpOpenReorderPanel(tester, harness);
 
     check(
       tester.widgetList(find.text('Reorder Participants')),
@@ -690,9 +699,7 @@ void main() {
     check(
       tester.widgetList(find.text('Error Reordering Participants')),
     ).length.equals(0);
-    check(
-      tester.widgetList(find.text('Reorder Participants')),
-    ).length.equals(1);
+    check(_selectedPanel(container)).equals(SessionPanel.reorder);
     verify(() => harness.keeper.reorder(any())).called(1);
   });
 }

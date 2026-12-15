@@ -238,12 +238,8 @@ class MoreOptions extends ConsumerWidget {
                     '${declinedParticipantsCount > 0 ? ' ($declinedParticipantsCount)' : ''}',
                 icon: TotemIcons.removePerson,
                 onTap: () {
-                  final navigator = Navigator.of(context)..pop();
-                  showDeclinedParticipantsModal(
-                    navigator.context,
-                    sessionSlug: session.slug,
-                    keeperIdentity: state.roomState.keeper,
-                  );
+                  Navigator.of(context).pop();
+                  showDeclinedParticipantsModal(context);
                 },
               ),
               MoreOptionsTile<void>(
@@ -253,14 +249,7 @@ class MoreOptions extends ConsumerWidget {
                 icon: TotemIcons.removePerson,
                 onTap: () {
                   Navigator.of(context).pop();
-                  final sessionState = ref.read(currentSessionStateProvider);
-                  if (sessionState != null) {
-                    showBannedParticipantsModal(
-                      context,
-                      currentSession,
-                      sessionState,
-                    );
-                  }
+                  showBannedParticipantsModal(context);
                 },
               ),
               if (state.roomState.status == mobile_api.RoomStatus.active)
