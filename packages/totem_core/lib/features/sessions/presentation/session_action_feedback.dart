@@ -12,6 +12,8 @@ import 'package:totem_core/shared/widgets/notifications.dart';
 part 'session_action_feedback.g.dart';
 
 /// Manual in-session actions whose failures are reported at room level.
+enum SessionActionNotice { error, success, info }
+
 enum SessionAction {
   passTotem,
   acceptTotem,
@@ -24,6 +26,7 @@ enum SessionAction {
   removeParticipant,
   banParticipant,
   setPrompt,
+  sendTimeReminder,
 }
 
 typedef SessionActionErrorCopy = ({String title, String message});
@@ -120,6 +123,10 @@ SessionActionErrorCopy? sessionActionErrorCopy(
       title: "Couldn't update the prompt",
       message: 'Please try again.',
     ),
+    SessionAction.sendTimeReminder => (
+      title: "Couldn't send the time reminder",
+      message: _checkConnection,
+    ),
   };
 }
 
@@ -141,13 +148,18 @@ class SessionActionReport {
     required this.subject,
     required this.kind,
     required this.copy,
+    this.notice = SessionActionNotice.error,
   });
   final SessionAction action;
   final String? subject;
-  final SessionCommandFailureKind kind;
+  final SessionCommandFailureKind? kind;
   final SessionActionErrorCopy copy;
+  final SessionActionNotice notice;
 
-  /// Repeated failures of one action on one subject replace each other.
+  bool get isSuccess => notice == SessionActionNotice.success;
+
+  /// Repeated notices of one action on one subject replace each other,
+  /// including a success that follows a failure.
   Object get dedupeKey => ('sessionAction', action, subject);
 }
 
@@ -233,6 +245,56 @@ class SessionActionFeedback extends _$SessionActionFeedback {
       copy: copy,
     );
   }
+
+  /// Present [copy] for [action] without going through [SessionCommandFailure].
+  ///
+  /// Used when a failure is already classified, such as a chat send outcome.
+  void reportCopy(
+    SessionAction action,
+    SessionActionErrorCopy copy, {
+    String? subject,
+    SessionCommandFailureKind kind = SessionCommandFailureKind.network,
+  }) {
+    state = SessionActionReport(
+      action: action,
+      subject: subject,
+      kind: kind,
+      copy: copy,
+    );
+  }
+
+  /// Present a short success or info notice on the room notification queue.
+  void reportSuccess({
+    required String title,
+    required String message,
+    SessionAction action = SessionAction.sendTimeReminder,
+    String? subject,
+  }) {
+    state = SessionActionReport(
+      action: action,
+      subject: subject,
+      kind: null,
+      copy: (title: title, message: message),
+      notice: SessionActionNotice.success,
+    );
+  }
+
+  /// Present a short non-error notice that is not a completed action, such as
+  /// a time reminder that was not sent because the turn had already passed.
+  void reportInfo({
+    required String title,
+    required String message,
+    SessionAction action = SessionAction.sendTimeReminder,
+    String? subject,
+  }) {
+    state = SessionActionReport(
+      action: action,
+      subject: subject,
+      kind: null,
+      copy: (title: title, message: message),
+      notice: SessionActionNotice.info,
+    );
+  }
 }
 
 /// Shows [SessionActionFeedback] reports as room banners.
@@ -249,13 +311,25 @@ class SessionActionFeedbackEffects extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen(sessionActionFeedbackProvider, (_, report) {
       if (report == null || !context.mounted) return;
-      notifications.showError(
-        context,
-        icon: TotemIcons.errorOutlined,
-        title: report.copy.title,
-        message: report.copy.message,
-        urgentLatestWinsCategory: report.dedupeKey,
-      );
+      if (report.notice == SessionActionNotice.error) {
+        notifications.showError(
+          context,
+          icon: TotemIcons.errorOutlined,
+          title: report.copy.title,
+          message: report.copy.message,
+          urgentLatestWinsCategory: report.dedupeKey,
+        );
+      } else {
+        notifications.showTimed(
+          context,
+          icon: report.notice == SessionActionNotice.success
+              ? TotemIcons.checkmark
+              : TotemIcons.info,
+          title: report.copy.title,
+          message: report.copy.message,
+          urgentLatestWinsCategory: report.dedupeKey,
+        );
+      }
     });
     return child;
   }
