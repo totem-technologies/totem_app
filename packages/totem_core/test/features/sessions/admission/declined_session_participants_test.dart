@@ -4,47 +4,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
-
-class _FakePreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-  final writes = <(String key, String value)>[];
-  int failedReads = 0;
-  Completer<bool>? nextWrite;
-  Completer<void>? writeStarted;
-
-  @override
-  String? getString(String key) {
-    if (failedReads > 0) {
-      failedReads--;
-      throw StateError('unavailable');
-    }
-    return values[key];
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    writes.add((key, value));
-    if (writeStarted case final started? when !started.isCompleted) {
-      started.complete();
-    }
-    final pending = nextWrite;
-    nextWrite = null;
-    if (pending == null) {
-      values[key] = value;
-      return true;
-    }
-
-    final succeeded = await pending.future;
-    if (succeeded) values[key] = value;
-    return succeeded;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    values.remove(key);
-    return true;
-  }
-}
+import '../session_test_mocks.dart';
 
 ProviderContainer _container(
   SessionAdmissionPreferences preferences, {
@@ -64,7 +24,7 @@ void main() {
   test(
     'persists immutable declines per session and keeper across reloads',
     () async {
-      final preferences = _FakePreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final first = _container(preferences);
       final provider = declinedSessionParticipantsProvider(
         'session-a',
@@ -102,7 +62,7 @@ void main() {
     'serializes concurrent updates before publishing the durable result',
     () async {
       final firstWriteGate = Completer<bool>();
-      final preferences = _FakePreferences()
+      final preferences = FakeSessionAdmissionPreferences()
         ..nextWrite = firstWriteGate
         ..writeStarted = Completer<void>();
       final container = _container(preferences);
@@ -144,7 +104,7 @@ void main() {
 
   test('waits for initialization before applying an early update', () async {
     final preferencesReady = Completer<void>();
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = _container(
       preferences,
       preferencesReady: preferencesReady.future,
@@ -164,7 +124,7 @@ void main() {
   });
 
   test('surfaces an initialization failure and recovers on retry', () async {
-    final preferences = _FakePreferences()..failedReads = 1;
+    final preferences = FakeSessionAdmissionPreferences()..failedReads = 1;
     final container = _container(preferences);
     addTearDown(container.dispose);
     final provider = declinedSessionParticipantsProvider(
@@ -182,7 +142,7 @@ void main() {
   test(
     'rejects invalid identities and surfaces durable write failures',
     () async {
-      final preferences = _FakePreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final container = _container(preferences);
       addTearDown(container.dispose);
       final provider = declinedSessionParticipantsProvider(

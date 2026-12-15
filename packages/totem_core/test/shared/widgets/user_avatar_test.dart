@@ -11,7 +11,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-import '../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
 const _profileImage = 'https://example.test/avatars/profile.jpg';
 

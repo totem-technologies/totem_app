@@ -11,12 +11,12 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart'
     as session_state;
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 
 import '../../../setup.dart';
-import '../controllers/core/session_controller_mock.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_mocks.dart';
 
@@ -71,12 +71,14 @@ void main() {
     (tester) async {
       final session = MockSessionController();
       final keeper = MockSessionKeeperController();
-      when(() => session.keeper).thenReturn(keeper);
 
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             currentSessionProvider.overrideWithValue(session),
+            sessionKeeperControllerProvider(
+              session,
+            ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
             currentSessionStateProvider.overrideWithValue(_sessionState()),
             sessionPromptsControllerProvider('test-session').overrideWithValue(
               const SessionPromptsState(failure: SessionPromptsFailure.network),
@@ -160,7 +162,6 @@ void main() {
       final session = MockSessionController();
       final keeper = MockSessionKeeperController();
       final completion = Completer<void>();
-      when(() => session.keeper).thenReturn(keeper);
       when(
         () => keeper.setPrompt(
           customPrompt: null,
@@ -173,6 +174,9 @@ void main() {
         ProviderScope(
           overrides: [
             currentSessionProvider.overrideWithValue(session),
+            sessionKeeperControllerProvider(
+              session,
+            ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
             currentSessionStateProvider.overrideWithValue(_sessionState()),
             sessionPromptsControllerProvider('test-session').overrideWithValue(
               const SessionPromptsState(
@@ -232,7 +236,6 @@ void main() {
     (tester) async {
       final session = MockSessionController();
       final keeper = MockSessionKeeperController();
-      when(() => session.keeper).thenReturn(keeper);
       when(
         () => keeper.setPrompt(
           customPrompt: null,
@@ -245,6 +248,9 @@ void main() {
         ProviderScope(
           overrides: [
             currentSessionProvider.overrideWithValue(session),
+            sessionKeeperControllerProvider(
+              session,
+            ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
             currentSessionStateProvider.overrideWithValue(_sessionState()),
             sessionPromptsControllerProvider('test-session').overrideWithValue(
               const SessionPromptsState(

@@ -14,12 +14,8 @@ import 'package:totem_core/shared/totem_icons.dart';
 
 import '../livekit_mocks.dart';
 
-class _MockParticipant extends Mock implements RemoteParticipant {}
-
-class _MockRemoteAudioTrack extends Mock implements RemoteAudioTrack {}
-
 void main() {
-  late _MockParticipant participant;
+  late MockRemoteParticipant participant;
   late StreamController<void> changes;
 
   setUpAll(() {
@@ -32,7 +28,7 @@ void main() {
   });
 
   setUp(() {
-    participant = _MockParticipant();
+    participant = MockRemoteParticipant();
     changes = StreamController<void>.broadcast(sync: true);
     when(() => participant.hasAudio).thenReturn(true);
     when(() => participant.isMuted).thenReturn(false);
@@ -82,7 +78,7 @@ void main() {
     tester,
   ) async {
     final publication = MockRemoteTrackPublication<RemoteTrack>();
-    final track = _MockRemoteAudioTrack();
+    final track = MockRemoteAudioTrack();
     when(() => publication.muted).thenReturn(false);
     when(() => track.muted).thenReturn(false);
     when(() => publication.track).thenReturn(track);

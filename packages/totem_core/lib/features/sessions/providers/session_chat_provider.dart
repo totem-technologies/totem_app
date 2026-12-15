@@ -10,7 +10,8 @@ List<SessionChatMessage> sessionChatMessages(
   SessionController session,
 ) {
   final listener = ref.invalidateSelf;
-  final chat = session.chat..addListener(listener);
+  final chat = ref.watch(sessionRuntimeProvider(session)).chat!
+    ..addListener(listener);
   ref.onDispose(() => chat.removeListener(listener));
   return chat.messages;
 }

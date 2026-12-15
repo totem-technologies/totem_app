@@ -14,6 +14,34 @@ import 'package:mocktail/mocktail.dart';
 
 class MockRoom extends Mock implements Room {}
 
+class FakeRoomEvents implements EventsListener<RoomEvent> {
+  final handlers = <Type, List<FutureOr<void> Function(Object?)>>{};
+
+  @override
+  CancelListenFunc on<E>(
+    FutureOr<void> Function(E event) handler, {
+    bool Function(E)? filter,
+  }) {
+    handlers.putIfAbsent(E, () => []).add((event) {
+      final typed = event as E;
+      if (filter == null || filter(typed)) return handler(typed);
+    });
+    return () async {};
+  }
+
+  Future<void> trigger<E>(E event) async {
+    for (final handler in handlers[E] ?? <FutureOr<void> Function(Object?)>[]) {
+      await handler(event);
+    }
+  }
+
+  @override
+  Future<bool> dispose() async => true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class MockMediaStream extends Mock implements webrtc.MediaStream {
   @override
   String get id => 'mock-stream-id';
@@ -153,7 +181,10 @@ class FakeEngine extends Fake implements Engine {
 }
 
 class MockRemoteParticipant extends Mock implements RemoteParticipant {
-  MockRemoteParticipant(this.id, this.name);
+  MockRemoteParticipant([
+    this.id = 'remote-participant',
+    this.name = 'Remote Participant',
+  ]);
 
   final String id;
   @override
@@ -164,15 +195,6 @@ class MockRemoteParticipant extends Mock implements RemoteParticipant {
 
   @override
   String get sid => id;
-
-  @override
-  bool get hasAudio => true;
-
-  @override
-  bool get hasVideo => false;
-
-  @override
-  bool get isMuted => false;
 
   @override
   List<RemoteTrackPublication<RemoteVideoTrack>> get videoTrackPublications =>
@@ -195,6 +217,8 @@ class MockMediaStreamTrack extends Mock implements webrtc.MediaStreamTrack {
 
 class MockRemoteTrackPublication<T extends RemoteTrack> extends Mock
     implements RemoteTrackPublication<T> {}
+
+class MockRemoteAudioTrack extends Mock implements RemoteAudioTrack {}
 
 class MockLocalAudioTrackPublication extends Mock
     implements LocalTrackPublication<LocalAudioTrack> {}

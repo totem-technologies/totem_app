@@ -4,17 +4,16 @@ import 'package:livekit_client/livekit_client.dart'
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
+
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
-import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
-import 'package:totem_core/features/sessions/media/local_media.dart';
-import 'package:totem_core/features/sessions/media/room_media.dart';
+
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
-import 'package:totem_core/features/sessions/services/session_commands.dart';
+
 import 'package:totem_core/features/sessions/services/session_moderation_service.dart';
-import 'package:totem_core/features/sessions/services/session_reaction_buffer.dart';
+
 import 'package:totem_core/features/sessions/services/session_reactions_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
@@ -22,6 +21,7 @@ import '../../media/fake_local_media.dart';
 import '../../media/fake_room_media.dart';
 import '../../media/test_participants.dart';
 import '../../media/test_room_transport.dart';
+import '../../transport/fake_session_transport.dart';
 import '../features/session_device_controller_mock.dart';
 
 const testSessionOptions = SessionOptions(
@@ -33,21 +33,51 @@ const testSessionOptions = SessionOptions(
   cameraOptions: SessionController.defaultCameraCaptureOptions,
 );
 
-class MockSessionController extends Mock implements SessionController {
-  @override
-  final SessionAdmissionService admission = FakeAdmissionService();
-  FakeLocalMedia mockLocalMedia = FakeLocalMedia();
-  FakeRoomMedia mockRoomMedia = FakeRoomMedia();
+class _FixtureTransportFactory implements SessionTransportFactory {
+  _FixtureTransportFactory(this.localMedia, this.roomMedia);
 
   @override
-  bool shouldEnableMicrophone() => options.microphoneEnabled;
+  final FakeLocalMedia localMedia;
+  @override
+  final FakeRoomMedia roomMedia;
 
   @override
-  LocalMedia get localMedia => mockLocalMedia;
-
-  @override
-  RoomMedia get roomMedia => mockRoomMedia;
+  FakeSessionTransport create() =>
+      FakeSessionTransport(localMedia: localMedia, roomMedia: roomMedia);
 }
+
+class MockSessionRuntime extends Mock implements SessionRuntime {}
+
+class MockSessionChatService extends Mock implements SessionChatService {
+  @override
+  bool canUnsend(SessionChatMessage message) => false;
+}
+
+class MockSessionReactionsService extends Mock
+    implements SessionReactionsService {}
+
+class MockSessionController extends Mock implements SessionController {
+  MockSessionController() {
+    registerSessionRuntime(this, _runtime);
+    when(
+      () => _runtime.factory,
+    ).thenReturn(_FixtureTransportFactory(_localMedia, _roomMedia));
+    when(shouldEnableMicrophone).thenReturn(true);
+  }
+
+  final _runtime = MockSessionRuntime();
+  final _localMedia = FakeLocalMedia();
+  final _roomMedia = FakeRoomMedia();
+}
+
+MockSessionRuntime sessionRuntimeMock(MockSessionController session) =>
+    session._runtime;
+
+FakeLocalMedia mockSessionLocalMedia(MockSessionController session) =>
+    session._localMedia;
+
+FakeRoomMedia mockSessionRoomMedia(MockSessionController session) =>
+    session._roomMedia;
 
 RoomState _createRoomState({RoomStatus status = RoomStatus.waitingRoom}) {
   return RoomState(
@@ -84,82 +114,7 @@ SessionRoomState _createSessionState({
   );
 }
 
-class FakeSessionController implements SessionController {
-  @override
-  SessionReactionBuffer? get reactionBuffer => null;
-  SessionChatService? _chat;
-  @override
-  SessionChatService get chat => _chat ??= (() {
-    final value = SessionChatService(
-      sessionSlug: state.roomState.sessionSlug,
-      transport: () => transport,
-      keeperIdentity: () => state.roomState.keeper,
-      isKeeper: isCurrentUserKeeper,
-      isChatOpen: () => state.roomState.status != RoomStatus.ended,
-    );
-    addTearDown(value.dispose);
-    return value;
-  })();
-  final receivedReactions = <(String, String)>[];
-  SessionReactionsService? _reactions;
-  @override
-  SessionReactionsService get reactions => _reactions ??= (() {
-    final value = SessionReactionsService(
-      transport: () => transport,
-      hasKeeper: () => state.hasKeeper,
-      emit: (identity, emoji) async {
-        receivedReactions.add((identity, emoji));
-        return true;
-      },
-      onError: (_, _) {},
-    );
-    addTearDown(value.dispose);
-    return value;
-  })();
-  SessionTransport? mockTransport;
-  Room? _bridgedRoom;
-  TestRoomTransport? _roomTransport;
-  @override
-  SessionTransport? get transport {
-    if (mockTransport != null) return mockTransport;
-    final room = mockRoom;
-    if (room == null) return null;
-    if (!identical(_bridgedRoom, room)) {
-      _bridgedRoom = room;
-      final value = TestRoomTransport(
-        room,
-        extraParticipants: () => state.participantsList,
-      );
-      _roomTransport = value;
-      addTearDown(value.dispose);
-    }
-    return _roomTransport;
-  }
-
-  SessionKeeperController? _keeper;
-  @override
-  SessionKeeperController get keeper => _keeper ??= _FakeKeeper(
-    SessionModerationService(
-      backend: _UnusedModerationBackend(),
-      state: () => state,
-      isKeeper: isCurrentUserKeeper,
-      transport: () => transport,
-      applyState: applyRoomState,
-      prepareRemoval: admission.prepareRemoval,
-      markRemoved: markParticipantRemoved,
-      leave: disconnectFromRoom,
-      onError: (_, _) {},
-      captureValidity: () =>
-          () => true,
-    ),
-  );
-  @override
-  SessionAttempt? activeAttempt;
-  @override
-  SessionAdmissionService admission = FakeAdmissionService();
-  List<SessionChatMessage> get addedChatMessages => chat.messages;
-  Set<String> mediaRecipients = {};
-
+class FakeSessionControllerFixture {
   SessionRoomState mockState = _createSessionState();
   SessionDeviceController mockDevices = FakeSessionDeviceController();
   bool disconnectFromRoomCalled = false;
@@ -168,61 +123,111 @@ class FakeSessionController implements SessionController {
   Room? mockRoom;
   FakeLocalMedia mockLocalMedia = FakeLocalMedia();
   FakeRoomMedia mockRoomMedia = FakeRoomMedia();
+  SessionTransport? mockTransport;
   bool mockShouldEnableMicrophone = true;
+  SessionAdmissionService admission = FakeAdmissionService();
+  Set<String> mediaRecipients = {};
+  final receivedReactions = <(String, String)>[];
+  late SessionChatService chat;
+  late SessionReactionsService reactions;
+
+  List<SessionChatMessage> get addedChatMessages => chat.messages;
+}
+
+class FakeSessionController implements SessionController {
+  FakeSessionController({FakeSessionControllerFixture? fixture})
+    : _fixture = fixture ?? FakeSessionControllerFixture() {
+    _runtime = MockSessionRuntime();
+    registerSessionRuntime(this, _runtime);
+    _fixture.chat = SessionChatService(
+      sessionSlug: _fixture.mockState.roomState.sessionSlug,
+      transport: () => _transport,
+      keeperIdentity: () => _fixture.mockState.roomState.keeper,
+      isKeeper: isCurrentUserKeeper,
+      isChatOpen: () => _fixture.mockState.roomState.status != RoomStatus.ended,
+    );
+    addTearDown(_fixture.chat.dispose);
+    _fixture.reactions = SessionReactionsService(
+      transport: () => _transport,
+      hasKeeper: () => _fixture.mockState.hasKeeper,
+      emit: (identity, emoji) async {
+        _fixture.receivedReactions.add((identity, emoji));
+        return true;
+      },
+      onError: (_, _) {},
+    );
+    addTearDown(_fixture.reactions.dispose);
+    when(() => _runtime.factory).thenReturn(
+      _FixtureTransportFactory(_fixture.mockLocalMedia, _fixture.mockRoomMedia),
+    );
+    when(() => _runtime.transport).thenAnswer((_) => _transport);
+    when(() => _runtime.legacyRoom).thenAnswer((_) => _fixture.mockRoom);
+    when(() => _runtime.chat).thenAnswer((_) => _fixture.chat);
+    when(() => _runtime.reactions).thenAnswer((_) => _fixture.reactions);
+    when(() => _runtime.admission).thenAnswer((_) => _fixture.admission);
+    when(() => _runtime.session).thenReturn(null);
+  }
+
+  final FakeSessionControllerFixture _fixture;
+  late final MockSessionRuntime _runtime;
+  Room? _bridgedRoom;
+  TestRoomTransport? _roomTransport;
+
+  SessionTransport? get _transport {
+    if (_fixture.mockTransport != null) return _fixture.mockTransport;
+    final room = _fixture.mockRoom;
+    if (room == null) return null;
+    if (!identical(_bridgedRoom, room)) {
+      _bridgedRoom = room;
+      final value = TestRoomTransport(
+        room,
+        extraParticipants: () => _fixture.mockState.participantsList,
+      );
+      _roomTransport = value;
+      addTearDown(value.dispose);
+    }
+    return _roomTransport;
+  }
 
   @override
   bool shouldEnableMicrophone() =>
-      mockOptions.microphoneEnabled && mockShouldEnableMicrophone;
+      _fixture.mockOptions.microphoneEnabled &&
+      _fixture.mockShouldEnableMicrophone;
 
   @override
-  SessionRoomState get state => mockState;
+  SessionOptions get options => _fixture.mockOptions;
+
+  @override
+  SessionRoomState get state => _fixture.mockState;
 
   @override
   void applyRoomState(RoomState roomState) {
-    mockState = SessionRoomState(
-      connection: mockState.connection,
-      participants: mockState.participants,
-
+    _fixture.mockState = SessionRoomState(
+      connection: _fixture.mockState.connection,
+      participants: _fixture.mockState.participants,
       turn: SessionTurnState(roomState: roomState),
     );
   }
 
   @override
-  SessionDeviceController get devices => mockDevices;
-
-  @override
-  Room? get room => mockRoom;
-
-  @override
-  LocalMedia get localMedia => mockLocalMedia;
-
-  @override
-  RoomMedia get roomMedia => mockRoomMedia;
-
-  @override
-  SessionOptions get options => mockOptions;
-
-  @override
   Future<void> disconnectFromRoom() async {
-    disconnectFromRoomCalled = true;
+    _fixture.disconnectFromRoomCalled = true;
   }
 
   @override
   void addSessionChatMessage(SessionChatMessage message) {
-    chat.add(message);
+    _fixture.chat.add(message);
   }
 
   @override
-  bool isCurrentUserKeeper() {
-    return isCurrentUserKeeperValue;
-  }
+  bool isCurrentUserKeeper() => _fixture.isCurrentUserKeeperValue;
 
   @override
   void markParticipantRemoved(RemoveReason reason) {}
 
   @override
   void updateAdmittedMediaRecipients(Set<String> identities) {
-    mediaRecipients = Set.of(identities);
+    _fixture.mediaRecipients = Set.of(identities);
   }
 
   @override
@@ -231,6 +236,12 @@ class FakeSessionController implements SessionController {
 
 class FakeAdmissionService extends Fake implements SessionAdmissionService {
   @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> disconnect() async {}
+
+  @override
   bool get approvalRequired => true;
 
   @override
@@ -238,6 +249,7 @@ class FakeAdmissionService extends Fake implements SessionAdmissionService {
 
   @override
   void setApprovalRequired(bool value) {}
+
   Future<void> Function(String)? onRevoke;
   @override
   bool get busy => false;
@@ -277,12 +289,3 @@ class FakeAdmissionService extends Fake implements SessionAdmissionService {
     await onRevoke!(identity);
   }
 }
-
-class _FakeKeeper extends Fake implements SessionKeeperController {
-  _FakeKeeper(this.moderation);
-  @override
-  final SessionModerationService moderation;
-}
-
-class _UnusedModerationBackend extends Fake
-    implements SessionModerationBackend {}

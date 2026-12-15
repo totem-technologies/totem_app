@@ -8,7 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pinput/pinput.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_app/navigation/app_router.dart';
@@ -23,6 +23,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
+import '../support/fake_mobile_auth_controller.dart';
 
 UserSchema _testUser({String? slug, String? name}) => UserSchema(
   slug: slug == null ? const Omittable.absent() : Omittable(slug),
@@ -33,34 +34,6 @@ UserSchema _testUser({String? slug, String? name}) => UserSchema(
   email: 'test@example.com',
   dateCreated: DateTime.utc(2024),
 );
-
-class _FakeMobileAuthController extends MobileAuthController {
-  _FakeMobileAuthController(this._currentState, this._authStateChangeSource);
-
-  AuthState _currentState;
-  final AuthStateChangeSource _authStateChangeSource;
-
-  @override
-  AuthState build() => _currentState;
-
-  void emit(AuthState nextState) {
-    _currentState = nextState;
-    state = nextState;
-    _authStateChangeSource.add(nextState);
-  }
-
-  @override
-  Future<void> requestPin(String email) async {}
-
-  @override
-  Future<void> verifyPin(String pin) async {
-    emit(
-      AuthState.authenticated(
-        user: _testUser(slug: 'user', name: 'Alex'),
-      ),
-    );
-  }
-}
 
 class _FakeSessionController extends SessionController {
   _FakeSessionController(this.leaveCompletion);
@@ -128,17 +101,25 @@ Future<GoRouter> _pumpRouter(
   WidgetTester tester, {
   required AuthState authState,
   required bool hasSeenWelcome,
-  void Function(_FakeMobileAuthController authController)? onAuthController,
+  void Function(FakeMobileAuthController authController)? onAuthController,
   void Function(AppTotemRouter router)? afterRouterCreation,
   List<Override> extraOverrides = const [],
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
 }) async {
   final authStateChangeSource = AuthStateChangeSource();
-  final authController = _FakeMobileAuthController(
-    authState,
-    authStateChangeSource,
-  );
+  late final FakeMobileAuthController authController;
+  authController =
+      FakeMobileAuthController(
+        initialState: authState,
+        authStateChangeSource: authStateChangeSource,
+      )..setVerifyPinHandler(
+        (_) async => authController.emit(
+          AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+        ),
+      );
   onAuthController?.call(authController);
   final routerOwner = AppTotemRouter();
   TotemRouter.instance = routerOwner;
@@ -216,7 +197,7 @@ void main() {
     testWidgets('holds protected destinations while auth is unresolved', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      FakeMobileAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.loading(),
@@ -423,7 +404,7 @@ void main() {
     testWidgets('completed onboarding honors its safe next destination', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      FakeMobileAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.authenticated(user: _testUser(slug: 'new-user')),
@@ -546,7 +527,7 @@ void main() {
   ) async {
     final leaveCompletion = Completer<void>();
     final activeSession = _FakeSessionController(leaveCompletion);
-    _FakeMobileAuthController? authController;
+    FakeMobileAuthController? authController;
     final router = await _pumpRouter(
       tester,
       authState: AuthState.authenticated(

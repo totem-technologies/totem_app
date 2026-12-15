@@ -16,27 +16,6 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
-final class _FakeUserProfileController extends UserProfileController {
-  _FakeUserProfileController(this.onUpdate);
-
-  final Future<void> Function({required String name, required String email})
-  onUpdate;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<void> updateUserProfile({
-    String? name,
-    String? email,
-    Object? profileImage,
-    Object? profileAvatarType,
-    String? avatarSeed,
-  }) {
-    return onUpdate(name: name ?? '', email: email ?? '');
-  }
-}
-
 void main() {
   final user = UserSchema(
     name: Omittable('Original name'),
@@ -48,7 +27,7 @@ void main() {
 
   Future<void> pumpScreen(
     WidgetTester tester, {
-    required _FakeUserProfileController profile,
+    required TestUserProfileController profile,
   }) async {
     final auth = TestMobileAuthController(
       initialState: AuthState.authenticated(user: user),
@@ -90,13 +69,17 @@ void main() {
     (tester) async {
       final update = Completer<void>();
       var calls = 0;
-      final profile = _FakeUserProfileController(({
-        required name,
-        required email,
-      }) {
-        calls++;
-        return update.future;
-      });
+      final profile = TestUserProfileController()
+        ..setUpdateUserProfileHandler(({
+          name,
+          email,
+          profileImage,
+          profileAvatarType,
+          avatarSeed,
+        }) {
+          calls++;
+          return update.future;
+        });
       await pumpScreen(tester, profile: profile);
 
       await tester.enterText(
@@ -128,15 +111,19 @@ void main() {
     tester,
   ) async {
     var calls = 0;
-    final profile = _FakeUserProfileController(({
-      required name,
-      required email,
-    }) {
-      calls++;
-      return calls > 1
-          ? Future<void>.value()
-          : Future<void>.error(StateError('save failed'));
-    });
+    final profile = TestUserProfileController()
+      ..setUpdateUserProfileHandler(({
+        name,
+        email,
+        profileImage,
+        profileAvatarType,
+        avatarSeed,
+      }) {
+        calls++;
+        return calls > 1
+            ? Future<void>.value()
+            : Future<void>.error(StateError('save failed'));
+      });
     await pumpScreen(tester, profile: profile);
 
     await tester.enterText(find.byType(mui.TextFormField).at(0), 'Retry name');

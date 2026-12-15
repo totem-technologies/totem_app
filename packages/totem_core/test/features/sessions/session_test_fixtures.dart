@@ -13,17 +13,33 @@ class TestAdmittedSessionParticipantIdentities
 }
 
 /// A minimal session used by speaking and listening turn screen tests.
-SessionDetailSchema testSession({DateTime? start}) {
+SessionDetailSchema testSession({
+  String slug = 'test-session',
+  String title = 'Test session',
+  String spaceSlug = 'test-space',
+  String spaceTitle = 'Test Space',
+  String? keeperSlug,
+  String? keeperName,
+  DateTime? start,
+  int duration = 60,
+  bool ended = false,
+}) {
   return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
+    slug: slug,
+    title: title,
     space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
+      slug: spaceSlug,
+      title: spaceTitle,
       imageLink: null,
       shortDescription: 'A test space.',
       content: '',
       author: PublicUserSchema(
+        slug: keeperSlug == null
+            ? const Omittable.absent()
+            : Omittable(keeperSlug),
+        name: keeperName == null
+            ? const Omittable.absent()
+            : Omittable(keeperName),
         profileAvatarType: ProfileAvatarTypeEnum.td,
         dateCreated: DateTime(2024),
       ),
@@ -35,14 +51,14 @@ SessionDetailSchema testSession({DateTime? start}) {
     ),
     content: '',
     seatsLeft: 10,
-    duration: 60,
+    duration: duration,
     start: start ?? DateTime(2024, 6, 1),
     attending: true,
     open: true,
     started: true,
     cancelled: false,
     joinable: true,
-    ended: false,
+    ended: ended,
     rsvpUrl: '',
     joinUrl: null,
     subscribeUrl: '',
@@ -52,6 +68,19 @@ SessionDetailSchema testSession({DateTime? start}) {
     meetingProvider: MeetingProviderEnum.livekit,
   );
 }
+
+SessionDetailSchema testSessionWithElapsed(
+  DateTime now, {
+  Duration elapsed = const Duration(minutes: 5),
+  int duration = 10,
+  String slug = 'test-session',
+  bool ended = false,
+}) => testSession(
+  slug: slug,
+  start: now.subtract(elapsed),
+  duration: duration,
+  ended: ended,
+);
 
 AuthState testAuthenticatedState({
   String slug = 'user-1',

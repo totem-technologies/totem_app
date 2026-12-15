@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
@@ -22,23 +24,20 @@ class MockSessionDeviceController extends Mock
     implements SessionDeviceController {
   final controlState = SessionDeviceControllerMockState();
   @override
-  int get microphoneIntentRevision => 0;
+  StreamSubscription<MediaKind> listenForDeviceNeedsAttention(
+    void Function(MediaKind) listener,
+  ) => controlState.deviceNeedsAttention.listen(listener);
 
   @override
-  Stream<MediaKind> get deviceNeedsAttention =>
-      controlState.deviceNeedsAttention;
-
-  @override
-  Stream<(MediaKind, TurnOnBlocker)> get turnOnBlocked =>
-      controlState.turnOnBlocked;
+  StreamSubscription<(MediaKind, TurnOnBlocker)> listenForTurnOnBlocked(
+    void Function((MediaKind, TurnOnBlocker)) listener,
+  ) => controlState.turnOnBlocked.listen(listener);
 
   @override
   MediaControl control(MediaKind kind) => _controlFor(this, kind);
 }
 
 class FakeSessionDeviceController implements SessionDeviceController {
-  @override
-  int get microphoneIntentRevision => 0;
   final controlState = SessionDeviceControllerMockState();
 
   @override
@@ -47,16 +46,7 @@ class FakeSessionDeviceController implements SessionDeviceController {
   }
 
   @override
-  bool get isMicrophoneEnabled => controlState.microphoneOn;
-
-  @override
   void flagNeedsAttention(MediaKind kind) => controlState.flagged.add(kind);
-
-  @override
-  String get selectedCameraDeviceId => 'camera-1';
-
-  @override
-  bool get isCameraEnabled => controlState.cameraEnabled;
 
   @override
   Future<TurnOnOutcome> turnOn(MediaKind kind) async {
@@ -80,10 +70,14 @@ class FakeSessionDeviceController implements SessionDeviceController {
   }
 
   @override
-  Stream<MediaKind> get deviceNeedsAttention => const Stream.empty();
+  StreamSubscription<MediaKind> listenForDeviceNeedsAttention(
+    void Function(MediaKind) listener,
+  ) => const Stream<MediaKind>.empty().listen(listener);
 
   @override
-  Stream<(MediaKind, TurnOnBlocker)> get turnOnBlocked => const Stream.empty();
+  StreamSubscription<(MediaKind, TurnOnBlocker)> listenForTurnOnBlocked(
+    void Function((MediaKind, TurnOnBlocker)) listener,
+  ) => const Stream<(MediaKind, TurnOnBlocker)>.empty().listen(listener);
 
   @override
   MediaControl control(MediaKind kind) => _controlFor(this, kind);

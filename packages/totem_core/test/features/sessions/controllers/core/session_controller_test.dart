@@ -24,9 +24,11 @@ import 'package:totem_core/features/sessions/media/session_transport_factory_pro
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../../setup.dart';
 import '../../livekit_mocks.dart';
+import '../../session_test_fixtures.dart';
+import '../../session_test_mocks.dart';
 import '../../transport/fake_session_transport.dart';
 
 class _ControllerSessionRepository extends SessionRepository {
@@ -42,65 +44,6 @@ class _ControllerSessionRepository extends SessionRepository {
   @override
   Future<RoomState> reconcileRoom(String slug) =>
       reconcile?.call() ?? Future.syncValue(fallback);
-}
-
-class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-
-  @override
-  String? getString(String key) => values[key];
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    values.remove(key);
-    return true;
-  }
-}
-
-SessionDetailSchema _createSessionEvent(String eventSlug) {
-  return SessionDetailSchema(
-    slug: eventSlug,
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2026, 1, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
 }
 
 ProviderContainer _createContainerWithEventOverride(
@@ -125,9 +68,9 @@ ProviderContainer _createContainerWithEventOverride(
         sessionAdmissionPreferencesProvider.overrideWith(
           (_) => admissionPreferences,
         ),
-      sessionProvider(
-        eventSlug,
-      ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+      sessionProvider(eventSlug).overrideWithValue(
+        AsyncData(testSession(slug: eventSlug, start: DateTime(2026, 1, 1))),
+      ),
       authControllerProvider.overrideWith(
         () => FakeAuthController(AuthState.unauthenticated()),
       ),
@@ -299,13 +242,19 @@ class _RemoteParticipantWithPublications extends MockRemoteParticipant {
   }
 }
 
-class _DelayedInitializeSessionController extends SessionController {
+class _DelayedInitializeSessionFixture {
   final initializationStarted = Completer<void>();
   final initializationGate = Completer<void>();
   late Room initializedRoom;
   int initializationCount = 0;
   Error? initializationFailure;
   RoomOptions? lastRoomOptions;
+}
+
+class _DelayedInitializeSessionController extends SessionController {
+  _DelayedInitializeSessionController(this.fixture);
+
+  final _DelayedInitializeSessionFixture fixture;
 
   @override
   Future<SessionTransport> initializeConnection({
@@ -314,16 +263,16 @@ class _DelayedInitializeSessionController extends SessionController {
     required String token,
     SessionAttempt? attempt,
   }) async {
-    initializationCount++;
-    lastRoomOptions = roomOptions;
-    if (!initializationStarted.isCompleted) {
-      initializationStarted.complete();
+    fixture.initializationCount++;
+    fixture.lastRoomOptions = roomOptions;
+    if (!fixture.initializationStarted.isCompleted) {
+      fixture.initializationStarted.complete();
     }
-    await initializationGate.future;
+    await fixture.initializationGate.future;
     attempt?.requireCurrent();
-    if (initializationFailure case final failure?) throw failure;
-    room = initializedRoom;
-    return transport!;
+    if (fixture.initializationFailure case final failure?) throw failure;
+    installLegacyRoom(fixture.initializedRoom);
+    return ref.read(sessionRuntimeProvider(this)).transport!;
   }
 }
 
@@ -335,9 +284,11 @@ SessionController _transportController(
   late SessionController controller;
   final container = ProviderContainer(
     overrides: [
-      sessionProvider(
-        options.sessionSlug,
-      ).overrideWithValue(AsyncData(_createSessionEvent(options.sessionSlug))),
+      sessionProvider(options.sessionSlug).overrideWithValue(
+        AsyncData(
+          testSession(slug: options.sessionSlug, start: DateTime(2026, 1, 1)),
+        ),
+      ),
       sessionTransportFactoryProvider(options).overrideWithValue(factory),
       roomStateProvider(
         options.sessionSlug,
@@ -365,6 +316,49 @@ void main() {
 
   group('SessionController', () {
     group('Connection Lifecycle', () {
+      test('runtime provider follows controller reinitialization', () async {
+        const options = SessionOptions(
+          sessionSlug: 'reinitialized-runtime',
+          token: 'test-token',
+          cameraEnabled: false,
+          microphoneEnabled: false,
+          speakerEnabled: true,
+          cameraOptions: SessionController.defaultCameraCaptureOptions,
+        );
+        final container = _createContainerWithEventOverride(
+          options.sessionSlug,
+        );
+        final subscription = container.listen(
+          sessionControllerProvider(options),
+          (_, _) {},
+        );
+        final controller = container.read(
+          sessionControllerProvider(options).notifier,
+        );
+        try {
+          await container.pump();
+          final previousRuntime = container.read(
+            sessionRuntimeProvider(controller),
+          );
+          await previousRuntime.admission!.synchronized;
+
+          container.invalidate(sessionControllerProvider(options));
+          await container.pump();
+
+          final nextController = container.read(
+            sessionControllerProvider(options).notifier,
+          );
+          final nextRuntime = container.read(
+            sessionRuntimeProvider(nextController),
+          );
+          check(identical(nextRuntime, previousRuntime)).isFalse();
+          await nextRuntime.admission!.synchronized;
+        } finally {
+          subscription.close();
+          container.dispose();
+        }
+      });
+
       test(
         'production join uses the injected transport factory and typed lifecycle events',
         () async {
@@ -381,7 +375,12 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               sessionProvider(options.sessionSlug).overrideWithValue(
-                AsyncData(_createSessionEvent(options.sessionSlug)),
+                AsyncData(
+                  testSession(
+                    slug: options.sessionSlug,
+                    start: DateTime(2026, 1, 1),
+                  ),
+                ),
               ),
               sessionTransportFactoryProvider(
                 options,
@@ -405,12 +404,24 @@ void main() {
             check(factory.created).isEmpty();
             check(await controller.join()).equals(SessionJoinResult.success);
             final transport = factory.created.single;
-            final runtime = controller.runtime;
+            final runtime = container.read(sessionRuntimeProvider(controller));
             container.invalidate(sessionTransportFactoryProvider(options));
             await container.pump();
-            check(identical(controller.runtime, runtime)).isTrue();
-            check(identical(controller.transport, transport)).isTrue();
-            check(controller.room).isNull(); // No separate SDK room exists.
+            check(
+              identical(
+                container.read(sessionRuntimeProvider(controller)),
+                runtime,
+              ),
+            ).isTrue();
+            check(
+              identical(
+                container.read(sessionRuntimeProvider(controller)).transport,
+                transport,
+              ),
+            ).isTrue();
+            check(
+              container.read(sessionRuntimeProvider(controller)).legacyRoom,
+            ).isNull(); // No separate SDK room exists.
             check(transport.connectCalls).equals(1);
             check(
               controller.state.connectionState,
@@ -423,13 +434,22 @@ void main() {
               identity: 'remote',
               name: 'Participant',
             );
-            final admissionSync = controller.admission.synchronized;
+            final admissionSync = container
+                .read(sessionRuntimeProvider(controller))
+                .admission!
+                .synchronized;
             transport.emit(
               const TransportParticipantChanged(remote, present: true),
             );
             check(controller.state.participantsList).deepEquals([remote]);
             check(
-              identical(controller.admission.synchronized, admissionSync),
+              identical(
+                container
+                    .read(sessionRuntimeProvider(controller))
+                    .admission!
+                    .synchronized,
+                admissionSync,
+              ),
             ).isTrue();
             final metadata = {
               ...controller.state.roomState.toJson(),
@@ -457,7 +477,9 @@ void main() {
             await controller.disposeConnection();
             check(transport.disconnectCalls).equals(1);
             check(transport.underlyingDisposals).equals(1);
-            check(controller.transport).isNull();
+            check(
+              container.read(sessionRuntimeProvider(controller)).transport,
+            ).isNull();
           } finally {
             subscription.close();
             container.dispose();
@@ -481,7 +503,12 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               sessionProvider(options.sessionSlug).overrideWithValue(
-                AsyncData(_createSessionEvent(options.sessionSlug)),
+                AsyncData(
+                  testSession(
+                    slug: options.sessionSlug,
+                    start: DateTime(2026, 1, 1),
+                  ),
+                ),
               ),
               sessionTransportFactoryProvider(
                 options,
@@ -510,13 +537,15 @@ void main() {
                 ),
               );
 
-            await controller.runtime.cleaning;
+            await container.read(sessionRuntimeProvider(controller)).cleaning;
             check(
               controller.state.connectionState,
             ).equals(RoomConnectionState.disconnected);
             check(factory.localMedia.releaseCount).equals(1);
             check(transport.underlyingDisposals).equals(1);
-            check(controller.transport).isNull();
+            check(
+              container.read(sessionRuntimeProvider(controller)).transport,
+            ).isNull();
 
             await controller.disposeConnection();
             check(factory.localMedia.releaseCount).equals(1);
@@ -556,7 +585,12 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               sessionProvider(options.sessionSlug).overrideWithValue(
-                AsyncData(_createSessionEvent(options.sessionSlug)),
+                AsyncData(
+                  testSession(
+                    slug: options.sessionSlug,
+                    start: DateTime(2026, 1, 1),
+                  ),
+                ),
               ),
               sessionTransportFactoryProvider(
                 options,
@@ -634,7 +668,12 @@ void main() {
                   () => FakeAuthController(AuthState.unauthenticated()),
                 ),
                 sessionProvider(options.sessionSlug).overrideWithValue(
-                  AsyncData(_createSessionEvent(options.sessionSlug)),
+                  AsyncData(
+                    testSession(
+                      slug: options.sessionSlug,
+                      start: DateTime(2026, 1, 1),
+                    ),
+                  ),
                 ),
                 sessionTransportFactoryProvider(
                   options,
@@ -706,7 +745,12 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             sessionProvider(options.sessionSlug).overrideWithValue(
-              AsyncData(_createSessionEvent(options.sessionSlug)),
+              AsyncData(
+                testSession(
+                  slug: options.sessionSlug,
+                  start: DateTime(2026, 1, 1),
+                ),
+              ),
             ),
             sessionTransportFactoryProvider(options).overrideWithValue(factory),
           ],
@@ -770,8 +814,15 @@ void main() {
             token: options.token,
           );
 
-          check(controller.room).isNotNull();
-          check(identical(controller.transport, initializedRoom)).equals(true);
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNotNull();
+          check(
+            identical(
+              container.read(sessionRuntimeProvider(controller)).transport,
+              initializedRoom,
+            ),
+          ).equals(true);
         },
       );
 
@@ -812,9 +863,13 @@ void main() {
           token: options.token,
         );
 
-        check(controller.room).isNotNull();
+        check(
+          container.read(sessionRuntimeProvider(controller)).legacyRoom,
+        ).isNotNull();
         await controller.disposeConnection();
-        check(controller.room).isNull();
+        check(
+          container.read(sessionRuntimeProvider(controller)).legacyRoom,
+        ).isNull();
       });
 
       test('failed join waits for retained pre-join media disposal', () async {
@@ -852,7 +907,7 @@ void main() {
           localParticipant,
           prepareConnectionError: StateError('prepare failed'),
         );
-        controller.room = room;
+        controller.installLegacyRoom(room);
 
         final cameraTrack = MockLocalVideoTrack();
         final microphoneTrack = MockLocalAudioTrack();
@@ -884,7 +939,9 @@ void main() {
         check(joinCompleted).equals(true);
 
         await controller.leave();
-        check(controller.room).isNull();
+        check(
+          container.read(sessionRuntimeProvider(controller)).legacyRoom,
+        ).isNull();
         check(room.disconnectCount).equals(1);
         check(room.disposeCount).equals(1);
       });
@@ -909,7 +966,7 @@ void main() {
         addTearDown(sub.close);
         final room = _CountingRoom(MockLocalParticipant());
         container.read(sessionControllerProvider(options).notifier)
-          ..room = room
+          ..installLegacyRoom(room)
           // An unloading page runs nothing after the first await.
           ..leaveOnPageExit();
 
@@ -949,7 +1006,7 @@ void main() {
           localParticipant,
           disconnectGate: disconnectGate,
         );
-        controller.room = room;
+        controller.installLegacyRoom(room);
 
         final firstLeave = controller.leave();
         await pumpEventQueue();
@@ -963,7 +1020,9 @@ void main() {
         await Future.wait([firstLeave, secondLeave, thirdLeave]);
 
         check(room.disposeCount).equals(1);
-        check(controller.room).isNull();
+        check(
+          container.read(sessionRuntimeProvider(controller)).legacyRoom,
+        ).isNull();
       });
 
       test(
@@ -980,9 +1039,11 @@ void main() {
           );
           final container = ProviderContainer(
             overrides: [
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+              sessionProvider(eventSlug).overrideWithValue(
+                AsyncData(
+                  testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+                ),
+              ),
               authControllerProvider.overrideWith(
                 () => FakeAuthController(AuthState.unauthenticated()),
               ),
@@ -1013,28 +1074,32 @@ void main() {
             localParticipant,
             disconnectError: TimeoutException('disconnect timed out'),
           );
-          controller.room = failedRoom;
+          controller.installLegacyRoom(failedRoom);
 
           await check(controller.leave()).throws<TimeoutException>();
           check(failedRoom.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
 
           final disconnectRoom = _CountingRoom(
             localParticipant,
             disconnectError: TimeoutException('disconnect timed out'),
           );
-          controller.room = disconnectRoom;
+          controller.installLegacyRoom(disconnectRoom);
           await check(
             controller.disconnectFromRoom(),
           ).throws<TimeoutException>();
           check(disconnectRoom.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
 
           final nextRoom = _CountingRoom(
             localParticipant,
             emitConnectedOnConnect: true,
           );
-          controller.room = nextRoom;
+          controller.installLegacyRoom(nextRoom);
           check(await controller.join()).equals(SessionJoinResult.success);
           check(nextRoom.connectCount).equals(1);
           check(
@@ -1054,9 +1119,11 @@ void main() {
               authControllerProvider.overrideWith(
                 () => FakeAuthController(AuthState.unauthenticated()),
               ),
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+              sessionProvider(eventSlug).overrideWithValue(
+                AsyncData(
+                  testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+                ),
+              ),
             ],
           );
           addTearDown(container.dispose);
@@ -1089,7 +1156,7 @@ void main() {
             localParticipant,
             disconnectGate: disconnectGate,
           );
-          controller.room = room;
+          controller.installLegacyRoom(room);
           const ended = RoomState(
             keeper: 'keeper',
             nextSpeaker: Omittable(''),
@@ -1154,7 +1221,7 @@ void main() {
             emitDisconnectedOnDisconnect: true,
             disconnectedReason: DisconnectReason.duplicateIdentity,
           );
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           check(await controller.join()).equals(SessionJoinResult.success);
           check(
@@ -1207,11 +1274,11 @@ void main() {
         ).thenAnswer((_) async => null);
 
         final firstRoom = _CountingRoom(localParticipant);
-        controller.room = firstRoom;
+        controller.installLegacyRoom(firstRoom);
         await controller.leave();
 
         final secondRoom = _CountingRoom(localParticipant);
-        controller.room = secondRoom;
+        controller.installLegacyRoom(secondRoom);
         await controller.leave();
 
         check(firstRoom.disposeCount).equals(1);
@@ -1254,7 +1321,7 @@ void main() {
           ).thenAnswer((_) async => null);
 
           final room = _CountingRoom(localParticipant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           await controller.initializeConnection(
             roomOptions: RoomOptions(
@@ -1272,7 +1339,9 @@ void main() {
             RoomDisconnectedEvent(reason: DisconnectReason.joinFailure),
           );
 
-          check(controller.room).identicalTo(room);
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).identicalTo(room);
           check(room.disposeCount).equals(0);
           check(room.disconnectCount).equals(0);
           check(
@@ -1473,9 +1542,11 @@ void main() {
           'timed out',
           reason: ConnectionErrorReason.Timeout,
         );
-        controller.room = _CountingRoom(
-          MockLocalParticipant('me', 'Me'),
-          connectError: timeout,
+        controller.installLegacyRoom(
+          _CountingRoom(
+            MockLocalParticipant('me', 'Me'),
+            connectError: timeout,
+          ),
         );
 
         await controller.rejoin();
@@ -1511,15 +1582,19 @@ void main() {
           'timed out',
           reason: ConnectionErrorReason.Timeout,
         );
-        controller.room = _CountingRoom(
-          MockLocalParticipant('me', 'Me'),
-          connectError: timeout,
+        controller.installLegacyRoom(
+          _CountingRoom(
+            MockLocalParticipant('me', 'Me'),
+            connectError: timeout,
+          ),
         );
 
         check(
           await controller.join(),
         ).equals(SessionJoinResult.retryableFailure);
-        final failure = controller.lastJoinFailure;
+        final failure = container
+            .read(sessionRuntimeProvider(controller))
+            .lastFailure;
         check(failure).isA<SessionTransportFailure>();
         check((failure! as SessionTransportFailure).cause).identicalTo(timeout);
         check(
@@ -1560,7 +1635,9 @@ void main() {
           check(
             await controller.activateConnectedRoom(room: room),
           ).equals(SessionJoinResult.retryableFailure);
-          check(controller.lastJoinFailure).isA<StateError>();
+          check(
+            container.read(sessionRuntimeProvider(controller)).lastFailure,
+          ).isA<StateError>();
 
           // The next attempt doesn't inherit the old cause.
           check(await controller.resetAfterFailedJoin()).isTrue();
@@ -1569,7 +1646,9 @@ void main() {
               room: _CountingRoom(localParticipant),
             ),
           ).equals(SessionJoinResult.success);
-          check(controller.lastJoinFailure).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).lastFailure,
+          ).isNull();
           await controller.leave();
         },
       );
@@ -1600,7 +1679,7 @@ void main() {
         );
         final localParticipant = MockLocalParticipant('me', 'Before');
         final room = _CountingRoom(localParticipant);
-        controller.room = room;
+        controller.installLegacyRoom(room);
         await controller.initializeConnection(
           roomOptions: const RoomOptions(),
           url: 'wss://example.livekit.cloud',
@@ -1663,7 +1742,7 @@ void main() {
           ).thenAnswer((_) async => null);
 
           final room = _CountingRoom(localParticipant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
           await controller.initializeConnection(
             roomOptions: RoomOptions(
               defaultCameraCaptureOptions: options.cameraOptions,
@@ -1754,7 +1833,7 @@ void main() {
 
           final room = _CountingRoom(localParticipant);
           controller
-            ..room = room
+            ..installLegacyRoom(room)
             ..applyRoomState(
               const RoomState(
                 keeper: 'keeper',
@@ -1893,9 +1972,11 @@ void main() {
           var pollStarted = false;
           final container = ProviderContainer(
             overrides: [
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+              sessionProvider(eventSlug).overrideWithValue(
+                AsyncData(
+                  testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+                ),
+              ),
               roomStateProvider(eventSlug).overrideWith((_) {
                 pollStarted = true;
                 return poll.future;
@@ -2003,9 +2084,11 @@ void main() {
         var reconcileIndex = 0;
         final container = ProviderContainer(
           overrides: [
-            sessionProvider(
-              eventSlug,
-            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+            sessionProvider(eventSlug).overrideWithValue(
+              AsyncData(
+                testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+              ),
+            ),
             authControllerProvider.overrideWith(
               () => FakeAuthController(AuthState.unauthenticated()),
             ),
@@ -2049,18 +2132,20 @@ void main() {
         try {
           check(await activation).equals(SessionJoinResult.success);
           await pumpEventQueue();
-          final staleRecovery = controller.runtime.polling.request(
-            reconcile: true,
-          );
+          final staleRecovery = container
+              .read(sessionRuntimeProvider(controller))
+              .polling
+              .request(reconcile: true);
           await pumpEventQueue();
           reconcileResults[0].complete(stale);
           await staleRecovery;
           check(controller.state.roomState.version).equals(2);
           check(controller.state.roomState.status).equals(RoomStatus.active);
 
-          final endedRecovery = controller.runtime.polling.request(
-            reconcile: true,
-          );
+          final endedRecovery = container
+              .read(sessionRuntimeProvider(controller))
+              .polling
+              .request(reconcile: true);
           await pumpEventQueue();
           // Complete the next reconciliation with the terminal state at the
           // same version as the current snapshot.
@@ -2148,7 +2233,7 @@ void main() {
         ).equals(SessionJoinResult.success);
         await room.listener.trigger(const RoomReconnectingEvent());
         check(
-          controller.runtime.phase,
+          container.read(sessionRuntimeProvider(controller)).phase,
         ).equals(SessionRuntimePhase.reconnecting);
 
         check(
@@ -2158,7 +2243,7 @@ void main() {
         check(room.disconnectCount).equals(0);
         check(room.disposeCount).equals(0);
         check(
-          controller.runtime.phase,
+          container.read(sessionRuntimeProvider(controller)).phase,
         ).equals(SessionRuntimePhase.reconnecting);
         await controller.leave();
       });
@@ -2187,9 +2272,8 @@ void main() {
         final previousParticipant = MockLocalParticipant();
         when(previousParticipant.unpublishAllTracks).thenAnswer((_) async {});
         final disconnectGate = Completer<void>();
-        controller.room = _CountingRoom(
-          previousParticipant,
-          disconnectGate: disconnectGate,
+        controller.installLegacyRoom(
+          _CountingRoom(previousParticipant, disconnectGate: disconnectGate),
         );
         final previousLeave = controller.leave();
         await pumpEventQueue();
@@ -2260,11 +2344,15 @@ void main() {
             await controller.activateConnectedRoom(room: room),
           ).equals(SessionJoinResult.retryableFailure);
           check(room.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
 
           await controller.resetAfterFailedJoin();
           check(room.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
 
           final unadoptedRoom = _CountingRoom(localParticipant)
             .._connectionState = livekit.ConnectionState.disconnected;
@@ -2272,7 +2360,9 @@ void main() {
             await controller.activateConnectedRoom(room: unadoptedRoom),
           ).equals(SessionJoinResult.retryableFailure);
           check(unadoptedRoom.disposeCount).equals(1);
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
           await controller.resetAfterFailedJoin();
           check(unadoptedRoom.disposeCount).equals(1);
         },
@@ -2310,11 +2400,18 @@ void main() {
         check(room.prepareConnectionCount).equals(0);
         check(room.connectCount).equals(0);
         check(room.disposeCount).equals(0);
-        check(identical(controller.room, room)).isTrue();
+        check(
+          identical(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+            room,
+          ),
+        ).isTrue();
 
         await controller.resetAfterFailedJoin();
         check(room.disposeCount).equals(1);
-        check(controller.room).isNull();
+        check(
+          container.read(sessionRuntimeProvider(controller)).legacyRoom,
+        ).isNull();
       });
 
       test('subscribes once per publication until it is unpublished', () async {
@@ -2498,7 +2595,7 @@ void main() {
           final container = _createContainerWithEventOverride(
             eventSlug,
             admissionPreferences: Future.syncValue(
-              _MemoryAdmissionPreferences(),
+              FakeSessionAdmissionPreferences(),
             ),
           );
           addTearDown(container.dispose);
@@ -2549,7 +2646,10 @@ void main() {
           ).unorderedEquals(['keeper']);
           // This tests the media permission projection independently of the
           // admission protocol, which otherwise updates recipients on reconnect.
-          await controller.admission.close();
+          await container
+              .read(sessionRuntimeProvider(controller))
+              .admission!
+              .close();
           clearInteractions(localParticipant);
 
           controller
@@ -2605,15 +2705,17 @@ void main() {
               authControllerProvider.overrideWith(
                 () => FakeAuthController(AuthState.unauthenticated()),
               ),
-              sessionProvider(
-                eventSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+              sessionProvider(eventSlug).overrideWithValue(
+                AsyncData(
+                  testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+                ),
+              ),
             ],
           );
           addTearDown(container.dispose);
           addTearDown(() {
             if (!preferencesReady.isCompleted) {
-              preferencesReady.complete(_MemoryAdmissionPreferences());
+              preferencesReady.complete(FakeSessionAdmissionPreferences());
             }
           });
           final subscription = container.listen(
@@ -2680,19 +2782,29 @@ void main() {
 
           final authorityReady = Completer<void>();
           void observeAuthority() {
-            if (controller.admission.keeperController != null &&
+            if (container
+                        .read(sessionRuntimeProvider(controller))
+                        .admission!
+                        .keeperController !=
+                    null &&
                 !authorityReady.isCompleted) {
               authorityReady.complete();
             }
           }
 
-          controller.admission.addListener(observeAuthority);
+          container
+              .read(sessionRuntimeProvider(controller))
+              .admission!
+              .addListener(observeAuthority);
           try {
-            preferencesReady.complete(_MemoryAdmissionPreferences());
+            preferencesReady.complete(FakeSessionAdmissionPreferences());
             observeAuthority();
             await authorityReady.future;
           } finally {
-            controller.admission.removeListener(observeAuthority);
+            container
+                .read(sessionRuntimeProvider(controller))
+                .admission!
+                .removeListener(observeAuthority);
           }
           final emptyRosterPermissions =
               verify(
@@ -2703,7 +2815,10 @@ void main() {
                   ).captured.single
                   as List<ParticipantTrackPermission>;
           check(emptyRosterPermissions).isEmpty();
-          await controller.admission.close();
+          await container
+              .read(sessionRuntimeProvider(controller))
+              .admission!
+              .close();
           clearInteractions(localParticipant);
 
           controller.updateAdmittedMediaRecipients({'keeper', 'admitted'});
@@ -2762,9 +2877,11 @@ void main() {
                 ),
               ),
             ),
-            sessionProvider(
-              eventSlug,
-            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+            sessionProvider(eventSlug).overrideWithValue(
+              AsyncData(
+                testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+              ),
+            ),
             roomStateProvider(eventSlug).overrideWith((_) async => roomState),
             sessionRepositoryProvider.overrideWith(
               (ref) => _ControllerSessionRepository(
@@ -2864,7 +2981,7 @@ void main() {
         ).thenAnswer((_) async => null);
 
         final room = _CountingRoom(localParticipant);
-        controller.room = room;
+        controller.installLegacyRoom(room);
 
         await controller.join();
         await controller.join();
@@ -2909,7 +3026,7 @@ void main() {
           localParticipant,
           emitConnectedOnConnect: true,
         );
-        controller.room = room;
+        controller.installLegacyRoom(room);
 
         check(await controller.join()).equals(SessionJoinResult.success);
         check(room.connectCount).equals(1);
@@ -2931,14 +3048,18 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
           speakerEnabled: true,
         );
+        final fixture = _DelayedInitializeSessionFixture()
+          ..initializedRoom = _CountingRoom(MockLocalParticipant());
         final container = ProviderContainer(
           overrides: [
-            sessionProvider(
-              eventSlug,
-            ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
+            sessionProvider(eventSlug).overrideWithValue(
+              AsyncData(
+                testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+              ),
+            ),
             sessionControllerProvider(
               options,
-            ).overrideWith(_DelayedInitializeSessionController.new),
+            ).overrideWith(() => _DelayedInitializeSessionController(fixture)),
           ],
         );
         addTearDown(container.dispose);
@@ -2948,20 +3069,19 @@ void main() {
           fireImmediately: true,
         );
         addTearDown(sub.close);
-        final controller =
-            container.read(sessionControllerProvider(options).notifier)
-                  as _DelayedInitializeSessionController
-              ..initializedRoom = _CountingRoom(MockLocalParticipant());
+        final controller = container.read(
+          sessionControllerProvider(options).notifier,
+        );
 
         final join = controller.join();
-        await controller.initializationStarted.future;
+        await fixture.initializationStarted.future;
 
-        check(controller.lastRoomOptions?.defaultAudioCaptureOptions)
+        check(fixture.lastRoomOptions?.defaultAudioCaptureOptions)
             .isNotNull()
             .has((o) => o.stopAudioCaptureOnMute, 'stopAudioCaptureOnMute')
             .isFalse();
 
-        controller.initializationGate.complete();
+        fixture.initializationGate.complete();
         await join;
       });
 
@@ -2978,14 +3098,17 @@ void main() {
               cameraOptions: SessionController.defaultCameraCaptureOptions,
               speakerEnabled: true,
             );
+            final fixture = _DelayedInitializeSessionFixture();
             final container = ProviderContainer(
               overrides: [
-                sessionProvider(
-                  eventSlug,
-                ).overrideWithValue(AsyncData(_createSessionEvent(eventSlug))),
-                sessionControllerProvider(
-                  options,
-                ).overrideWith(_DelayedInitializeSessionController.new),
+                sessionProvider(eventSlug).overrideWithValue(
+                  AsyncData(
+                    testSession(slug: eventSlug, start: DateTime(2026, 1, 1)),
+                  ),
+                ),
+                sessionControllerProvider(options).overrideWith(
+                  () => _DelayedInitializeSessionController(fixture),
+                ),
                 authControllerProvider.overrideWith(
                   () => FakeAuthController(AuthState.unauthenticated()),
                 ),
@@ -3008,7 +3131,7 @@ void main() {
                 container.read(sessionControllerProvider(options).notifier)
                     as _DelayedInitializeSessionController;
             if (initializationFails) {
-              controller.initializationFailure = StateError(
+              fixture.initializationFailure = StateError(
                 'initialization rejected',
               );
             }
@@ -3020,7 +3143,7 @@ void main() {
               () => localParticipant.setMicrophoneEnabled(any<bool>()),
             ).thenAnswer((_) async => null);
             final room = _CountingRoom(localParticipant);
-            controller.initializedRoom = room;
+            fixture.initializedRoom = room;
 
             final firstCameraTrack = MockLocalVideoTrack();
             final firstMicrophoneTrack = MockLocalAudioTrack();
@@ -3039,9 +3162,11 @@ void main() {
                 microphoneTrack: firstMicrophoneTrack,
               ),
             );
-            await controller.initializationStarted.future;
+            await fixture.initializationStarted.future;
 
-            check(controller.room).isNull();
+            check(
+              container.read(sessionRuntimeProvider(controller)).legacyRoom,
+            ).isNull();
             check(
               controller.state.connectionState,
             ).equals(RoomConnectionState.connecting);
@@ -3085,14 +3210,14 @@ void main() {
             verify(secondCameraTrack.dispose).called(1);
             verify(secondMicrophoneTrack.stop).called(1);
             verify(secondMicrophoneTrack.dispose).called(1);
-            check(controller.initializationCount).equals(1);
+            check(fixture.initializationCount).equals(1);
             check(room.connectCount).equals(0);
             verifyNever(firstCameraTrack.stop);
             verifyNever(firstCameraTrack.dispose);
             verifyNever(firstMicrophoneTrack.stop);
             verifyNever(firstMicrophoneTrack.dispose);
             holdDuplicateMicrotasks = false;
-            controller.initializationGate.complete();
+            fixture.initializationGate.complete();
             final expected = initializationFails
                 ? SessionJoinResult.retryableFailure
                 : SessionJoinResult.success;
@@ -3182,7 +3307,7 @@ void main() {
             ),
           ).thenAnswer((_) async => null);
           final room = _CountingRoom(localParticipant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           check(await controller.join()).equals(SessionJoinResult.success);
           check(
@@ -3230,7 +3355,12 @@ void main() {
                   () => FakeAuthController(AuthState.unauthenticated()),
                 ),
                 sessionProvider(options.sessionSlug).overrideWithValue(
-                  AsyncData(_createSessionEvent(options.sessionSlug)),
+                  AsyncData(
+                    testSession(
+                      slug: options.sessionSlug,
+                      start: DateTime(2026, 1, 1),
+                    ),
+                  ),
                 ),
                 roomStateProvider(options.sessionSlug).overrideWith(
                   (ref) =>
@@ -3249,12 +3379,22 @@ void main() {
             final room = _CountingRoom(participant);
             final cameraTrack = MockLocalVideoTrack();
             final microphoneTrack = MockLocalAudioTrack();
-            controller.room = room;
+            controller.installLegacyRoom(room);
             try {
               // Capture has been released while the connection/participant remain
               // available. The real adapter deliberately declines publication.
-              await controller.localMedia.release();
-              check(controller.localMedia.isAvailable).isTrue();
+              await container
+                  .read(sessionRuntimeProvider(controller))
+                  .factory
+                  .localMedia
+                  .release();
+              check(
+                container
+                    .read(sessionRuntimeProvider(controller))
+                    .factory
+                    .localMedia
+                    .isAvailable,
+              ).isTrue();
               check(
                 await controller.join(
                   joinMedia: SessionJoinMedia(
@@ -3343,7 +3483,7 @@ void main() {
             ),
           ).thenAnswer((_) async {});
           final room = _CountingRoom(participant, emitConnectedOnConnect: true);
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           var previewDetached = false;
           final result = await controller.join(
@@ -3422,7 +3562,7 @@ void main() {
           localParticipant,
           emitConnectedOnConnect: true,
         );
-        controller.room = room;
+        controller.installLegacyRoom(room);
 
         var joinCompleted = false;
         final joinResult = controller
@@ -3503,6 +3643,7 @@ void main() {
           final controller = container.read(
             sessionControllerProvider(options).notifier,
           );
+          final runtime = container.read(sessionRuntimeProvider(controller));
           final localParticipant = MockLocalParticipant();
           final cameraTrack = MockLocalVideoTrack();
           final microphoneTrack = MockLocalAudioTrack();
@@ -3526,7 +3667,7 @@ void main() {
           });
 
           final room = _CountingRoom(localParticipant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
           final joinResult = controller.join(
             joinMedia: SessionJoinMedia(
               cameraTrack: cameraTrack,
@@ -3536,7 +3677,7 @@ void main() {
           await publicationStarted.future;
 
           container.dispose();
-          final disposal = controller.runtime.dispose();
+          final disposal = runtime.dispose();
           check(room.disposeCount).equals(0);
           verifyNever(cameraTrack.stop);
           verifyNever(microphoneTrack.stop);
@@ -3598,7 +3739,7 @@ void main() {
             return true;
           });
           final room = _CountingRoom(participant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
           final joining = controller.join(
             joinMedia: SessionJoinMedia(
               cameraTrack: camera,
@@ -3674,7 +3815,7 @@ void main() {
           ).thenThrow(TrackPublishException('microphone publication failed'));
 
           final room = _CountingRoom(localParticipant);
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           final result = await controller.join(
             joinMedia: SessionJoinMedia(
@@ -3696,7 +3837,10 @@ void main() {
           await controller.resetAfterFailedJoin();
 
           expect(room.disposeCount, 1);
-          expect(controller.room, isNull);
+          expect(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+            isNull,
+          );
         },
       );
 
@@ -3739,7 +3883,7 @@ void main() {
             localParticipant,
             prepareConnectionError: StateError('prepare failed'),
           );
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           final joined = await controller.join(
             joinMedia: SessionJoinMedia(
@@ -3757,7 +3901,9 @@ void main() {
 
           await controller.resetAfterFailedJoin();
 
-          check(controller.room).isNull();
+          check(
+            container.read(sessionRuntimeProvider(controller)).legacyRoom,
+          ).isNull();
           verifyNoMoreInteractions(cameraTrack);
           verifyNoMoreInteractions(microphoneTrack);
         },
@@ -3833,7 +3979,7 @@ void main() {
             localParticipant,
             connectError: testCase.error,
           );
-          controller.room = room;
+          controller.installLegacyRoom(room);
 
           final result = await controller.join(
             joinMedia: SessionJoinMedia(

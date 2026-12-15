@@ -5,7 +5,7 @@ import 'package:totem_core/core/services/repository_utils.dart';
 
 part 'session_prompts_repository.g.dart';
 
-@riverpod
+@Riverpod(keepAlive: true)
 class SessionPromptsRepository extends _$SessionPromptsRepository {
   @override
   SessionPromptsRepository build() => this;

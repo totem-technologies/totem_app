@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/cache_service.dart';
-import 'test_support.dart';
+import 'package:totem_test_support/mock_auth.dart';
 
 void main() {
   late MockSecureStorage storage;

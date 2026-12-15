@@ -7,16 +7,8 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
-final _testSessionScopeProvider =
-    NotifierProvider<_TestSessionScope, SessionOptions?>(_TestSessionScope.new);
-
-class _TestSessionScope extends Notifier<SessionOptions?> {
-  @override
-  SessionOptions build() => _options('session-a', 'token-a');
-
-  SessionOptions? get scope => state;
-
-  set scope(SessionOptions? value) => state = value;
+class _TestSessionScope {
+  SessionOptions? scope = _options('session-a', 'token-a');
 }
 
 SessionOptions _options(String slug, String token) => SessionOptions(
@@ -30,13 +22,13 @@ SessionOptions _options(String slug, String token) => SessionOptions(
 
 void main() {
   late ProviderContainer container;
+  late _TestSessionScope sessionScope;
 
   setUp(() {
+    sessionScope = _TestSessionScope();
     container = ProviderContainer(
       overrides: [
-        sessionScopeProvider.overrideWith(
-          (ref) => ref.watch(_testSessionScopeProvider),
-        ),
+        sessionScopeProvider.overrideWith((ref) => sessionScope.scope),
       ],
     );
   });
@@ -49,10 +41,8 @@ void main() {
     container.read(sessionAdmissionSettingsProvider.notifier).setEnabled(false);
     check(container.read(sessionAdmissionSettingsProvider)).isFalse();
 
-    container.read(_testSessionScopeProvider.notifier).scope = _options(
-      'session-b',
-      'token-b',
-    );
+    sessionScope.scope = _options('session-b', 'token-b');
+    container.invalidate(sessionScopeProvider);
     check(container.read(sessionAdmissionSettingsProvider)).isTrue();
   });
 
@@ -63,10 +53,8 @@ void main() {
           .read(sessionAdmissionSettingsProvider.notifier)
           .setEnabled(enabled);
       check(container.read(sessionAdmissionSettingsProvider)).equals(enabled);
-      container.read(_testSessionScopeProvider.notifier).scope = _options(
-        'session-a',
-        'new-token',
-      );
+      sessionScope.scope = _options('session-a', 'new-token');
+      container.invalidate(sessionScopeProvider);
       check(container.read(sessionAdmissionSettingsProvider)).equals(enabled);
     });
   }

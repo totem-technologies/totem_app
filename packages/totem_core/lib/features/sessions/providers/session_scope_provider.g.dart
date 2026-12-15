@@ -220,6 +220,61 @@ final class CurrentSessionStateProvider
 String _$currentSessionStateHash() =>
     r'1d34a46c72f69f4787351561fbe8d56ed0be095f';
 
+@ProviderFor(currentSessionRuntime)
+final currentSessionRuntimeProvider = CurrentSessionRuntimeProvider._();
+
+final class CurrentSessionRuntimeProvider
+    extends
+        $FunctionalProvider<SessionRuntime?, SessionRuntime?, SessionRuntime?>
+    with $Provider<SessionRuntime?> {
+  CurrentSessionRuntimeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'currentSessionRuntimeProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          currentSessionProvider,
+          currentSessionStateProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          CurrentSessionRuntimeProvider.$allTransitiveDependencies0,
+          CurrentSessionRuntimeProvider.$allTransitiveDependencies1,
+          CurrentSessionRuntimeProvider.$allTransitiveDependencies2,
+        ],
+      );
+
+  static final $allTransitiveDependencies0 = currentSessionProvider;
+  static final $allTransitiveDependencies1 =
+      CurrentSessionProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = currentSessionStateProvider;
+
+  @override
+  String debugGetCreateSourceHash() => _$currentSessionRuntimeHash();
+
+  @$internal
+  @override
+  $ProviderElement<SessionRuntime?> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  SessionRuntime? create(Ref ref) {
+    return currentSessionRuntime(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(SessionRuntime? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<SessionRuntime?>(value),
+    );
+  }
+}
+
+String _$currentSessionRuntimeHash() =>
+    r'64dd854d5f5a1f3624da6a21feb40d413afd988a';
+
 /// The connection state of the current session.
 
 @ProviderFor(connectionState)
@@ -561,12 +616,14 @@ final class LocalParticipantIdentityProvider
         dependencies: <ProviderOrFamily>[
           currentSessionProvider,
           connectionStateProvider,
+          currentSessionRuntimeProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           LocalParticipantIdentityProvider.$allTransitiveDependencies0,
           LocalParticipantIdentityProvider.$allTransitiveDependencies1,
           LocalParticipantIdentityProvider.$allTransitiveDependencies2,
           LocalParticipantIdentityProvider.$allTransitiveDependencies3,
+          LocalParticipantIdentityProvider.$allTransitiveDependencies4,
         },
       );
 
@@ -576,6 +633,7 @@ final class LocalParticipantIdentityProvider
   static final $allTransitiveDependencies2 = connectionStateProvider;
   static final $allTransitiveDependencies3 =
       ConnectionStateProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies4 = currentSessionRuntimeProvider;
 
   @override
   String debugGetCreateSourceHash() => _$localParticipantIdentityHash();
@@ -600,7 +658,7 @@ final class LocalParticipantIdentityProvider
 }
 
 String _$localParticipantIdentityHash() =>
-    r'571dd56dbab1c035396f78d7e84614b68ad77345';
+    r'1a134bac7072152748abed9eeb8875daf1b1bda7';
 
 @ProviderFor(resolveCurrentScreen)
 final resolveCurrentScreenProvider = ResolveCurrentScreenProvider._();
@@ -625,6 +683,7 @@ final class ResolveCurrentScreenProvider
           ResolveCurrentScreenProvider.$allTransitiveDependencies2,
           ResolveCurrentScreenProvider.$allTransitiveDependencies3,
           ResolveCurrentScreenProvider.$allTransitiveDependencies4,
+          ResolveCurrentScreenProvider.$allTransitiveDependencies5,
         },
       );
 
@@ -636,6 +695,8 @@ final class ResolveCurrentScreenProvider
       LocalParticipantIdentityProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies4 =
       LocalParticipantIdentityProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies5 =
+      LocalParticipantIdentityProvider.$allTransitiveDependencies4;
 
   @override
   String debugGetCreateSourceHash() => _$resolveCurrentScreenHash();
@@ -688,11 +749,12 @@ final class AdmittedSessionParticipantIdentitiesProvider
         argument: null,
         retry: null,
         name: r'admittedSessionParticipantIdentitiesProvider',
-        isAutoDispose: false,
+        isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           sessionScopeProvider,
           keeperIdentityProvider,
           currentSessionProvider,
+          currentSessionRuntimeProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           AdmittedSessionParticipantIdentitiesProvider
@@ -703,6 +765,8 @@ final class AdmittedSessionParticipantIdentitiesProvider
               .$allTransitiveDependencies2,
           AdmittedSessionParticipantIdentitiesProvider
               .$allTransitiveDependencies3,
+          AdmittedSessionParticipantIdentitiesProvider
+              .$allTransitiveDependencies4,
         },
       );
 
@@ -711,6 +775,7 @@ final class AdmittedSessionParticipantIdentitiesProvider
   static final $allTransitiveDependencies2 =
       KeeperIdentityProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies3 = currentSessionProvider;
+  static final $allTransitiveDependencies4 = currentSessionRuntimeProvider;
 
   @override
   String debugGetCreateSourceHash() =>
@@ -731,7 +796,7 @@ final class AdmittedSessionParticipantIdentitiesProvider
 }
 
 String _$admittedSessionParticipantIdentitiesHash() =>
-    r'091e44df86594dfca8dca715fb6f816f2729d282';
+    r'abb9f2e3b8f7f79020e29951c1c2e8c5acc898ca';
 
 /// Read-only presentation projection of the session admission roster.
 ///
@@ -794,6 +859,7 @@ final class VisibleSessionParticipantLayoutProvider
           VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies2,
           VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3,
           VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4,
+          VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5,
         },
       );
 
@@ -806,6 +872,8 @@ final class VisibleSessionParticipantLayoutProvider
       AdmittedSessionParticipantIdentitiesProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies4 =
       AdmittedSessionParticipantIdentitiesProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies5 =
+      AdmittedSessionParticipantIdentitiesProvider.$allTransitiveDependencies4;
 
   @override
   String debugGetCreateSourceHash() => _$visibleSessionParticipantLayoutHash();
@@ -866,6 +934,7 @@ final class SessionParticipantsProvider
           SessionParticipantsProvider.$allTransitiveDependencies3,
           SessionParticipantsProvider.$allTransitiveDependencies4,
           SessionParticipantsProvider.$allTransitiveDependencies5,
+          SessionParticipantsProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -881,6 +950,8 @@ final class SessionParticipantsProvider
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$sessionParticipantsHash();
@@ -1545,7 +1616,7 @@ final class SessionChatThreadTargetProvider
         argument: null,
         retry: null,
         name: r'sessionChatThreadTargetProvider',
-        isAutoDispose: false,
+        isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           sessionScopeProvider,
           sessionParticipantsProvider,
@@ -1566,6 +1637,7 @@ final class SessionChatThreadTargetProvider
           SessionChatThreadTargetProvider.$allTransitiveDependencies8,
           SessionChatThreadTargetProvider.$allTransitiveDependencies9,
           SessionChatThreadTargetProvider.$allTransitiveDependencies10,
+          SessionChatThreadTargetProvider.$allTransitiveDependencies11,
         },
       );
 
@@ -1581,11 +1653,13 @@ final class SessionChatThreadTargetProvider
       SessionParticipantsProvider.$allTransitiveDependencies4;
   static final $allTransitiveDependencies6 =
       SessionParticipantsProvider.$allTransitiveDependencies5;
-  static final $allTransitiveDependencies7 = localParticipantIdentityProvider;
-  static final $allTransitiveDependencies8 =
+  static final $allTransitiveDependencies7 =
+      SessionParticipantsProvider.$allTransitiveDependencies6;
+  static final $allTransitiveDependencies8 = localParticipantIdentityProvider;
+  static final $allTransitiveDependencies9 =
       LocalParticipantIdentityProvider.$allTransitiveDependencies2;
-  static final $allTransitiveDependencies9 = currentSessionEventProvider;
-  static final $allTransitiveDependencies10 = sessionMessagesProvider;
+  static final $allTransitiveDependencies10 = currentSessionEventProvider;
+  static final $allTransitiveDependencies11 = sessionMessagesProvider;
 
   @override
   String debugGetCreateSourceHash() => _$sessionChatThreadTargetHash();
@@ -1604,7 +1678,7 @@ final class SessionChatThreadTargetProvider
 }
 
 String _$sessionChatThreadTargetHash() =>
-    r'57e84c21443d4907eb16e922c1e9049daed30693';
+    r'728183c57df1bd0edf27aff48bf0fde93038f6f8';
 
 /// Current in-call thread. Null is the Everyone group thread.
 ///
@@ -1670,7 +1744,7 @@ final class SessionChatUnreadThreadsProvider
 }
 
 String _$sessionChatUnreadThreadsHash() =>
-    r'b32426b809dcdf177184fadb72c7fca9e13845e7';
+    r'61ff3bdd11b9745308cb33b3970c46ba192ce6d5';
 
 /// Threads with messages the user has not viewed in a mounted chat panel.
 
@@ -1691,6 +1765,67 @@ abstract class _$SessionChatUnreadThreads extends $Notifier<Set<String?>> {
     return element.handleCreate(ref, build);
   }
 }
+
+/// Most recently unread thread, including the Everyone thread when selected.
+
+@ProviderFor(latestUnreadSessionChatThread)
+final latestUnreadSessionChatThreadProvider =
+    LatestUnreadSessionChatThreadProvider._();
+
+/// Most recently unread thread, including the Everyone thread when selected.
+
+final class LatestUnreadSessionChatThreadProvider
+    extends
+        $FunctionalProvider<
+          ({String? thread})?,
+          ({String? thread})?,
+          ({String? thread})?
+        >
+    with $Provider<({String? thread})?> {
+  /// Most recently unread thread, including the Everyone thread when selected.
+  LatestUnreadSessionChatThreadProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'latestUnreadSessionChatThreadProvider',
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[sessionChatUnreadThreadsProvider],
+        $allTransitiveDependencies: <ProviderOrFamily>[
+          LatestUnreadSessionChatThreadProvider.$allTransitiveDependencies0,
+          LatestUnreadSessionChatThreadProvider.$allTransitiveDependencies1,
+        ],
+      );
+
+  static final $allTransitiveDependencies0 = sessionChatUnreadThreadsProvider;
+  static final $allTransitiveDependencies1 =
+      SessionChatUnreadThreadsProvider.$allTransitiveDependencies0;
+
+  @override
+  String debugGetCreateSourceHash() => _$latestUnreadSessionChatThreadHash();
+
+  @$internal
+  @override
+  $ProviderElement<({String? thread})?> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  ({String? thread})? create(Ref ref) {
+    return latestUnreadSessionChatThread(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(({String? thread})? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<({String? thread})?>(value),
+    );
+  }
+}
+
+String _$latestUnreadSessionChatThreadHash() =>
+    r'86fbde4645c4e36f623d7aee83a82b92f6582430';
 
 /// Last chat message if available.
 
@@ -1880,6 +2015,7 @@ final class SpeakingNowIdentityProvider
           SpeakingNowIdentityProvider.$allTransitiveDependencies3,
           SpeakingNowIdentityProvider.$allTransitiveDependencies4,
           SpeakingNowIdentityProvider.$allTransitiveDependencies5,
+          SpeakingNowIdentityProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -1895,6 +2031,8 @@ final class SpeakingNowIdentityProvider
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$speakingNowIdentityHash();
@@ -1944,6 +2082,7 @@ final class NextSpeakerIdentityProvider
           NextSpeakerIdentityProvider.$allTransitiveDependencies3,
           NextSpeakerIdentityProvider.$allTransitiveDependencies4,
           NextSpeakerIdentityProvider.$allTransitiveDependencies5,
+          NextSpeakerIdentityProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -1959,6 +2098,8 @@ final class NextSpeakerIdentityProvider
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$nextSpeakerIdentityHash();
@@ -2072,6 +2213,7 @@ final class FeaturedParticipantProvider
           FeaturedParticipantProvider.$allTransitiveDependencies3,
           FeaturedParticipantProvider.$allTransitiveDependencies4,
           FeaturedParticipantProvider.$allTransitiveDependencies5,
+          FeaturedParticipantProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -2086,6 +2228,8 @@ final class FeaturedParticipantProvider
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$featuredParticipantHash();
@@ -2202,6 +2346,7 @@ final class SpeakingNextParticipantProvider
           SpeakingNextParticipantProvider.$allTransitiveDependencies3,
           SpeakingNextParticipantProvider.$allTransitiveDependencies4,
           SpeakingNextParticipantProvider.$allTransitiveDependencies5,
+          SpeakingNextParticipantProvider.$allTransitiveDependencies6,
         },
       );
 
@@ -2217,6 +2362,8 @@ final class SpeakingNextParticipantProvider
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies3;
   static final $allTransitiveDependencies5 =
       VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 =
+      VisibleSessionParticipantLayoutProvider.$allTransitiveDependencies5;
 
   @override
   String debugGetCreateSourceHash() => _$speakingNextParticipantHash();
@@ -2266,16 +2413,24 @@ final class CurrentSessionEventProvider
         retry: null,
         name: r'currentSessionEventProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[currentSessionProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        dependencies: <ProviderOrFamily>[
+          currentSessionProvider,
+          currentSessionRuntimeProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
           CurrentSessionEventProvider.$allTransitiveDependencies0,
           CurrentSessionEventProvider.$allTransitiveDependencies1,
-        ],
+          CurrentSessionEventProvider.$allTransitiveDependencies2,
+          CurrentSessionEventProvider.$allTransitiveDependencies3,
+        },
       );
 
   static final $allTransitiveDependencies0 = currentSessionProvider;
   static final $allTransitiveDependencies1 =
       CurrentSessionProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = currentSessionRuntimeProvider;
+  static final $allTransitiveDependencies3 =
+      CurrentSessionRuntimeProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$currentSessionEventHash();
@@ -2301,7 +2456,7 @@ final class CurrentSessionEventProvider
 }
 
 String _$currentSessionEventHash() =>
-    r'd09dbffa79ec5ad5b824df13d619717a32fe6192';
+    r'535f77c01010461a4c614895c1ca98621294f380';
 
 /// Whether the signed-in user is keeper for the current session.
 
@@ -2396,6 +2551,7 @@ final class IsMyTurnProvider extends $FunctionalProvider<bool, bool, bool>
           IsMyTurnProvider.$allTransitiveDependencies6,
           IsMyTurnProvider.$allTransitiveDependencies7,
           IsMyTurnProvider.$allTransitiveDependencies8,
+          IsMyTurnProvider.$allTransitiveDependencies9,
         },
       );
 
@@ -2408,12 +2564,14 @@ final class IsMyTurnProvider extends $FunctionalProvider<bool, bool, bool>
       LocalParticipantIdentityProvider.$allTransitiveDependencies2;
   static final $allTransitiveDependencies4 =
       LocalParticipantIdentityProvider.$allTransitiveDependencies3;
-  static final $allTransitiveDependencies5 = speakingNowIdentityProvider;
-  static final $allTransitiveDependencies6 =
-      SpeakingNowIdentityProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies5 =
+      LocalParticipantIdentityProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 = speakingNowIdentityProvider;
   static final $allTransitiveDependencies7 =
-      SpeakingNowIdentityProvider.$allTransitiveDependencies3;
+      SpeakingNowIdentityProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies8 =
+      SpeakingNowIdentityProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies9 =
       SpeakingNowIdentityProvider.$allTransitiveDependencies4;
 
   @override
@@ -2471,6 +2629,7 @@ final class AmNextSpeakerProvider extends $FunctionalProvider<bool, bool, bool>
           AmNextSpeakerProvider.$allTransitiveDependencies6,
           AmNextSpeakerProvider.$allTransitiveDependencies7,
           AmNextSpeakerProvider.$allTransitiveDependencies8,
+          AmNextSpeakerProvider.$allTransitiveDependencies9,
         },
       );
 
@@ -2483,12 +2642,14 @@ final class AmNextSpeakerProvider extends $FunctionalProvider<bool, bool, bool>
       LocalParticipantIdentityProvider.$allTransitiveDependencies2;
   static final $allTransitiveDependencies4 =
       LocalParticipantIdentityProvider.$allTransitiveDependencies3;
-  static final $allTransitiveDependencies5 = nextSpeakerIdentityProvider;
-  static final $allTransitiveDependencies6 =
-      NextSpeakerIdentityProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies5 =
+      LocalParticipantIdentityProvider.$allTransitiveDependencies4;
+  static final $allTransitiveDependencies6 = nextSpeakerIdentityProvider;
   static final $allTransitiveDependencies7 =
-      NextSpeakerIdentityProvider.$allTransitiveDependencies3;
+      NextSpeakerIdentityProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies8 =
+      NextSpeakerIdentityProvider.$allTransitiveDependencies3;
+  static final $allTransitiveDependencies9 =
       NextSpeakerIdentityProvider.$allTransitiveDependencies4;
 
   @override

@@ -63,7 +63,7 @@ final class SessionMessagingControllerProvider
 }
 
 String _$sessionMessagingControllerHash() =>
-    r'2eb3c885e2d25c88bc1ac50a899ae3d7f83bf499';
+    r'89fa28cf48b42824e45d84d99579e9047fd4878a';
 
 /// Thin compatibility facade. Feature owners hold state and implement protocols.
 

@@ -1,0 +1,15 @@
+name: totem_test_support
+publish_to: none
+version: 0.0.1
+resolution: workspace
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  mocktail: ^1.0.4
+  flutter:
+    sdk: flutter
+  totem_core:
+    path: ../totem_core
+  url_launcher_platform_interface: any

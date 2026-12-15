@@ -59,7 +59,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
     _notification?.dismissActive();
 
     if (fromUnread) {
-      ref.read(sessionChatThreadTargetProvider.notifier).target = thread;
+      ref.read(sessionChatThreadTargetProvider.notifier).selectThread(thread);
     }
 
     final chat = ref.read(sessionPresentationProvider.notifier);
@@ -120,9 +120,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
         semanticsLabel: 'Chat',
         role: ActionBarButtonRole.sheet(open: isChatOpen),
         onPressed: () {
-          final latestUnread = ref
-              .read(sessionChatUnreadThreadsProvider.notifier)
-              .latestUnreadThread;
+          final latestUnread = ref.read(latestUnreadSessionChatThreadProvider);
           _toggleChat(
             thread: latestUnread?.thread,
             fromUnread: latestUnread != null,

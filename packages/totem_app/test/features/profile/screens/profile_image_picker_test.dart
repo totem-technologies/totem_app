@@ -15,29 +15,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_app/features/profile/screens/profile_image_picker.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 
-final class _FakeUserProfileController extends UserProfileController {
-  final _firstUpdate = Completer<bool>();
-  var _calls = 0;
-
-  int callCount() => _calls;
-  Completer<bool> firstUpdate() => _firstUpdate;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<bool> updateUserProfile({
-    String? name,
-    String? email,
-    Object? profileImage,
-    Object? profileAvatarType,
-    String? avatarSeed,
-  }) {
-    _calls++;
-    return _calls == 1 ? _firstUpdate.future : Future.value(true);
-  }
-}
-
 List<int> header(String type, String brand) => [
   0,
   0,
@@ -75,7 +52,19 @@ void main() {
     final auth = TestMobileAuthController(
       initialState: AuthState.authenticated(user: user),
     );
-    final profile = _FakeUserProfileController();
+    final profile = TestUserProfileController();
+    final firstUpdate = Completer<void>();
+    profile.setUpdateUserProfileHandler(({
+      name,
+      email,
+      profileImage,
+      profileAvatarType,
+      avatarSeed,
+    }) {
+      return profile.updateUserProfileCallCount() == 1
+          ? firstUpdate.future
+          : Future<void>.value();
+    });
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -99,10 +88,10 @@ void main() {
 
     await tester.tap(find.text('Save'));
     await tester.pump();
-    check(profile.callCount()).equals(1);
+    check(profile.updateUserProfileCallCount()).equals(1);
     check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
-    profile.firstUpdate().completeError(Exception('save failed'));
+    firstUpdate.completeError(Exception('save failed'));
     await tester.pump();
     check(tester.takeException()).isNull();
     check(tester.widgetList(find.byType(LoadingIndicator))).isEmpty();
@@ -110,7 +99,7 @@ void main() {
 
     await tester.tap(find.text('Save'));
     await tester.pump();
-    check(profile.callCount()).equals(2);
+    check(profile.updateUserProfileCallCount()).equals(2);
     await tester.pumpAndSettle();
     check(tester.widgetList(find.text('Open picker'))).length.equals(1);
     await tester.pumpWidget(const SizedBox.shrink());

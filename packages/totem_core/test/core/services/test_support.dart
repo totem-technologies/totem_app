@@ -1,4 +1,4 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/core/services/secure_storage.dart';
 
-class MockSecureStorage extends Mock implements SecureStorage {}
+class MockConnectivity extends Mock implements Connectivity {}

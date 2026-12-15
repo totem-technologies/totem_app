@@ -11,12 +11,14 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/banned_participants_modal.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
-import '../controllers/core/session_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../session_test_mocks.dart';
+
+final _keepers = Expando<SessionKeeperController>();
 
 void main() {
   setUpAll(TestWidgetsFlutterBinding.ensureInitialized);
@@ -27,8 +29,7 @@ void main() {
   }) {
     final session = MockSessionController();
     final keeper = MockSessionKeeperController();
-
-    when(() => session.keeper).thenReturn(keeper);
+    _keepers[session] = keeper;
     when(() => session.state).thenReturn(state);
 
     if (unbanHandler != null) {
@@ -59,6 +60,9 @@ void main() {
             () => FakeAuthController(AuthState.unauthenticated()),
           ),
           currentSessionProvider.overrideWith((ref) => session),
+          sessionKeeperControllerProvider(session).overrideWith(
+            () => SessionKeeperControllerNotifierMock(_keepers[session]!),
+          ),
           currentSessionStateProvider.overrideWith((ref) => state),
           userProfileProvider.overrideWith(
             (ref, slug) => Future.syncValue(

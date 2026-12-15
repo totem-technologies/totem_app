@@ -16,6 +16,8 @@ import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_cues_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/receive_totem_screen.dart';
@@ -24,35 +26,16 @@ import 'package:totem_core/features/sessions/widgets/action_button.dart';
 
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../setup.dart';
+import '../../../support/fake_session_cues_service.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
-import '../controllers/core/session_controller_mock.dart';
-import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../media/test_room_transport.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
-
-class _TestSessionCuesService extends SessionCuesService {
-  int actionPulseCount = 0;
-
-  @override
-  Future<void> pulseActionCompletion() async {
-    actionPulseCount += 1;
-  }
-
-  @override
-  Future<void> playSessionTransitionCue() async {}
-
-  @override
-  Future<void> playTotemReceivedCue() async {}
-
-  @override
-  void dispose() {}
-}
 
 SessionRoomState _buildState({
   RoomStatus status = RoomStatus.active,
@@ -113,19 +96,15 @@ void main() {
     localParticipant = MockLocalParticipant('user-1');
     room = FakeRoom(localParticipant);
 
-    when(() => session.room).thenReturn(room);
+    when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
     final transport = TestRoomTransport(room);
     addTearDown(transport.dispose);
-    when(() => session.transport).thenReturn(transport);
-    when(() => session.devices).thenReturn(devices);
+    when(() => sessionRuntimeMock(session).transport).thenReturn(transport);
+
     when(() => session.options).thenReturn(testSessionOptions);
-    when(() => session.keeper).thenReturn(keeper);
+    when(() => session.shouldEnableMicrophone()).thenReturn(false);
+
     when(() => session.isCurrentUserKeeper()).thenReturn(false);
-    when(() => devices.isCameraEnabled).thenReturn(false);
-    when(() => devices.isMicrophoneEnabled).thenReturn(false);
-    when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-    when(() => devices.selectedCameraDeviceId).thenReturn(null);
-    when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
 
     when(
       () => devices.turnOn(MediaKind.microphone),
@@ -157,7 +136,7 @@ void main() {
   }) async {
     final sessionState = state ?? _buildState();
     when(() => session.state).thenReturn(sessionState);
-    final testCuesService = feedbackService ?? _TestSessionCuesService();
+    final testCuesService = feedbackService ?? FakeSessionCuesService();
 
     final mouseGesture = await tester.createGesture(
       kind: PointerDeviceKind.mouse,
@@ -175,6 +154,10 @@ void main() {
             () => FakeAuthController(testAuthenticatedState(isStaff: isStaff)),
           ),
           currentSessionProvider.overrideWith((ref) => session),
+          sessionKeeperControllerProvider(
+            session,
+          ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
+          localParticipantIdentityProvider.overrideWithValue('user-1'),
           currentSessionStateProvider.overrideWithValue(sessionState),
           roomStatusProvider.overrideWith((ref) => RoomStatus.active),
           currentSessionPromptProvider.overrideWith((ref) => roundMessage),
@@ -252,11 +235,13 @@ void main() {
       check(tester.widgetList(find.text('Unmute Anyway'))).length.equals(1);
       await tester.tap(find.text('Unmute Anyway'));
       await tester.pumpAndSettle();
-      check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+      check(
+        mockSessionLocalMedia(session).microphoneCommands,
+      ).deepEquals([true]);
 
       await tester.tap(find.bySemanticsLabel('Camera off'));
       await tester.pump();
-      check(session.mockLocalMedia.cameraCommands).deepEquals([true]);
+      check(mockSessionLocalMedia(session).cameraCommands).deepEquals([true]);
     });
 
     testWidgets('toggles mic and camera from desktop shortcuts', (
@@ -267,11 +252,13 @@ void main() {
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
         await tester.pump();
-        verify(() => devices.turnOn(MediaKind.microphone)).called(1);
+        check(
+          mockSessionLocalMedia(session).microphoneCommands,
+        ).deepEquals([true]);
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.pump();
-        verify(() => devices.turnOn(MediaKind.camera)).called(1);
+        check(mockSessionLocalMedia(session).cameraCommands).deepEquals([true]);
       });
     });
 
@@ -346,7 +333,7 @@ void main() {
         ..physicalSize = const Size(360, 740)
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final feedbackService = _TestSessionCuesService();
+      final feedbackService = FakeSessionCuesService();
 
       await pumpReceiveTotem(tester, feedbackService: feedbackService);
 
@@ -366,7 +353,7 @@ void main() {
           callCount += 1;
           if (callCount == 1) throw AppNetworkException.noConnection();
         });
-        final feedbackService = _TestSessionCuesService();
+        final feedbackService = FakeSessionCuesService();
         await pumpReceiveTotem(tester, feedbackService: feedbackService);
 
         await tester.tap(find.byType(ActionButton));

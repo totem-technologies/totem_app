@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:livekit_client/livekit_client.dart'
     hide Session, SessionOptions;
 import 'package:material_ui/material_ui.dart';
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -12,8 +13,12 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_chat_provider.dart';
+
+export 'package:totem_core/features/sessions/controllers/core/session_controller.dart'
+    show sessionRuntimeProvider;
 
 part 'session_scope_provider.g.dart';
 
@@ -91,6 +96,15 @@ SessionRoomState? currentSessionState(Ref ref) {
   return ref.watch(sessionControllerProvider(options));
 }
 
+@Riverpod(dependencies: [currentSession, currentSessionState])
+SessionRuntime? currentSessionRuntime(Ref ref) {
+  ref.watch(currentSessionStateProvider);
+  final controller = ref.watch(currentSessionProvider);
+  return controller == null
+      ? null
+      : ref.watch(sessionRuntimeProvider(controller));
+}
+
 // ===== Granular Selectors =====
 // These allow widgets to watch only specific fields, minimizing rebuilds.
 
@@ -148,10 +162,12 @@ TurnState turnState(Ref ref) {
       TurnState.idle;
 }
 
-@Riverpod(dependencies: [currentSession, connectionState])
+@Riverpod(
+  dependencies: [currentSession, connectionState, currentSessionRuntime],
+)
 String? localParticipantIdentity(Ref ref) {
   ref.watch(connectionStateProvider);
-  return ref.watch(currentSessionProvider)?.transport?.localIdentity;
+  return ref.watch(currentSessionRuntimeProvider)?.transport?.localIdentity;
 }
 
 @Riverpod(dependencies: [currentSessionState, localParticipantIdentity])
@@ -217,8 +233,12 @@ RoomScreen? resolveCurrentScreen(Ref ref) {
 /// Before a client receives a roster, only the room state's keeper is visible.
 /// The Keeper remains visible while authoritative recovery is unavailable.
 @Riverpod(
-  keepAlive: true,
-  dependencies: [sessionScope, keeperIdentity, currentSession],
+  dependencies: [
+    sessionScope,
+    keeperIdentity,
+    currentSession,
+    currentSessionRuntime,
+  ],
 )
 class AdmittedSessionParticipantIdentities
     extends _$AdmittedSessionParticipantIdentities {
@@ -226,7 +246,7 @@ class AdmittedSessionParticipantIdentities
   Set<String> build() {
     ref.watch(sessionScopeProvider);
     final keeperIdentity = ref.watch(keeperIdentityProvider);
-    final candidate = ref.watch(currentSessionProvider)?.admission;
+    final candidate = ref.watch(currentSessionRuntimeProvider)?.admission;
     final service = candidate?.mounted == true ? candidate : null;
     void changed() {
       if (ref.mounted) {
@@ -441,7 +461,6 @@ String? sessionChatTwoPersonPeer(
 /// Scoped alongside [SessionPresentation]; a thread target from a previous circle
 /// names a keeper who isn't in this one, and every send would be rejected.
 @Riverpod(
-  keepAlive: true,
   dependencies: [
     sessionScope,
     sessionParticipants,
@@ -522,14 +541,12 @@ class SessionChatThreadTarget extends _$SessionChatThreadTarget {
     } else if (peer == null &&
         _automaticTarget != null &&
         state == _automaticTarget) {
-      target = null;
+      selectThread(null);
     }
   }
 
-  /// Null is the Everyone thread.
-  String? get target => state;
-
-  set target(String? identity) {
+  /// Selects a thread. Null is the Everyone thread.
+  void selectThread(String? identity) {
     final peer = _peer();
     if (peer != null &&
         identity != peer &&
@@ -564,11 +581,6 @@ class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
     return <String?>{};
   }
 
-  /// Null means there are no unread threads; a non-null value can contain a
-  /// null thread for the Everyone thread.
-  ({String? thread})? get latestUnreadThread =>
-      state.isEmpty ? null : (thread: state.last);
-
   void markUnread(String? thread, {SessionChatMessage? message}) {
     if (message != null) (_messages[thread] ??= {}).add(message);
     state = {...state}
@@ -588,6 +600,13 @@ class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
     if (!state.contains(thread)) return;
     state = {...state}..remove(thread);
   }
+}
+
+/// Most recently unread thread, including the Everyone thread when selected.
+@Riverpod(dependencies: [SessionChatUnreadThreads])
+({String? thread})? latestUnreadSessionChatThread(Ref ref) {
+  final unread = ref.watch(sessionChatUnreadThreadsProvider);
+  return unread.isEmpty ? null : (thread: unread.last);
 }
 
 /// Last chat message if available.
@@ -688,9 +707,9 @@ ParticipantInfo? speakingNextParticipant(Ref ref) {
 }
 
 /// Active session payload.
-@Riverpod(dependencies: [currentSession])
+@Riverpod(dependencies: [currentSession, currentSessionRuntime])
 SessionDetailSchema? currentSessionEvent(Ref ref) {
-  return ref.watch(currentSessionProvider.select((s) => s?.session));
+  return ref.watch(currentSessionRuntimeProvider)?.session;
 }
 
 /// Whether the signed-in user is keeper for the current session.

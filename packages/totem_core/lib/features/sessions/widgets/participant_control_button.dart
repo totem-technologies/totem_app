@@ -214,7 +214,11 @@ class _ParticipantControlButtonState
     // The tile can unmount while the command runs, e.g. after a removal.
     final name = widget.participant.name;
     try {
-      if (session != null) await command(session.keeper);
+      if (session != null) {
+        await command(
+          ref.read(sessionKeeperControllerProvider(session).notifier),
+        );
+      }
     } catch (error, stackTrace) {
       feedback.report(action, error, subject: name, stackTrace: stackTrace);
     } finally {

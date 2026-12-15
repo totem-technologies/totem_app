@@ -18,7 +18,7 @@ import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import '../../../../setup.dart';
 import '../../../permissions/fake_media_permission_adapter.dart';
 import '../../media/fake_local_media.dart';
-import '../core/session_controller_mock.dart';
+import '../../session_test_mocks.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,12 +27,14 @@ void main() {
 
   group('SessionDeviceController', () {
     late FakeSessionController session;
+    late FakeSessionControllerFixture fixture;
     late FakeLocalMedia media;
     late ProviderContainer container;
 
     setUp(() {
-      session = FakeSessionController();
-      media = session.mockLocalMedia;
+      fixture = FakeSessionControllerFixture();
+      session = FakeSessionController(fixture: fixture);
+      media = fixture.mockLocalMedia;
       container = ProviderContainer(
         overrides: grantedMediaPermissionOverrides(),
       );
@@ -50,11 +52,11 @@ void main() {
 
     test('browser route notifications are enabled after setup', () async {
       final devices = controller();
-      check(devices.audioRouteNotificationsEnabled).isFalse();
+      check(deviceState().audioRouteNotificationsEnabled).isFalse();
       await devices.setupDeviceChangeListener();
-      check(devices.audioRouteNotificationsEnabled).isTrue();
+      check(deviceState().audioRouteNotificationsEnabled).isTrue();
       await devices.stopDeviceChangeListener();
-      check(devices.audioRouteNotificationsEnabled).isFalse();
+      check(deviceState().audioRouteNotificationsEnabled).isFalse();
     }, skip: !kIsWeb);
 
     test(
@@ -145,7 +147,7 @@ void main() {
     });
 
     test('controls show the join preference until tracks are published', () {
-      session.mockOptions = const SessionOptions(
+      fixture.mockOptions = const SessionOptions(
         sessionSlug: 'test-session',
         token: 'test-token',
         cameraEnabled: true,
@@ -170,7 +172,7 @@ void main() {
     });
 
     test('the microphone shows off when joining muted as a listener', () {
-      session
+      fixture
         ..mockOptions = const SessionOptions(
           sessionSlug: 'test-session',
           token: 'test-token',
@@ -187,7 +189,7 @@ void main() {
     });
 
     test('the microphone follows the session until it is published', () {
-      session
+      fixture
         ..mockOptions = const SessionOptions(
           sessionSlug: 'test-session',
           token: 'test-token',
@@ -201,14 +203,14 @@ void main() {
       check(deviceState().isMicrophoneOn).isFalse();
 
       // The participant receives the totem before their microphone publishes.
-      session.mockShouldEnableMicrophone = true;
+      fixture.mockShouldEnableMicrophone = true;
       controller().syncWithSession();
 
       check(deviceState().isMicrophoneOn).isTrue();
     });
 
     test('controls show off once a published track is removed', () {
-      session.mockOptions = const SessionOptions(
+      fixture.mockOptions = const SessionOptions(
         sessionSlug: 'test-session',
         token: 'test-token',
         cameraEnabled: true,
@@ -386,17 +388,13 @@ void main() {
       },
     );
 
-    test(
-      'choosing the speaker routes audio and becomes the preference',
-      () async {
-        final devices = controller();
+    test('choosing the speaker routes audio', () async {
+      final devices = controller();
 
-        await devices.setSpeakerphone(false);
+      await devices.setSpeakerphone(false);
 
-        check(media.isSpeakerOutputPreferred).isFalse();
-        check(devices.userSpeakerPreference).isFalse();
-      },
-    );
+      check(media.isSpeakerOutputPreferred).isFalse();
+    });
 
     test(
       'a headset disconnect is reported even when the speaker state is unchanged',
@@ -416,14 +414,19 @@ void main() {
       },
     );
 
-    test('joining a session replaces an earlier speaker choice', () async {
-      final devices = controller();
-      await devices.setSpeakerphone(false);
+    test(
+      'joining replaces the speaker preference used for route changes',
+      () async {
+        final devices = controller();
+        await devices.setSpeakerphone(false);
+        devices.resetSpeakerRoutingDefaults();
 
-      devices.resetSpeakerRoutingDefaults();
+        await devices.handleExternalOutputChanged(true);
+        await devices.handleExternalOutputChanged(false);
 
-      check(devices.userSpeakerPreference).isTrue();
-    });
+        check(media.isSpeakerOutputPreferred).isTrue();
+      },
+    );
 
     test('a later manual speaker choice wins over a route in flight', () async {
       final subscription = container.listen(
@@ -444,19 +447,20 @@ void main() {
 
       check(media.speakerOutputCommands).deepEquals([true, false]);
       check(media.isSpeakerOutputPreferred).isFalse();
-      check(devices.userSpeakerPreference).isFalse();
     });
   });
 
   group('SessionDeviceController access', () {
     late FakeSessionController session;
+    late FakeSessionControllerFixture fixture;
     late FakeLocalMedia media;
     late ProviderContainer container;
     late FakeMediaPermissionAdapter adapter;
 
     setUp(() {
-      session = FakeSessionController();
-      media = session.mockLocalMedia;
+      fixture = FakeSessionControllerFixture();
+      session = FakeSessionController(fixture: fixture);
+      media = fixture.mockLocalMedia;
       adapter = FakeMediaPermissionAdapter();
       container =
           ProviderContainer(
@@ -492,7 +496,7 @@ void main() {
     test('X13: a microphone lost mid-call is reported and shown off', () async {
       media.isMicrophoneEnabled = true;
       final stopped = <MediaKind>[];
-      controller().deviceNeedsAttention.listen(stopped.add);
+      controller().listenForDeviceNeedsAttention(stopped.add);
       await container
           .read(mediaPermissionControllerProvider.notifier)
           .refresh();
@@ -524,7 +528,7 @@ void main() {
 
     test('a device lost while off is not announced', () async {
       final stopped = <MediaKind>[];
-      controller().deviceNeedsAttention.listen(stopped.add);
+      controller().listenForDeviceNeedsAttention(stopped.add);
 
       media.loseCapture(MediaKind.microphone);
       await pumpEventQueue();
@@ -582,7 +586,7 @@ void main() {
             .read(mediaPermissionControllerProvider.notifier)
             .refresh();
         final blocked = <(MediaKind, TurnOnBlocker)>[];
-        controller().turnOnBlocked.listen(blocked.add);
+        controller().listenForTurnOnBlocked(blocked.add);
         media.onMicrophoneCommand = (_) async =>
             throw MediaPublishException(TimeoutException('publish'));
 
@@ -628,7 +632,7 @@ void main() {
 
     test('a publish failure after a newer turn-off says nothing', () async {
       final blocked = <(MediaKind, TurnOnBlocker)>[];
-      controller().turnOnBlocked.listen(blocked.add);
+      controller().listenForTurnOnBlocked(blocked.add);
       final publishing = Completer<void>();
       media.onCameraCommand = (enabled) =>
           enabled ? publishing.future : Future<void>.value();
@@ -649,7 +653,7 @@ void main() {
 
     test('X14: turning a device on with no room says so', () async {
       final blocked = <(MediaKind, TurnOnBlocker)>[];
-      controller().turnOnBlocked.listen(blocked.add);
+      controller().listenForTurnOnBlocked(blocked.add);
       media.isAvailable = false;
 
       final outcome = await controller().turnOn(MediaKind.camera);
@@ -680,8 +684,8 @@ void main() {
     });
 
     test('a participant can unmute while the keeper is away', () async {
-      final state = session.mockState;
-      session.mockState = SessionRoomState(
+      final state = fixture.mockState;
+      fixture.mockState = SessionRoomState(
         connection: state.connection,
         participants: ParticipantsState(
           participants: [
@@ -696,7 +700,7 @@ void main() {
       );
 
       final blocked = <(MediaKind, TurnOnBlocker)>[];
-      controller().turnOnBlocked.listen(blocked.add);
+      controller().listenForTurnOnBlocked(blocked.add);
 
       final outcome = await controller().turnOn(MediaKind.microphone);
       await pumpEventQueue();
@@ -713,7 +717,7 @@ void main() {
       media.onCameraSwitch = () async => throw Exception('NotFoundError');
 
       final flagged = <MediaKind>[];
-      controller().deviceNeedsAttention.listen(flagged.add);
+      controller().listenForDeviceNeedsAttention(flagged.add);
 
       await controller().switchCameraPosition();
       await pumpEventQueue();
@@ -754,7 +758,7 @@ void main() {
           .read(mediaPermissionControllerProvider.notifier)
           .refresh();
       final blocked = <(MediaKind, TurnOnBlocker)>[];
-      controller().turnOnBlocked.listen(blocked.add);
+      controller().listenForTurnOnBlocked(blocked.add);
       media.appliesCommands = false;
 
       final outcome = await controller().turnOn(MediaKind.camera);

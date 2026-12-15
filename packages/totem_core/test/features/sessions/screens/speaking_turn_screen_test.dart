@@ -17,6 +17,8 @@ import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_cues_provider.dart';
@@ -28,35 +30,16 @@ import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../setup.dart';
+import '../../../support/fake_session_cues_service.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
-import '../controllers/core/session_controller_mock.dart';
-import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../media/test_room_transport.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
-
-class _TestSessionCuesService extends SessionCuesService {
-  int actionPulseCount = 0;
-
-  @override
-  Future<void> pulseActionCompletion() async {
-    actionPulseCount += 1;
-  }
-
-  @override
-  Future<void> playSessionTransitionCue() async {}
-
-  @override
-  Future<void> playTotemReceivedCue() async {}
-
-  @override
-  void dispose() {}
-}
 
 ParticipantInfo _mockRemote(String id, String name) =>
     testParticipant(id, name: name);
@@ -129,7 +112,7 @@ void main() {
   late MockSessionController session;
   late MockSessionKeeperController keeper;
   late MockSessionDeviceController devices;
-  late MockSessionMessagingController messaging;
+  late MockSessionReactionsService reactions;
   late MockLocalParticipant localParticipant;
   late FakeRoom room;
 
@@ -143,25 +126,21 @@ void main() {
     session = MockSessionController();
     keeper = MockSessionKeeperController();
     devices = MockSessionDeviceController();
-    messaging = MockSessionMessagingController();
+    reactions = MockSessionReactionsService();
     localParticipant = MockLocalParticipant('user-1');
     room = FakeRoom(localParticipant);
 
-    when(() => session.room).thenReturn(room);
+    when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
     final transport = TestRoomTransport(room);
     addTearDown(transport.dispose);
-    when(() => session.transport).thenReturn(transport);
-    when(() => session.keeper).thenReturn(keeper);
+    when(() => sessionRuntimeMock(session).transport).thenReturn(transport);
+
     when(() => keeper.silenceIfNoLongerSpeaking()).thenAnswer((_) async {});
-    when(() => session.devices).thenReturn(devices);
-    when(() => session.messaging).thenReturn(messaging);
+
+    when(() => sessionRuntimeMock(session).reactions).thenReturn(reactions);
     when(() => session.options).thenReturn(testSessionOptions);
+    when(() => session.shouldEnableMicrophone()).thenReturn(false);
     when(() => session.isCurrentUserKeeper()).thenReturn(true);
-    when(() => devices.isCameraEnabled).thenReturn(false);
-    when(() => devices.isMicrophoneEnabled).thenReturn(false);
-    when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-    when(() => devices.selectedCameraDeviceId).thenReturn(null);
-    when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
     when(
       () => devices.turnOn(MediaKind.microphone),
     ).thenAnswer((_) async => const TurnedOn());
@@ -170,7 +149,7 @@ void main() {
       () => devices.turnOn(MediaKind.camera),
     ).thenAnswer((_) async => const TurnedOn());
     when(() => devices.disableCamera()).thenAnswer((_) async {});
-    when(() => messaging.sendReaction(any())).thenAnswer((_) async {});
+    when(() => reactions.send(any())).thenAnswer((_) async {});
 
     when(
       () =>
@@ -191,7 +170,7 @@ void main() {
   }) async {
     when(() => session.isCurrentUserKeeper()).thenReturn(isKeeper);
     when(() => session.state).thenReturn(sessionState);
-    final testCuesService = cuesService ?? _TestSessionCuesService();
+    final testCuesService = cuesService ?? FakeSessionCuesService();
 
     await tester.pumpWidget(
       ProviderScope(
@@ -210,6 +189,9 @@ void main() {
             }),
           ),
           currentSessionProvider.overrideWith((ref) => session),
+          sessionKeeperControllerProvider(
+            session,
+          ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
           currentSessionPromptProvider.overrideWith((ref) => currentPrompt),
           sessionPromptsControllerProvider('test-session').overrideWithValue(
             const SessionPromptsState(
@@ -326,11 +308,13 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel('Microphone off'));
       await tester.pump();
-      check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+      check(
+        mockSessionLocalMedia(session).microphoneCommands,
+      ).deepEquals([true]);
 
       await tester.tap(find.bySemanticsLabel('Camera off'));
       await tester.pump();
-      check(session.mockLocalMedia.cameraCommands).deepEquals([true]);
+      check(mockSessionLocalMedia(session).cameraCommands).deepEquals([true]);
     });
 
     testWidgets('disables shortcuts while the prompt field is focused', (
@@ -347,7 +331,9 @@ void main() {
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
         await tester.pump();
-        verify(() => devices.turnOn(MediaKind.microphone)).called(1);
+        check(
+          mockSessionLocalMedia(session).microphoneCommands,
+        ).deepEquals([true]);
 
         await tester.tap(find.byType(TextField));
         await tester.pumpAndSettle();
@@ -357,8 +343,8 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
         await tester.pump();
 
-        verifyNever(() => devices.turnOn(MediaKind.camera));
-        verifyNever(() => messaging.sendReaction(any()));
+        check(mockSessionLocalMedia(session).cameraCommands).isEmpty();
+        verifyNever(() => reactions.send(any()));
       });
     });
 
@@ -370,7 +356,7 @@ void main() {
           currentSpeaker: 'user-1',
           nextSpeaker: 'user-2',
         );
-        final cuesService = _TestSessionCuesService();
+        final cuesService = FakeSessionCuesService();
 
         when(
           () => keeper.passTotem(customPrompt: 'A round message'),
@@ -448,7 +434,7 @@ void main() {
       testWidgets(
         'a ${kind.name} pass shows "$title" and ${passed ? 'keeps the success cue' : 'lets the speaker tap again'}',
         (tester) async {
-          final cues = _TestSessionCuesService();
+          final cues = FakeSessionCuesService();
           when(() => keeper.passTotem()).thenThrow(
             SessionCommandException(kind, 'Developer detail for logs.'),
           );
@@ -493,7 +479,7 @@ void main() {
     testWidgets(
       'an unconfirmed pass shows no banner once room state shows the totem moved',
       (tester) async {
-        final cues = _TestSessionCuesService();
+        final cues = FakeSessionCuesService();
         final pendingPass = Completer<void>();
         when(() => keeper.passTotem()).thenAnswer((_) => pendingPass.future);
         final speaking = _buildState(

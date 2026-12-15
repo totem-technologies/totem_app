@@ -16,16 +16,16 @@ import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../permissions/fake_media_permission_adapter.dart';
-import '../../controllers/core/session_controller_mock.dart';
-import '../../controllers/features/session_device_controller_mock.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
+import '../../session_test_mocks.dart';
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
@@ -124,8 +124,8 @@ void main() {
       participant = MockLocalParticipant();
       room = FakeRoom(participant);
 
-      when(() => session.room).thenReturn(room);
-      when(() => session.devices).thenReturn(deviceController);
+      when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
+
       when(() => session.state).thenReturn(_createSessionState());
       when(() => session.options).thenReturn(
         const SessionOptions(
@@ -137,8 +137,6 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
         ),
       );
-      when(() => deviceController.isCameraEnabled).thenReturn(false);
-      when(() => deviceController.selectedCameraDeviceId).thenReturn(null);
       when(
         () => deviceController.turnOn(MediaKind.camera),
       ).thenAnswer((_) async => const TurnedOn());
@@ -157,7 +155,7 @@ void main() {
 
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
       when(
-        () => session.session,
+        () => sessionRuntimeMock(session).session,
       ).thenReturn(testSession(start: DateTime(2024, 1, 1, 10)));
     });
 
@@ -190,6 +188,7 @@ void main() {
           currentSessionProvider.overrideWith(
             (ref) => hasSession ? session : null,
           ),
+
           localParticipantIdentityProvider.overrideWith(
             (ref) => hasIdentity ? 'user-2' : null,
           ),
@@ -248,7 +247,7 @@ void main() {
     autoSizeTest(
       'confirms before unmuting when another participant has the Totem',
       (tester) async {
-        session.mockLocalMedia
+        mockSessionLocalMedia(session)
           ..hasMicrophoneTrack = true
           ..isMicrophoneEnabled = true;
         await pumpSessionActionBar(tester, screen: RoomScreen.listening);
@@ -263,14 +262,16 @@ void main() {
         await tester.tap(find.text('Stay Muted'));
         await tester.pumpAndSettle();
         // Muted by the first tap, and never unmuted.
-        check(session.mockLocalMedia.microphoneCommands).deepEquals([false]);
+        check(
+          mockSessionLocalMedia(session).microphoneCommands,
+        ).deepEquals([false]);
       },
     );
 
     autoSizeTest('the microphone asks for access, then unmutes', (
       tester,
     ) async {
-      session.mockLocalMedia.hasMicrophoneTrack = true;
+      mockSessionLocalMedia(session).hasMicrophoneTrack = true;
       final adapter = FakeMediaPermissionAdapter(
         microphone: MediaPermission.unknown,
         requestResults: {MediaKind.microphone: MediaPermission.granted},
@@ -285,13 +286,15 @@ void main() {
       await tapMicrophone(tester);
 
       check(adapter.requested).deepEquals([MediaKind.microphone]);
-      check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+      check(
+        mockSessionLocalMedia(session).microphoneCommands,
+      ).deepEquals([true]);
     });
 
     autoSizeTest('a blocked microphone offers recovery without unmuting', (
       tester,
     ) async {
-      session.mockLocalMedia.hasMicrophoneTrack = true;
+      mockSessionLocalMedia(session).hasMicrophoneTrack = true;
       final adapter = FakeMediaPermissionAdapter(
         microphone: MediaPermission.blocked,
       );
@@ -304,14 +307,14 @@ void main() {
 
       await tapMicrophone(tester);
 
-      check(session.mockLocalMedia.microphoneCommands).isEmpty();
+      check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
       check(adapter.settingsOpened).equals(1);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       check(find.text('Close').evaluate()).isEmpty();
-      check(session.mockLocalMedia.microphoneCommands).isEmpty();
+      check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
     });
 
     autoSizeTest(

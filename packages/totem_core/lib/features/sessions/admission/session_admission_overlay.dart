@@ -82,7 +82,7 @@ class _SessionAdmissionOverlayState
 
   @override
   Widget build(BuildContext context) {
-    final candidate = ref.watch(currentSessionProvider)?.admission;
+    final candidate = ref.watch(currentSessionRuntimeProvider)?.admission;
     final service = candidate?.mounted == true ? candidate : null;
     if (!identical(service, _service)) {
       _service?.removeListener(_changed);
@@ -93,7 +93,7 @@ class _SessionAdmissionOverlayState
     AsyncCallback? resetCorruptData;
     final keeper = ref.watch(keeperIdentityProvider);
     if (keeper != null &&
-        ref.read(currentSessionProvider)?.room?.localParticipant?.identity ==
+        ref.watch(currentSessionRuntimeProvider)?.transport?.localIdentity ==
             keeper) {
       final provider = declinedSessionParticipantsProvider(
         widget.sessionSlug,

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
@@ -33,7 +34,9 @@ class ForcePassConfirmationDialog extends ConsumerWidget {
         final feedback = ref.read(sessionActionFeedbackProvider.notifier);
         final turnBefore = feedback.turnSnapshot();
         try {
-          await session.keeper.forcePassTotem();
+          await ref
+              .read(sessionKeeperControllerProvider(session).notifier)
+              .forcePassTotem();
         } catch (error, stackTrace) {
           final applied = feedback.turnAppliedDespite(
             error,

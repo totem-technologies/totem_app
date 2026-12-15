@@ -13,6 +13,7 @@ import 'package:totem_core/features/sessions/admission/declined_session_particip
 import 'package:totem_core/features/sessions/admission/session_admission_settings.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
@@ -90,6 +91,10 @@ class MoreOptions extends ConsumerWidget {
       ),
     )!;
     final participants = ref.watch(sessionParticipantsProvider);
+    final devices = ref.read(
+      sessionDeviceControllerProvider(activeSession).notifier,
+    );
+
     final deviceState = ref.watch(
       sessionDeviceControllerProvider(activeSession),
     );
@@ -113,7 +118,7 @@ class MoreOptions extends ConsumerWidget {
 
     Widget buildContent([ScrollController? scrollController]) {
       final cameraTile = MoreOptionsTile.camera(deviceState.cameraFacing, () {
-        activeSession.devices.switchCameraPosition();
+        devices.switchCameraPosition();
         Navigator.of(context).pop();
       });
 
@@ -122,10 +127,9 @@ class MoreOptions extends ConsumerWidget {
         selectedDeviceId: deviceState.selectedAudioOutputDeviceId,
         supportsSelection: deviceState.supportsAudioOutputSelection,
         supportsOutputChooser: deviceState.supportsAudioOutputChooser,
-        onSpeakerChanged: activeSession.devices.setSpeakerphone,
-        onDeviceSelect: activeSession.devices.selectAudioOutputDevice,
-        onOutputChooserRequested:
-            activeSession.devices.requestAudioOutputDevice,
+        onSpeakerChanged: devices.setSpeakerphone,
+        onDeviceSelect: devices.selectAudioOutputDevice,
+        onOutputChooserRequested: devices.requestAudioOutputDevice,
       );
 
       final content = SingleChildScrollView(
@@ -185,7 +189,7 @@ class MoreOptions extends ConsumerWidget {
                   type: MoreOptionsTileType.destructive,
                   onTap: () {
                     Navigator.of(context).pop();
-                    _onStartSession(context, activeSession);
+                    _onStartSession(context, activeSession, ref);
                   },
                 ),
               if (state.roomState.status != mobile_api.RoomStatus.ended)
@@ -267,7 +271,7 @@ class MoreOptions extends ConsumerWidget {
                     sessionActionFeedbackProvider.notifier,
                   );
                   Navigator.of(context).pop();
-                  unawaited(_onMuteEveryone(activeSession, feedback));
+                  unawaited(_onMuteEveryone(activeSession, feedback, ref));
                 },
               ),
               MoreOptionsTile<void>(
@@ -389,9 +393,12 @@ class MoreOptions extends ConsumerWidget {
   Future<void> _onMuteEveryone(
     SessionController session,
     SessionActionFeedback feedback,
+    WidgetRef ref,
   ) async {
     try {
-      await session.keeper.muteEveryone();
+      await ref
+          .read(sessionKeeperControllerProvider(session).notifier)
+          .muteEveryone();
     } catch (error, stackTrace) {
       feedback.report(
         SessionAction.muteEveryone,
@@ -423,12 +430,14 @@ class MoreOptions extends ConsumerWidget {
   Future<void> _onStartSession(
     BuildContext context,
     SessionController session,
+    WidgetRef ref,
   ) async {
+    final keeper = ref.read(sessionKeeperControllerProvider(session).notifier);
     await showDialog<void>(
       context: sessionNavigatorContext(context),
       useRootNavigator: false,
       builder: (context) =>
-          SessionStartConfirmationDialog(onStart: session.keeper.startSession),
+          SessionStartConfirmationDialog(onStart: keeper.startSession),
     );
   }
 }

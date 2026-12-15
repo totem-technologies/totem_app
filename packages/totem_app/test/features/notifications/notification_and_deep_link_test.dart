@@ -18,7 +18,7 @@ import 'package:totem_core/core/api/api_client/models/session_notification_paylo
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
-import 'package:totem_core/testing/fake_totem_router.dart';
+import '../../../../totem_core/test/support/fake_totem_router.dart';
 
 class _RouterFake extends FakeTotemRouter {
   HomeRoutes? homeRoute;

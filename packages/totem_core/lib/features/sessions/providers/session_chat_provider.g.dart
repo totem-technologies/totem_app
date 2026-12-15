@@ -77,7 +77,7 @@ final class SessionChatMessagesProvider
 }
 
 String _$sessionChatMessagesHash() =>
-    r'15ee6f262e9addc4c7e5a70f1c825d35535b8b6d';
+    r'5821aa838d2b24c67d38d36bd53e5f62b4969395';
 
 /// Read-only projection; messages live only in SessionChatService.
 

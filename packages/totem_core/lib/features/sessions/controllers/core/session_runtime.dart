@@ -2,10 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_poll_scheduler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
+import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
+    as compatibility;
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
+import 'package:totem_core/features/sessions/services/session_reaction_buffer.dart';
+import 'package:totem_core/features/sessions/services/session_reactions_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 enum SessionJoinResult { success, retryableFailure, fatalFailure }
@@ -70,11 +76,18 @@ class SessionRuntime {
   /// What the latest join threw, if it failed with an error. Cleared when a
   /// new join is requested.
   Object? lastFailure;
+  SessionDetailSchema? session;
   final media = JoinMediaOwner();
   final polling = SessionPollScheduler();
   SessionAdmissionService? admission;
+  void Function()? onNewEntry;
+  SessionChatService? chat;
+  SessionReactionsService? reactions;
+  SessionReactionBuffer? reactionBuffer;
   SessionTransport? _transport;
   SessionTransport? get transport => _transport;
+  compatibility.LegacySessionRoom? get legacyRoom =>
+      compatibility.legacyRoom(_transport);
   // Cancelled and cleared by _cleanup before the transport is disposed.
   // ignore: cancel_subscriptions
   StreamSubscription<SessionTransportEvent>? _events;
@@ -290,7 +303,7 @@ class SessionRuntime {
       // A new entry after leaving cannot inherit callbacks from the old one.
       if (_entryEnded) {
         _entryIdentity = Object();
-        admission = null;
+        onNewEntry?.call();
         _entryEnded = false;
       }
       _releaseEntry ??= retainEntry();

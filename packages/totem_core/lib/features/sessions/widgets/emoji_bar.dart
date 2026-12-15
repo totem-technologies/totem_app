@@ -9,6 +9,8 @@ import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 typedef Emoji = String;
 
+final emojiReactionOverlayKey = GlobalKey<OverlayState>();
+
 class EmojiBarOverlay extends StatefulWidget {
   const EmojiBarOverlay({
     required this.buttonKey,

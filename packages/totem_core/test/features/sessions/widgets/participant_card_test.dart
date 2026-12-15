@@ -25,12 +25,12 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/totem_icon.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
-import '../controllers/core/session_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../media/fake_room_media.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';
 import '../session_test_fixtures.dart';
+import '../session_test_mocks.dart';
 
 class _PendingRemovalKeeper extends Fake implements SessionKeeperController {
   final completion = Completer<void>();
@@ -43,21 +43,15 @@ class _PendingRemovalKeeper extends Fake implements SessionKeeperController {
   }
 }
 
-class _PendingRemovalSession extends FakeSessionController {
-  _PendingRemovalSession(this.pendingKeeper);
-  final _PendingRemovalKeeper pendingKeeper;
-
-  @override
-  SessionKeeperController get keeper => pendingKeeper;
-}
-
 void main() {
   final remoteParticipant = testParticipant('user-2', name: 'John Doe');
-  late FakeSessionController fakeSessionState;
+
+  late FakeSessionControllerFixture fakeSessionFixture;
   late FakeRoomMedia roomMedia;
 
   setUp(() {
-    fakeSessionState = FakeSessionController();
+    fakeSessionFixture = FakeSessionControllerFixture();
+
     roomMedia = FakeRoomMedia();
   });
 
@@ -109,7 +103,7 @@ void main() {
         authState: AuthState.unauthenticated(),
         overrides: [
           currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
+            fakeSessionFixture.mockState,
           ),
         ],
         child: ParticipantCard(participant: remoteParticipant),
@@ -136,7 +130,7 @@ void main() {
 
         SessionRoomState stateFor(RoomStatus status) {
           return SessionRoomState(
-            connection: fakeSessionState.mockState.connection,
+            connection: fakeSessionFixture.mockState.connection,
             participants: ParticipantsState(participants: [remoteParticipant]),
 
             turn: SessionTurnState(
@@ -217,7 +211,7 @@ void main() {
           authState: authState,
           overrides: [
             currentSessionStateProvider.overrideWithValue(
-              fakeSessionState.mockState,
+              fakeSessionFixture.mockState,
             ),
           ],
           child: ParticipantCard(participant: remoteParticipant),
@@ -235,10 +229,10 @@ void main() {
       final keeperParticipant = testParticipant('keeper-1', name: 'The Keeper');
 
       // Add keeper-1 as keeper to the room state
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
+      fakeSessionFixture.mockState = SessionRoomState(
+        connection: fakeSessionFixture.mockState.connection,
 
-        participants: fakeSessionState.mockState.participants,
+        participants: fakeSessionFixture.mockState.participants,
         turn: const SessionTurnState(
           roomState: RoomState(
             keeper: 'keeper-1',
@@ -260,7 +254,7 @@ void main() {
         authState: AuthState.unauthenticated(),
         overrides: [
           currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
+            fakeSessionFixture.mockState,
           ),
         ],
         child: ParticipantCard(participant: keeperParticipant),
@@ -276,10 +270,10 @@ void main() {
     ) async {
       // By default FakeSessionController sets waitingRoom status but leaves keeper null?
       // Wait, _createRoomState has keeper: 'keeper-1'. Let's set it to null.
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
+      fakeSessionFixture.mockState = SessionRoomState(
+        connection: fakeSessionFixture.mockState.connection,
 
-        participants: fakeSessionState.mockState.participants,
+        participants: fakeSessionFixture.mockState.participants,
         turn: const SessionTurnState(
           roomState: RoomState(
             keeper: '',
@@ -301,7 +295,7 @@ void main() {
         authState: AuthState.unauthenticated(),
         overrides: [
           currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
+            fakeSessionFixture.mockState,
           ),
         ],
         child: const FeaturedParticipantCard(),
@@ -317,8 +311,8 @@ void main() {
       tester,
     ) async {
       final speaker = testParticipant('user-1', name: 'Jane Doe');
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
+      fakeSessionFixture.mockState = SessionRoomState(
+        connection: fakeSessionFixture.mockState.connection,
 
         participants: ParticipantsState(participants: [speaker]),
         turn: const SessionTurnState(
@@ -343,7 +337,7 @@ void main() {
         authState: AuthState.unauthenticated(),
         overrides: [
           currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
+            fakeSessionFixture.mockState,
           ),
           admittedSessionParticipantIdentitiesProvider.overrideWith(
             () => TestAdmittedSessionParticipantIdentities({'user-1'}),
@@ -400,7 +394,7 @@ void main() {
           String currentSpeaker = '',
         }) {
           return SessionRoomState(
-            connection: fakeSessionState.mockState.connection.copyWith(
+            connection: fakeSessionFixture.mockState.connection.copyWith(
               state: connectionState,
               phase: phase,
             ),
@@ -517,8 +511,8 @@ void main() {
 
     testWidgets('caps overlay badges on desktop-class windows', (tester) async {
       final speaker = testParticipant('user-1', name: 'Jane Doe');
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
+      fakeSessionFixture.mockState = SessionRoomState(
+        connection: fakeSessionFixture.mockState.connection,
 
         participants: ParticipantsState(participants: [speaker]),
         turn: const SessionTurnState(
@@ -543,7 +537,7 @@ void main() {
         authState: AuthState.unauthenticated(),
         overrides: [
           currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
+            fakeSessionFixture.mockState,
           ),
           admittedSessionParticipantIdentitiesProvider.overrideWith(
             () => TestAdmittedSessionParticipantIdentities({'user-1'}),
@@ -619,11 +613,16 @@ void main() {
       'removal confirmation waits for the command deadline without offering a premature retry',
       (tester) async {
         final keeper = _PendingRemovalKeeper();
-        final session = _PendingRemovalSession(keeper);
+        final session = FakeSessionController();
         await pumpWidget(
           tester,
           authState: AuthState.unauthenticated(),
-          overrides: [currentSessionProvider.overrideWith((ref) => session)],
+          overrides: [
+            currentSessionProvider.overrideWith((ref) => session),
+            sessionKeeperControllerProvider(
+              session,
+            ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
+          ],
           child: _MenuCloseTestWrapper(participant: remoteParticipant),
         );
         await tester.tap(find.byType(ParticipantControlButton));
@@ -665,11 +664,16 @@ void main() {
       'an unknown removal outcome closes the dialog and warns without developer detail',
       (tester) async {
         final keeper = _PendingRemovalKeeper();
-        final session = _PendingRemovalSession(keeper);
+        final session = FakeSessionController();
         await pumpWidget(
           tester,
           authState: AuthState.unauthenticated(),
-          overrides: [currentSessionProvider.overrideWith((ref) => session)],
+          overrides: [
+            currentSessionProvider.overrideWith((ref) => session),
+            sessionKeeperControllerProvider(
+              session,
+            ).overrideWith(() => SessionKeeperControllerNotifierMock(keeper)),
+          ],
           child: ActionFeedbackHost(
             child: _MenuCloseTestWrapper(participant: remoteParticipant),
           ),

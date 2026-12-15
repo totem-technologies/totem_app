@@ -21,7 +21,7 @@ final class SessionPromptsRepositoryProvider
         argument: null,
         retry: null,
         name: r'sessionPromptsRepositoryProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -43,7 +43,7 @@ final class SessionPromptsRepositoryProvider
 }
 
 String _$sessionPromptsRepositoryHash() =>
-    r'2733d1f70b0f63ca073f8130a5418cf99b6df004';
+    r'd7c66b9fa6d8dc6a675bc513a490d1cdc75735d6';
 
 abstract class _$SessionPromptsRepository
     extends $Notifier<SessionPromptsRepository> {

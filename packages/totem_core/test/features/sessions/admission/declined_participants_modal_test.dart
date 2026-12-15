@@ -8,28 +8,7 @@ import 'package:totem_core/features/sessions/admission/declined_participants_mod
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
 
 import '../../../setup.dart';
-
-class _FakePreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-  bool writesSucceed = true;
-
-  @override
-  String? getString(String key) => values[key];
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    if (!writesSucceed) return false;
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    if (!writesSucceed) return false;
-    values.remove(key);
-    return true;
-  }
-}
+import '../session_test_mocks.dart';
 
 void main() {
   setUpAll(setupAppConfig);
@@ -37,7 +16,7 @@ void main() {
   testWidgets('allows a declined participant without joining them', (
     tester,
   ) async {
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = ProviderContainer(
       overrides: [
         sessionAdmissionPreferencesProvider.overrideWith(
@@ -97,7 +76,7 @@ void main() {
   testWidgets('keeps a participant visible and allows retry after failure', (
     tester,
   ) async {
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = ProviderContainer(
       overrides: [
         sessionAdmissionPreferencesProvider.overrideWith(

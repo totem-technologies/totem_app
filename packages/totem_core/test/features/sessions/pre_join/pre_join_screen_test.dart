@@ -22,6 +22,7 @@ import 'package:totem_core/features/permissions/ui/priming_sheet.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart';
@@ -41,64 +42,28 @@ import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.
 import 'package:totem_core/features/sessions/widgets/session_waiting_view.dart';
 import 'package:totem_core/shared/router.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
+import 'package:totem_test_support/fake_repositories.dart';
+
 import '../../../mocks/flutter_foreground_task_mock.dart';
 import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../livekit_mocks.dart';
+import '../transport/fake_session_transport.dart';
+import 'fake_pre_join_preview_track_factory.dart';
 
 const _slug = 'pre-join-screen-test';
 
-class _FakeSessionRepository extends SessionRepository {
-  _FakeSessionRepository(super.ref, this.join);
-  final Future<JoinResponse> Function() join;
-
-  @override
-  Future<JoinResponse> joinSession(String slug) => join();
-}
-
-class _FakeSpaceRepository extends SpaceRepository {
-  _FakeSpaceRepository(this.confirm);
-
-  final Future<bool> Function() confirm;
-
-  @override
-  void build() {}
-
-  @override
-  Future<bool> confirmRsvp(String sessionSlug) => confirm();
-}
-
-class _TrackFactory extends PreJoinPreviewTrackFactory {
-  final videoTracks = <MockLocalVideoTrack>[];
-  final audioTracks = <MockLocalAudioTrack>[];
-
-  @override
-  Future<LocalVideoTrack?> createVideoTrack(
-    CameraCaptureOptions cameraOptions,
-  ) async {
-    final track = MockLocalVideoTrack();
-    videoTracks.add(track);
-    return track;
-  }
-
-  @override
-  Future<LocalAudioTrack?> createAudioTrack() async {
-    final track = MockLocalAudioTrack();
-    audioTracks.add(track);
-    when(track.createListener).thenReturn(MockTrackEventsListener());
-    return track;
-  }
-}
-
-void _checkTracksReleased(_TrackFactory factory) {
+void _checkTracksReleased(FakePreJoinPreviewTrackFactory factory) {
   verify(factory.videoTracks.single.stop).called(1);
   verify(factory.videoTracks.single.dispose).called(1);
   verify(factory.audioTracks.single.stop).called(1);
   verify(factory.audioTracks.single.dispose).called(1);
 }
 
-class _DelayedTrackFactory extends _TrackFactory {
+class _DelayedTrackFactory extends FakePreJoinPreviewTrackFactory {
+  _DelayedTrackFactory() : super(initializeAudioListener: true);
+
   final cameraGate = Completer<void>();
 
   @override
@@ -217,7 +182,10 @@ class _TerminalAdmissionFlowController extends PreJoinFlowController {
 
 class _SuccessfulSessionController extends SessionController {
   @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    return _sessionState;
+  }
 
   @override
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
@@ -228,14 +196,16 @@ class _FailingSessionController extends SessionController {
   static Object? cause;
 
   @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    return _sessionState;
+  }
 
   @override
-  Object? get lastJoinFailure => cause;
-
-  @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
-      SessionJoinResult.retryableFailure;
+  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async {
+    ref.read(sessionRuntimeProvider(this)).lastFailure = cause;
+    return SessionJoinResult.retryableFailure;
+  }
 
   @override
   Future<bool> resetAfterFailedJoin() async => true;
@@ -245,11 +215,24 @@ class _PendingSessionController extends SessionController {
   static Completer<SessionJoinResult>? joinCompleter;
 
   @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    return SessionRoomState(
+      connection: const ConnectionState(
+        phase: SessionPhase.connecting,
+        state: RoomConnectionState.connecting,
+      ),
+      participants: _sessionState.participants,
+      turn: _sessionState.turn,
+      turnStartedAt: _sessionState.turnStartedAt,
+    );
+  }
 
   @override
-  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) =>
-      joinCompleter!.future;
+  Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) {
+    ref.read(sessionRuntimeProvider(this)).media.retain(joinMedia);
+    return joinCompleter!.future;
+  }
 }
 
 SessionDetailSchema _event({
@@ -380,27 +363,37 @@ void main() {
             ),
           ),
           preJoinPreviewTrackFactoryProvider.overrideWithValue(
-            trackFactory ?? _TrackFactory(),
+            trackFactory ??
+                FakePreJoinPreviewTrackFactory(initializeAudioListener: true),
           ),
+          sessionTransportFactoryProvider(
+            _options,
+          ).overrideWithValue(FakeSessionTransportFactory()),
           isOfflineProvider.overrideWith(
             (ref) => Stream.value(initiallyOffline),
           ),
           getRecommendedSessionsProvider(limit: 1).overrideWith((_) => []),
           if (confirmRsvp != null)
             spaceRepositoryProvider.overrideWith(
-              () => _FakeSpaceRepository(confirmRsvp),
+              () => FakeSpaceRepository(confirm: (_) => confirmRsvp()),
             ),
           sessionRepositoryProvider.overrideWith(
-            (ref) => _FakeSessionRepository(ref, () {
-              if (getSessionToken != null) return getSessionToken();
-              // ApiError is the generated client's failure value and deliberately
-              // does not implement Exception.
-              // ignore: only_throw_errors
-              if (tokenError != null) throw tokenError;
-              return Future.syncValue(
-                JoinResponse(token: 'token', isAlreadyPresent: alreadyPresent),
-              );
-            }),
+            (ref) => FakeSessionRepository(
+              ref,
+              join: (_) {
+                if (getSessionToken != null) return getSessionToken();
+                // ApiError is the generated client's failure value and deliberately
+                // does not implement Exception.
+                // ignore: only_throw_errors
+                if (tokenError != null) throw tokenError;
+                return Future.syncValue(
+                  JoinResponse(
+                    token: 'token',
+                    isAlreadyPresent: alreadyPresent,
+                  ),
+                );
+              },
+            ),
           ),
           sessionProvider(_slug).overrideWith(
             (_) =>
@@ -498,7 +491,9 @@ void main() {
   ) async {
     var tokenRequests = 0;
     final session = Completer<SessionDetailSchema>();
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(
       tester,
       trackFactory: factory,
@@ -539,7 +534,9 @@ void main() {
   testWidgets('already-ended sessions do not create preview tracks', (
     tester,
   ) async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(tester, sessionEnded: true, trackFactory: factory);
 
     check(factory.videoTracks).isEmpty();
@@ -552,7 +549,9 @@ void main() {
   testWidgets('terminal session errors do not create preview tracks', (
     tester,
   ) async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(
       tester,
       trackFactory: factory,
@@ -577,7 +576,9 @@ void main() {
     tester,
   ) async {
     Object? sessionError;
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(
       tester,
       trackFactory: factory,
@@ -621,7 +622,9 @@ void main() {
     var now = DateTime(2030, 1, 1, 12);
     final start = now.add(const Duration(minutes: 11));
     var tokenRequests = 0;
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(
       tester,
       earlyParticipant: true,
@@ -775,7 +778,9 @@ void main() {
     tester,
   ) async {
     var tokenRequests = 0;
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(
       tester,
       earlyParticipant: true,
@@ -855,7 +860,9 @@ void main() {
   testWidgets(
     'keeps the preview and media controls mounted across joining states',
     (tester) async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory(
+        initializeAudioListener: true,
+      );
       await pumpScreen(
         tester,
         trackFactory: factory,
@@ -909,7 +916,9 @@ void main() {
     testWidgets('$status shows a declined screen instead of a join action', (
       tester,
     ) async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory(
+        initializeAudioListener: true,
+      );
       await pumpScreen(
         tester,
         terminalAdmissionStatus: status,
@@ -1192,7 +1201,9 @@ void main() {
     testWidgets('X2: unknown access shows the priming sheet first', (
       tester,
     ) async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory(
+        initializeAudioListener: true,
+      );
       await pumpScreen(
         tester,
         trackFactory: factory,
@@ -1212,7 +1223,9 @@ void main() {
     testWidgets('X5: granting from the sheet starts the preview and Join', (
       tester,
     ) async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory(
+        initializeAudioListener: true,
+      );
       await pumpScreen(
         tester,
         trackFactory: factory,
@@ -1264,7 +1277,9 @@ void main() {
     testWidgets('X2: turning on a waiting mic asks and captures once', (
       tester,
     ) async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory(
+        initializeAudioListener: true,
+      );
       final adapter = FakeMediaPermissionAdapter(
         microphone: MediaPermission.unknown,
         requestResults: {MediaKind.microphone: MediaPermission.granted},
@@ -1561,7 +1576,9 @@ void main() {
     tester,
   ) async {
     _PendingSessionController.joinCompleter = Completer<SessionJoinResult>();
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory(
+      initializeAudioListener: true,
+    );
     await pumpScreen(tester, pendingJoin: true, trackFactory: factory);
     check(factory.videoTracks).length.equals(1);
 

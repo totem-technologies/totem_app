@@ -20,22 +20,11 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
 
 import '../../../../../totem_core/test/setup.dart';
+import 'package:totem_test_support/fake_repositories.dart';
 
 Finder _totemIcon(String icon) => find.byWidgetPredicate(
   (widget) => widget is TotemIcon && widget.icon == icon,
 );
-
-class _FakeSpaceRepository extends SpaceRepository {
-  _FakeSpaceRepository({required this.confirm});
-
-  final Future<bool> Function(String slug) confirm;
-
-  @override
-  void build() {}
-
-  @override
-  Future<bool> confirmRsvp(String sessionSlug) => confirm(sessionSlug);
-}
 
 MobileSpaceDetailSchema _space(
   String slug,
@@ -125,7 +114,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spaceProvider(space.slug).overrideWith((_) async => space),
           sessionProvider(session.slug).overrideWith((_) async => session),
         ],
@@ -192,7 +181,7 @@ void main() {
       container == null
           ? ProviderScope(
               overrides: [
-                authControllerProvider.overrideWith(FakeAuthController.new),
+                authControllerProvider.overrideWith(() => FakeAuthController()),
                 spaceProvider(space.slug).overrideWith((_) async => space),
                 sessionProvider(
                   session.slug,
@@ -277,7 +266,7 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          authControllerProvider.overrideWith(FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spaceProvider(space.slug).overrideWith((_) async => space),
           sessionProvider(
             currentSession.slug,
@@ -351,7 +340,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(FakeAuthController.new),
+        authControllerProvider.overrideWith(() => FakeAuthController()),
         spaceProvider(space.slug).overrideWith((_) async => space),
         sessionProvider(
           currentSession.slug,
@@ -452,13 +441,13 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            authControllerProvider.overrideWith(FakeAuthController.new),
+            authControllerProvider.overrideWith(() => FakeAuthController()),
             spaceProvider(newSpace.slug).overrideWith((_) async => newSpace),
             sessionProvider(
               newSession.slug,
             ).overrideWith((_) async => newSession),
             spaceRepositoryProvider.overrideWith(
-              () => _FakeSpaceRepository(
+              () => FakeSpaceRepository(
                 confirm: (_) async => throw RsvpConflictException(
                   SessionConflictSchema(
                     message: 'Conflict',
@@ -519,11 +508,11 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(FakeAuthController.new),
+        authControllerProvider.overrideWith(() => FakeAuthController()),
         spaceProvider(space.slug).overrideWith((_) async => space),
         sessionProvider(session.slug).overrideWith((_) async => session),
         spaceRepositoryProvider.overrideWith(
-          () => _FakeSpaceRepository(confirm: (_) async => true),
+          () => FakeSpaceRepository(confirm: (_) async => true),
         ),
         spacesSummaryProvider.overrideWith((_) async {
           summaryLoads++;
@@ -616,7 +605,7 @@ void main() {
     );
     final container = ProviderContainer(
       overrides: [
-        authControllerProvider.overrideWith(FakeAuthController.new),
+        authControllerProvider.overrideWith(() => FakeAuthController()),
         spaceProvider(space.slug).overrideWith((_) async {
           spaceLoads++;
           return space;

@@ -149,7 +149,7 @@ class SessionAdmissionService extends ChangeNotifier {
     AdmissionRequest request, {
     required bool joined,
   }) async {
-    final connection = session.transport;
+    final connection = ref.read(sessionRuntimeProvider(session)).transport;
     final generation = _generation;
     if (!mounted ||
         _disconnecting ||
@@ -259,7 +259,8 @@ class SessionAdmissionService extends ChangeNotifier {
       }
     }
     if (!mounted) return false;
-    if (session.transport?.localIdentity == keeper) {
+    if (ref.read(sessionRuntimeProvider(session)).transport?.localIdentity ==
+        keeper) {
       // Also discard a snapshot preloaded before the previous owner queued its
       // final save. Only the active Keeper owns these local recovery providers.
       final roster = keeperAdmissionRosterProvider(
@@ -310,7 +311,7 @@ class SessionAdmissionService extends ChangeNotifier {
     _sessionEnded =
         _sessionEnded ||
         _sessionState().roomState.status == RoomStatus.ended ||
-        session.session?.ended == true;
+        ref.read(sessionRuntimeProvider(session)).session?.ended == true;
     final generation = ++_generation;
     unawaited(
       _enqueueLifecycle(() async {
@@ -336,8 +337,8 @@ class SessionAdmissionService extends ChangeNotifier {
   Future<void> _sync() async {
     if (!mounted) return;
     final state = _sessionState();
-    final event = session.session;
-    final room = session.transport;
+    final event = ref.read(sessionRuntimeProvider(session)).session;
+    final room = ref.read(sessionRuntimeProvider(session)).transport;
     final keeperIdentity = state.roomState.keeper;
     final generation = _generation;
     if (_revocationKeeper != keeperIdentity) {
@@ -368,7 +369,7 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!await _claimOwnership(keeperIdentity)) return;
     if (!mounted ||
         generation != _generation ||
-        !identical(session.transport, room) ||
+        !identical(ref.read(sessionRuntimeProvider(session)).transport, room) ||
         _sessionState().roomState.keeper != keeperIdentity) {
       return;
     }
@@ -436,7 +437,10 @@ class SessionAdmissionService extends ChangeNotifier {
       }
       if (!mounted ||
           generation != _generation ||
-          !identical(session.transport, room) ||
+          !identical(
+            ref.read(sessionRuntimeProvider(session)).transport,
+            room,
+          ) ||
           _sessionState().roomState.keeper != keeperIdentity) {
         persistence.release();
         return;

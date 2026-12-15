@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
@@ -147,10 +148,12 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
     final feedback = ref.read(sessionActionFeedbackProvider.notifier);
     setState(() => _settingPrompt = true);
     try {
-      await session.keeper.setPrompt(
-        customPrompt: customPrompt,
-        sessionPromptId: sessionPromptId,
-      );
+      await ref
+          .read(sessionKeeperControllerProvider(session).notifier)
+          .setPrompt(
+            customPrompt: customPrompt,
+            sessionPromptId: sessionPromptId,
+          );
       return true;
     } catch (error, stackTrace) {
       if (reportFailure) {

@@ -156,7 +156,7 @@ class SessionActionReport {
 /// Actions report here instead of using a [BuildContext] that may already be
 /// gone, for example when a dialog closes. [SessionActionFeedbackEffects]
 /// presents each report on the room's shared notification queue.
-@Riverpod(keepAlive: true, dependencies: [sessionScope, currentSessionState])
+@Riverpod(dependencies: [sessionScope, currentSessionState])
 class SessionActionFeedback extends _$SessionActionFeedback {
   @override
   SessionActionReport? build() {

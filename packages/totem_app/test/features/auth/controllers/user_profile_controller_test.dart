@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:checks/checks.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
-import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
+import '../../../support/fake_mobile_auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -16,27 +18,6 @@ import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
 
 import 'auth_test_support.dart';
-
-// --- Mocks ---
-class MockMobileAuthController extends Mock implements MobileAuthController {}
-
-class _TestAuthController extends AuthController {
-  _TestAuthController(this.getAuthState);
-
-  final AuthState Function() getAuthState;
-
-  @override
-  AuthState build() => getAuthState();
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  Future<void> checkExistingAuth() async {}
-}
 
 class MockFile extends Mock implements File {}
 
@@ -60,7 +41,7 @@ void main() {
 
   late MockUserRepository mockUserRepository;
   late MockAnalyticsService mockAnalyticsService;
-  late MockMobileAuthController mockAuthController;
+  late FakeMobileAuthController fakeAuthController;
   late MockLocalStorageService mockLocalStorageService;
   late ProviderContainer container;
   late AuthState currentAuthState;
@@ -82,17 +63,17 @@ void main() {
     currentAuthState = AuthState.unauthenticated();
     mockUserRepository = MockUserRepository();
     mockAnalyticsService = MockAnalyticsService();
-    mockAuthController = MockMobileAuthController();
+    fakeAuthController = FakeMobileAuthController();
     mockLocalStorageService = MockLocalStorageService();
 
     container = ProviderContainer(
       overrides: [
         authControllerProvider.overrideWith(
-          () => _TestAuthController(() => currentAuthState),
+          () => FakeAuthController.withStateBuilder(() => currentAuthState),
         ),
         userRepositoryProvider.overrideWithValue(mockUserRepository),
         analyticsProvider.overrideWithValue(mockAnalyticsService),
-        mobileAuthControllerProvider.overrideWithValue(mockAuthController),
+        mobileAuthControllerProvider.overrideWithValue(fakeAuthController),
         localStorageServiceProvider.overrideWithValue(mockLocalStorageService),
       ],
     );
@@ -200,7 +181,7 @@ void main() {
         newsletterConsent: true,
       );
 
-      verify(() => mockAuthController.syncUser(mockUpdatedUser)).called(1);
+      expect(fakeAuthController.syncUserCalls, contains(mockUpdatedUser));
       verify(
         () => mockAnalyticsService.logEvent('onboarding_completed'),
       ).called(1);
@@ -242,7 +223,7 @@ void main() {
         () => mockUserRepository.updateCurrentUserProfilePicture(mockFile),
       ).called(1);
       verify(() => mockUserRepository.currentUser).called(1);
-      verify(() => mockAuthController.syncUser(mockRefreshedUser)).called(1);
+      expect(fakeAuthController.syncUserCalls, contains(mockRefreshedUser));
     });
 
     test(
@@ -276,7 +257,7 @@ void main() {
         ).throws<StateError>();
 
         verify(() => mockUserRepository.currentUser).called(1);
-        verify(() => mockAuthController.syncUser(serverUser)).called(1);
+        expect(fakeAuthController.syncUserCalls, contains(serverUser));
       },
     );
 
@@ -315,7 +296,7 @@ void main() {
           ),
         );
         verifyNever(() => mockUserRepository.currentUser);
-        verifyNever(() => mockAuthController.syncUser(originalUser));
+        expect(fakeAuthController.syncUserCalls, isEmpty);
       },
     );
 
@@ -346,7 +327,7 @@ void main() {
         ).thenAnswer((_) async => refreshed);
 
         await getController().updateUserProfile(profileImage: file);
-        verify(() => mockAuthController.syncUser(refreshed)).called(1);
+        expect(fakeAuthController.syncUserCalls, contains(refreshed));
       },
     );
 
@@ -382,7 +363,7 @@ void main() {
         ).thenAnswer((_) async => updated);
 
         await getController().updateUserProfile(name: 'Jane');
-        verify(() => mockAuthController.syncUser(updated)).called(1);
+        expect(fakeAuthController.syncUserCalls, contains(updated));
       },
     );
 
@@ -439,7 +420,7 @@ void main() {
             email: 'john@doe.com',
           ),
         ).called(1);
-        verify(() => mockAuthController.syncUser(mockUpdatedUser)).called(1);
+        expect(fakeAuthController.syncUserCalls, contains(mockUpdatedUser));
         verify(() => mockUserRepository.currentUser).called(1);
       },
     );

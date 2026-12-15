@@ -1,6 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
@@ -18,18 +19,42 @@ class SessionMessagingController extends _$SessionMessagingController {
   void build(SessionController session) {}
 
   void handleDataReceived(SessionTransportPacket packet) => SessionPacketRouter(
-    chat: session.chat.receive,
-    reaction: session.reactions.receive,
-    removal: session.keeper.moderation.receive,
-    admission: session.admission.handleTransportEvent,
+    chat: ref.read(sessionRuntimeProvider(session)).chat!.receive,
+    reaction: ref.read(sessionRuntimeProvider(session)).reactions!.receive,
+    removal: ref
+        .read(sessionKeeperControllerProvider(session).notifier)
+        .handleModerationPacket,
+    admission: ref
+        .read(sessionRuntimeProvider(session))
+        .admission!
+        .handleTransportEvent,
   ).handle(TransportPacketReceived(packet));
 
   Future<bool> sendMessage(String text, {String? recipientIdentity}) async =>
-      await session.chat.send(text, recipientIdentity: recipientIdentity) ==
+      await ref
+          .read(sessionRuntimeProvider(session))
+          .chat!
+          .send(text, recipientIdentity: recipientIdentity) ==
       ChatSendOutcome.sent;
-  Future<void> sendReaction(String emoji) => session.reactions.send(emoji);
-  Future<void> sendAdmissionJoined(AdmissionRequest request) =>
-      session.admission.sendAdmissionJoined(request);
-  Future<void> sendAdmissionJoinFailed(AdmissionRequest request) =>
-      session.admission.sendAdmissionJoinFailed(request);
+  Future<void> sendReaction(String emoji) =>
+      ref.read(sessionRuntimeProvider(session)).reactions!.send(emoji);
+  Future<void> sendAdmissionJoined(AdmissionRequest request) {
+    if (!ref.mounted) {
+      return Future.error(StateError('Session messaging is closed'));
+    }
+    return ref
+        .read(sessionRuntimeProvider(session))
+        .admission!
+        .sendAdmissionJoined(request);
+  }
+
+  Future<void> sendAdmissionJoinFailed(AdmissionRequest request) {
+    if (!ref.mounted) {
+      return Future.error(StateError('Session messaging is closed'));
+    }
+    return ref
+        .read(sessionRuntimeProvider(session))
+        .admission!
+        .sendAdmissionJoinFailed(request);
+  }
 }

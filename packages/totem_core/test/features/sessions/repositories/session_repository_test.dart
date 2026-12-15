@@ -4,45 +4,20 @@ import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-
 import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 
-ProviderContainer _containerFor(_RecordingApiClient client) =>
-    ProviderContainer(
-      overrides: [
-        apiServiceProvider.overrideWithValue(
-          ClientApi(ApiConfig(client: client)),
-        ),
-      ],
-    );
+import '../../../support/recording_api_client.dart';
 
-class _RecordingApiClient implements ApiClient {
-  _RecordingApiClient(this.respond);
-
-  final Future<ApiResponse> Function(ApiRequest request) respond;
-  final requests = <ApiRequest>[];
-
-  @override
-  Future<ApiResponse> send(ApiRequest request) {
-    requests.add(request);
-    return respond(request);
-  }
-
-  @override
-  Future<StreamedApiResponse> sendStreaming(ApiRequest request) =>
-      throw UnsupportedError('Streaming is not used by this test.');
-
-  @override
-  Uri get baseUrl => Uri.parse('https://test.example.com');
-
-  @override
-  Future<void> close() async {}
-}
+ProviderContainer _containerFor(RecordingApiClient client) => ProviderContainer(
+  overrides: [
+    apiServiceProvider.overrideWithValue(ClientApi(ApiConfig(client: client))),
+  ],
+);
 
 void main() {
   test('each explicit feedback submission sends one request', () async {
-    final client = _RecordingApiClient(
+    final client = RecordingApiClient(
       (_) async => ApiResponse(statusCode: 204, body: ''),
     );
     final container = _containerFor(client);
@@ -59,7 +34,7 @@ void main() {
   });
 
   test('a failed feedback request is not retried automatically', () async {
-    final client = _RecordingApiClient(
+    final client = RecordingApiClient(
       (_) async => ApiResponse(statusCode: 500, body: ''),
     );
     final container = _containerFor(client);
@@ -82,7 +57,7 @@ void main() {
   test(
     'a terminal room conflict is not retried as a state transition',
     () async {
-      final client = _RecordingApiClient(
+      final client = RecordingApiClient(
         (_) async => ApiResponse(
           statusCode: 409,
           body: jsonEncode({'code': 'not_joinable', 'message': 'Not joinable'}),

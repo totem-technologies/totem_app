@@ -15,67 +15,32 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
+
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 import 'package:totem_core/features/sessions/admission/admission_transport.dart';
+import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
+import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
+    as compatibility;
+
 import 'package:totem_core/features/sessions/pre_join/pre_join_flow_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../livekit_mocks.dart';
+import '../session_test_fixtures.dart';
+import 'fake_pre_join_preview_track_factory.dart';
 
 const _slug = 'pre-join-flow-test';
 final _defaultTime = DateTime(2024);
-
-SessionDetailSchema _event({String? keeperSlug, DateTime? start}) =>
-    SessionDetailSchema(
-      slug: _slug,
-      title: 'Test session',
-      space: MobileSpaceDetailSchema(
-        slug: 'test-space',
-        title: 'Test Space',
-        imageLink: null,
-        shortDescription: 'A test space.',
-        content: '',
-        author: PublicUserSchema(
-          slug: Omittable(keeperSlug),
-          profileAvatarType: ProfileAvatarTypeEnum.td,
-          dateCreated: DateTime(2024),
-        ),
-        category: null,
-        subscribers: 0,
-        recurring: null,
-        price: 0,
-        nextEvents: const [],
-      ),
-      content: '',
-      seatsLeft: 10,
-      duration: 60,
-      start: start ?? _defaultTime,
-      attending: true,
-      open: true,
-      started: true,
-      cancelled: false,
-      joinable: true,
-      ended: false,
-      rsvpUrl: '',
-      joinUrl: null,
-      subscribeUrl: '',
-      calLink: '',
-      subscribed: false,
-      userTimezone: null,
-      meetingProvider: MeetingProviderEnum.livekit,
-    );
 
 const _options = SessionOptions(
   sessionSlug: _slug,
@@ -109,35 +74,14 @@ const _sessionState = SessionRoomState(
   ),
 );
 
-class _TrackFactory extends PreJoinPreviewTrackFactory {
-  final videoTracks = <MockPreJoinLocalVideoTrack>[];
-  final audioTracks = <MockPreJoinLocalAudioTrack>[];
-
-  @override
-  Future<LocalVideoTrack?> createVideoTrack(
-    CameraCaptureOptions cameraOptions,
-  ) async {
-    final track = MockPreJoinLocalVideoTrack();
-    videoTracks.add(track);
-    return track;
-  }
-
-  @override
-  Future<LocalAudioTrack?> createAudioTrack() async {
-    final track = MockPreJoinLocalAudioTrack();
-    audioTracks.add(track);
-    return track;
-  }
-}
-
-void _checkTracksReleased(_TrackFactory factory) {
+void _checkTracksReleased(FakePreJoinPreviewTrackFactory factory) {
   verify(factory.videoTracks.single.stop).called(1);
   verify(factory.videoTracks.single.dispose).called(1);
   verify(factory.audioTracks.single.stop).called(1);
   verify(factory.audioTracks.single.dispose).called(1);
 }
 
-class _DelayedTrackFactory extends _TrackFactory {
+class _DelayedTrackFactory extends FakePreJoinPreviewTrackFactory {
   final cameraStarted = Completer<void>();
   final cameraGate = Completer<void>();
 
@@ -180,18 +124,53 @@ class _DelayedUnavailableTrackFactory extends PreJoinPreviewTrackFactory {
       MockPreJoinLocalAudioTrack();
 }
 
+AdmissionPacket? _decodeReceipt(List<int> bytes) =>
+    AdmissionProtocol.decode(bytes, senderIdentity: 'guest', now: _defaultTime);
+
+Future<SessionJoinResult> _adoptConnectedRoom(
+  Ref ref,
+  SessionController controller,
+  Room room, {
+  required SessionJoinMedia? joinMedia,
+  required Future<SessionJoinResult> Function() activate,
+}) {
+  final runtime = ref.read(sessionRuntimeProvider(controller));
+  final lease = compatibility.offerConnectedRoom(
+    room,
+    localMedia: runtime.factory.localMedia,
+    roomMedia: runtime.factory.roomMedia,
+    cameraOptions: controller.options.cameraOptions,
+  );
+  return runtime.join(
+    media: joinMedia,
+    offer: lease,
+    operation: (_) => activate(),
+  );
+}
+
+void _initializeFakeSessionRuntime(Ref ref, SessionController controller) {
+  ref.read(sessionRuntimeProvider(controller))
+    ..admission!.dispose()
+    ..admission = SessionAdmissionService(
+      ref,
+      controller,
+      state: () => controller.state,
+      now: () => _defaultTime,
+    );
+}
+
 class _SuccessfulSessionController extends SessionController {
-  static final _messaging = _SuccessfulSessionMessagingController();
   static SessionJoinMedia? receivedMedia;
   static Room? activatedRoom;
   static int activationCalls = 0;
   static int joinCalls = 0;
 
   @override
-  SessionMessagingController get messaging => _messaging;
-
-  @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    _initializeFakeSessionRuntime(ref, this);
+    return _sessionState;
+  }
 
   @override
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async {
@@ -204,36 +183,23 @@ class _SuccessfulSessionController extends SessionController {
   Future<SessionJoinResult> activateConnectedRoom({
     required Room room,
     SessionJoinMedia? joinMedia,
-  }) async {
-    receivedMedia = joinMedia;
+  }) {
     activatedRoom = room;
     activationCalls++;
-    return SessionJoinResult.success;
+    return _adoptConnectedRoom(
+      ref,
+      this,
+      room,
+      joinMedia: joinMedia,
+      activate: () async {
+        receivedMedia = joinMedia;
+        return SessionJoinResult.success;
+      },
+    );
   }
 }
 
-class _SuccessfulSessionMessagingController extends SessionMessagingController {
-  @override
-  Future<void> sendAdmissionJoined(AdmissionRequest request) async {}
-}
-
-class _PendingReceiptMessagingController extends SessionMessagingController {
-  final receiptGate = Completer<void>();
-  AdmissionRequest? _receivedRequest;
-
-  @override
-  Future<void> sendAdmissionJoined(AdmissionRequest request) {
-    _receivedRequest = request;
-    return receiptGate.future;
-  }
-}
-
-class _PendingReceiptSessionController extends _SuccessfulSessionController {
-  static _PendingReceiptMessagingController? receiptMessaging;
-
-  @override
-  SessionMessagingController get messaging => receiptMessaging!;
-}
+class _PendingReceiptSessionController extends _SuccessfulSessionController {}
 
 class _RetryableSessionController extends SessionController {
   static int resets = 0;
@@ -241,7 +207,11 @@ class _RetryableSessionController extends SessionController {
   static Completer<void>? resetGate;
 
   @override
-  SessionRoomState build(SessionOptions options) => _sessionState;
+  SessionRoomState build(SessionOptions options) {
+    super.build(options);
+    _initializeFakeSessionRuntime(ref, this);
+    return _sessionState;
+  }
 
   @override
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) async =>
@@ -256,45 +226,44 @@ class _RetryableSessionController extends SessionController {
   }
 }
 
-class _FailureReceiptMessaging extends SessionMessagingController {
-  final requests = <AdmissionRequest>[];
-  final joinedRequests = <AdmissionRequest>[];
-  Completer<void>? _finished;
-  Completer<void>? _gate;
+class _AdmissionReceiptRecorder {
+  final packets = <AdmissionPacket>[];
+  final started = Completer<void>();
+  Completer<void>? gate;
 
-  @override
-  Future<void> sendAdmissionJoined(AdmissionRequest request) async {
-    joinedRequests.add(request);
-    _finished?.complete();
-  }
-
-  @override
-  Future<void> sendAdmissionJoinFailed(AdmissionRequest request) {
-    requests.add(request);
-    _FailureReceiptSession.events.add('failure receipt');
-    return _gate?.future ?? Future<void>.value();
+  Future<void> configure(List<int> bytes) async {
+    final receipt = _decodeReceipt(bytes);
+    if (receipt == null) return;
+    packets.add(receipt);
+    if (!started.isCompleted) started.complete();
+    if (receipt is AdmissionJoinFailed) {
+      _FailureReceiptSession.events.add('failure receipt');
+      await gate?.future;
+    }
   }
 }
 
 class _FailureReceiptSession extends _RetryableSessionController {
-  static late _FailureReceiptMessaging receiptMessaging;
   static SessionJoinResult result = SessionJoinResult.retryableFailure;
   static bool throwActivation = false;
   static bool throwReset = false;
   static final events = <String>[];
-  Room? _adoptedRoom;
-  @override
-  Room? get room => _adoptedRoom;
-  @override
-  SessionMessagingController get messaging => receiptMessaging;
+
   @override
   Future<SessionJoinResult> activateConnectedRoom({
     required Room room,
     SessionJoinMedia? joinMedia,
-  }) async {
-    _adoptedRoom = room;
-    if (throwActivation) throw StateError('activation failed');
-    return result;
+  }) {
+    return _adoptConnectedRoom(
+      ref,
+      this,
+      room,
+      joinMedia: joinMedia,
+      activate: () async {
+        if (throwActivation) throw StateError('activation failed');
+        return result;
+      },
+    );
   }
 
   @override
@@ -314,16 +283,16 @@ class _PendingActivationSession extends _FailureReceiptSession {
     required Room room,
     SessionJoinMedia? joinMedia,
   }) {
-    _adoptedRoom = room;
-    started.complete();
-    return gate.future;
-  }
-
-  @override
-  Future<bool> resetAfterFailedJoin() async {
-    final applied = await super.resetAfterFailedJoin();
-    _FailureReceiptSession.receiptMessaging._finished?.complete();
-    return applied;
+    return _adoptConnectedRoom(
+      ref,
+      this,
+      room,
+      joinMedia: joinMedia,
+      activate: () {
+        started.complete();
+        return gate.future;
+      },
+    );
   }
 }
 
@@ -416,11 +385,30 @@ class _AdmissionTransport extends LiveKitAdmissionTransport {
   }
 }
 
-class _AdmissionRoom extends Room {
+class _AdmissionRoom extends FakeRoom {
+  _AdmissionRoom() : super(MockLocalParticipant('guest')) {
+    when(
+      () => participant.publishData(
+        any(),
+        reliable: any(named: 'reliable'),
+        topic: any(named: 'topic'),
+        destinationIdentities: any(named: 'destinationIdentities'),
+      ),
+    ).thenAnswer((invocation) async {
+      await _AdmissionFlow.onSessionPublish?.call(
+        invocation.positionalArguments.first as List<int>,
+      );
+    });
+  }
+
   bool disconnected = false;
   bool disposed = false;
   bool throwOnDisconnect = false;
   bool throwOnDispose = false;
+
+  @override
+  livekit.ConnectionState get connectionState =>
+      livekit.ConnectionState.connected;
 
   @override
   Future<void> disconnect() async {
@@ -432,7 +420,7 @@ class _AdmissionRoom extends Room {
   Future<bool> dispose() async {
     disposed = true;
     if (throwOnDispose) throw StateError('Admission room dispose failed');
-    return await super.dispose();
+    return true;
   }
 }
 
@@ -448,16 +436,7 @@ class _ObservedSessionController extends SessionController {
   }
 }
 
-class _ConnectedAdmissionRoom extends _AdmissionRoom {
-  final participant = MockLocalParticipant('guest');
-
-  @override
-  livekit.ConnectionState get connectionState =>
-      livekit.ConnectionState.connected;
-
-  @override
-  LocalParticipant get localParticipant => participant;
-}
+class _ConnectedAdmissionRoom extends _AdmissionRoom {}
 
 class _RealSessionAdmissionFlow extends _AdmissionFlow {
   @override
@@ -479,6 +458,7 @@ class _AdmissionFlow extends _DefaultFlow {
 
   static _AdmissionTransport? transport;
   static void Function(_AdmissionTransport)? onTransportCreated;
+  static Future<void> Function(List<int> bytes)? onSessionPublish;
   static int connections = 0;
   static bool failConnection = false;
   static bool endWhenRequestSent = false;
@@ -541,11 +521,11 @@ ProviderContainer _container({
   return ProviderContainer(
       retry: (_, _) => null,
       overrides: [
-        platformInfoProvider.overrideWithValue(
-          const WebPlatform(browser: WebBrowser.chrome, os: HostOs.macos),
-        ),
-        mediaPermissionAdapterProvider.overrideWithValue(
-          FakeMediaPermissionAdapter(),
+        ...grantedMediaPermissionOverrides(
+          platformInfo: const WebPlatform(
+            browser: WebBrowser.chrome,
+            os: HostOs.macos,
+          ),
         ),
         preJoinPreviewTrackFactoryProvider.overrideWithValue(factory),
 
@@ -558,7 +538,11 @@ ProviderContainer _container({
         if (stableSession) ...[
           sessionProvider(_slug).overrideWithValue(
             AsyncData(
-              _event(keeperSlug: keeperSlug ?? userSlug, start: sessionStart),
+              testSession(
+                slug: _slug,
+                keeperSlug: keeperSlug ?? userSlug,
+                start: sessionStart ?? _defaultTime,
+              ),
             ),
           ),
           roomStateProvider(
@@ -570,14 +554,15 @@ ProviderContainer _container({
             if (shouldFailPrecache?.call() ?? false) {
               throw StateError('Precache failed');
             }
-            return _event(
+            return testSession(
+              slug: _slug,
               keeperSlug: keeperSlug ?? userSlug,
-              start: sessionStart,
+              start: sessionStart ?? _defaultTime,
             );
           }),
-        sessionControllerProvider(
-          sessionOptions,
-        ).overrideWith(sessionController),
+        sessionControllerProvider.overrideWith2(
+          (options) => sessionController(),
+        ),
         preJoinFlowControllerProvider(
           _slug,
         ).overrideWith(flowController ?? _DefaultFlow.new),
@@ -629,7 +614,7 @@ void main() {
     'already-present response requires confirmation before joining',
     () async {
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: true),
         sessionController: _SuccessfulSessionController.new,
       );
@@ -660,7 +645,7 @@ void main() {
         ),
       );
       var tokenCalls = 0;
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _SuccessfulSessionController.receivedMedia = null;
       final container = _container(
         factory: factory,
@@ -711,7 +696,7 @@ void main() {
             final clock = async.getClock(
               DateTime(2024).add(Duration(minutes: minutesAfterStart)),
             );
-            final factory = _TrackFactory();
+            final factory = FakePreJoinPreviewTrackFactory();
             _SuccessfulSessionController.activationCalls = 0;
             final container = _container(
               factory: factory,
@@ -778,7 +763,7 @@ void main() {
           _AdmissionFlow.transport = null;
           _SuccessfulSessionController.activationCalls = 0;
           final container = _container(
-            factory: _TrackFactory(),
+            factory: FakePreJoinPreviewTrackFactory(),
             response: const JoinResponse(
               token: 'token',
               isAlreadyPresent: false,
@@ -825,7 +810,7 @@ void main() {
         () async {
           final clock = async.getClock(DateTime(2024));
           var clockReads = 0;
-          final factory = _TrackFactory();
+          final factory = FakePreJoinPreviewTrackFactory();
           _AdmissionFlow.room = null;
           _AdmissionFlow.transport = null;
           _AdmissionFlow.connections = 0;
@@ -884,7 +869,7 @@ void main() {
         () async {
           final clock = async.getClock(DateTime(2024));
           final container = _container(
-            factory: _TrackFactory(),
+            factory: FakePreJoinPreviewTrackFactory(),
             response: const JoinResponse(
               token: 'token',
               isAlreadyPresent: false,
@@ -928,7 +913,7 @@ void main() {
   test(
     'approval hands the connected admission room to the session without recapturing media',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       var tokenRequests = 0;
       _AdmissionFlow.connections = 0;
       _AdmissionFlow.failConnection = false;
@@ -1026,7 +1011,7 @@ void main() {
   test(
     'microphone lost after approval reports failure before room closes',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _AdmissionFlow.failConnection = false;
       _SuccessfulSessionController.receivedMedia = null;
       _SuccessfulSessionController.activationCalls = 0;
@@ -1087,13 +1072,12 @@ void main() {
   test(
     'a pending receipt send does not hold an activated participant on pre-join',
     () async {
-      final messaging = _PendingReceiptMessagingController();
-      _PendingReceiptSessionController.receiptMessaging = messaging;
-      addTearDown(
-        () => _PendingReceiptSessionController.receiptMessaging = null,
-      );
+      final receiptRecorder = _AdmissionReceiptRecorder()
+        ..gate = Completer<void>();
+      _AdmissionFlow.onSessionPublish = receiptRecorder.configure;
+      addTearDown(() => _AdmissionFlow.onSessionPublish = null);
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _PendingReceiptSessionController.new,
         keeperSlug: 'keeper',
@@ -1107,30 +1091,30 @@ void main() {
       );
       check(await flow.requestJoin()).equals(PreJoinJoinOutcome.pending);
       _AdmissionFlow.transport!.decide(true);
-      await pumpEventQueue();
+      await receiptRecorder.started.future;
 
-      check(
-        messaging._receivedRequest?.id,
-      ).equals(_AdmissionFlow.transport!.request!.id);
+      final receipt = receiptRecorder.packets.single;
+      check(receipt).isA<AdmissionJoined>();
+      check(receipt.id).equals(_AdmissionFlow.transport!.request!.id);
       check(
         container.read(preJoinFlowControllerProvider(_slug)).phase,
       ).equals(PreJoinFlowPhase.joined);
-      messaging.receiptGate.complete();
+      receiptRecorder.gate!.complete();
     },
   );
 
   test(
     'cancellation during approved room activation rejects late success',
     () async {
-      final messaging = _FailureReceiptMessaging()
-        .._finished = Completer<void>();
-      _FailureReceiptSession.receiptMessaging = messaging;
+      final receiptRecorder = _AdmissionReceiptRecorder();
+      _AdmissionFlow.onSessionPublish = receiptRecorder.configure;
+      addTearDown(() => _AdmissionFlow.onSessionPublish = null);
       _FailureReceiptSession.throwReset = false;
       _FailureReceiptSession.events.clear();
       _PendingActivationSession.started = Completer<void>();
       _PendingActivationSession.gate = Completer<SessionJoinResult>();
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _PendingActivationSession.new,
         keeperSlug: 'keeper',
@@ -1156,13 +1140,14 @@ void main() {
         container.read(preJoinFlowControllerProvider(_slug)).admissionStatus,
       ).equals(AdmissionStatus.cancelled);
       _PendingActivationSession.gate.complete(SessionJoinResult.success);
-      await messaging._finished!.future;
+      await receiptRecorder.started.future;
       await pumpEventQueue();
 
       check(phases.contains(PreJoinFlowPhase.joined)).isFalse();
-      check(messaging.joinedRequests).isEmpty();
-      check(messaging.requests).length.equals(1);
-      check(messaging.requests.single.id).equals(request.id);
+      check(receiptRecorder.packets).length.equals(1);
+      final failureReceipt = receiptRecorder.packets.single;
+      check(failureReceipt).isA<AdmissionJoinFailed>();
+      check(failureReceipt.id).equals(request.id);
       check(
         _FailureReceiptSession.events,
       ).deepEquals(['failure receipt', 'reset']);
@@ -1187,9 +1172,12 @@ void main() {
       final clock = FakeAsync();
       await runZoned(
         () async {
-          final messaging = _FailureReceiptMessaging();
-          if (scenario == 'stalled') messaging._gate = Completer<void>();
-          _FailureReceiptSession.receiptMessaging = messaging;
+          final receiptRecorder = _AdmissionReceiptRecorder();
+          if (scenario == 'stalled') {
+            receiptRecorder.gate = Completer<void>();
+          }
+          _AdmissionFlow.onSessionPublish = receiptRecorder.configure;
+          addTearDown(() => _AdmissionFlow.onSessionPublish = null);
           _FailureReceiptSession.result = scenario == 'fatal'
               ? SessionJoinResult.fatalFailure
               : SessionJoinResult.retryableFailure;
@@ -1199,7 +1187,7 @@ void main() {
           var tokenRequests = 0;
           _AdmissionFlow.connections = 0;
           final container = _container(
-            factory: _TrackFactory(),
+            factory: FakePreJoinPreviewTrackFactory(),
             response: const JoinResponse(
               token: 'token',
               isAlreadyPresent: false,
@@ -1224,9 +1212,11 @@ void main() {
           final request = _AdmissionFlow.transport!.request!;
           _AdmissionFlow.transport!.decide(true);
           await pumpEventQueue();
-          check(messaging.requests).length.equals(1);
-          check(messaging.requests.single.id).equals(request.id);
-          check(messaging.requests.single.recipientIdentity).equals('keeper');
+          check(receiptRecorder.packets).length.equals(1);
+          final failureReceipt = receiptRecorder.packets.single;
+          check(failureReceipt).isA<AdmissionJoinFailed>();
+          check(failureReceipt.id).equals(request.id);
+          check(failureReceipt.recipientIdentity).equals('keeper');
           if (scenario == 'stalled') {
             check(
               _FailureReceiptSession.events,
@@ -1241,8 +1231,8 @@ void main() {
             container.read(preJoinFlowControllerProvider(_slug)).phase ==
                 PreJoinFlowPhase.joined,
           ).isFalse();
-          check(messaging.requests).length.equals(1);
-          messaging._gate?.complete();
+          check(receiptRecorder.packets).length.equals(1);
+          receiptRecorder.gate?.complete();
           check(tokenRequests).equals(1);
           check(_AdmissionFlow.connections).equals(1);
         },
@@ -1307,7 +1297,7 @@ void main() {
       };
       addTearDown(() => _AdmissionFlow.onTransportCreated = null);
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: true),
         sessionController: _ObservedSessionController.new,
         sessionOptions: options,
@@ -1337,7 +1327,12 @@ void main() {
       ).equals(PreJoinFlowPhase.joined);
       check(_ObservedSessionController.instances.length).equals(1);
       final session = _ObservedSessionController.instances.single;
-      check(identical(session.room, room)).isTrue();
+      check(
+        identical(
+          container.read(sessionRuntimeProvider(session)).legacyRoom,
+          room,
+        ),
+      ).isTrue();
       check(
         session.state.connectionState,
       ).equals(RoomConnectionState.connected);
@@ -1369,7 +1364,7 @@ void main() {
       _AdmissionFlow.failConnection = false;
       _AdmissionFlow.endWhenRequestSent = false;
       _AdmissionFlow.onTransportCreated = null;
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _container(
         factory: factory,
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
@@ -1428,7 +1423,12 @@ void main() {
       check(_ObservedSessionController.instances.length).equals(1);
       final session = _ObservedSessionController.instances.single;
       check(session._disposed).isFalse();
-      check(identical(session.room, room)).isTrue();
+      check(
+        identical(
+          container.read(sessionRuntimeProvider(session)).legacyRoom,
+          room,
+        ),
+      ).isTrue();
       check(
         session.state.connectionState,
       ).equals(RoomConnectionState.connected);
@@ -1450,7 +1450,7 @@ void main() {
       speakerEnabled: true,
       cameraOptions: SessionController.defaultCameraCaptureOptions,
     );
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.activationCalls = 0;
     _SuccessfulSessionController.receivedMedia = null;
     final container = _container(
@@ -1519,7 +1519,7 @@ void main() {
   test(
     'decline releases preview after room teardown and does not allow retry',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _AdmissionFlow.failConnection = false;
       _SuccessfulSessionController.receivedMedia = null;
       final container = _container(
@@ -1559,7 +1559,7 @@ void main() {
   );
 
   test('already-ended room never sends an admission request', () async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _AdmissionFlow.failConnection = false;
     final container = _container(
       factory: factory,
@@ -1584,7 +1584,7 @@ void main() {
   test(
     'room cleanup errors do not override a denied admission outcome',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _container(
         factory: factory,
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
@@ -1621,7 +1621,7 @@ void main() {
     () async {
       _AdmissionFlow.endWhenRequestSent = true;
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _SuccessfulSessionController.new,
         keeperSlug: 'keeper',
@@ -1660,7 +1660,7 @@ void main() {
   test(
     'room ended while waiting releases preview and prevents another join',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _AdmissionFlow.failConnection = false;
       _SuccessfulSessionController.receivedMedia = null;
       final container = _container(
@@ -1697,7 +1697,7 @@ void main() {
   test(
     'disconnect leaves preview retryable and old events cannot end the retry',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _AdmissionFlow.failConnection = false;
       _SuccessfulSessionController.receivedMedia = null;
       final container = _container(
@@ -1760,7 +1760,7 @@ void main() {
     () async {
       _AdmissionFlow.failConnection = false;
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _SuccessfulSessionController.new,
         keeperSlug: 'keeper',
@@ -1796,7 +1796,7 @@ void main() {
   test(
     'fatal approval join never reports joined and releases its media',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _AdmissionFlow.failConnection = false;
       _RetryableSessionController.resets = 0;
       final container = _container(
@@ -1840,7 +1840,7 @@ void main() {
       _AdmissionFlow.connectionStarted = started;
       _AdmissionFlow.connectionGate = gate;
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _SuccessfulSessionController.new,
         keeperSlug: 'keeper',
@@ -1871,7 +1871,7 @@ void main() {
       _AdmissionFlow.failConnection = true;
       _SuccessfulSessionController.receivedMedia = null;
       final container = _container(
-        factory: _TrackFactory(),
+        factory: FakePreJoinPreviewTrackFactory(),
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
         sessionController: _SuccessfulSessionController.new,
         keeperSlug: 'keeper',
@@ -1909,7 +1909,7 @@ void main() {
     _AdmissionFlow.connections = 0;
     _AdmissionFlow.failConnection = false;
     final container = _container(
-      factory: _TrackFactory(),
+      factory: FakePreJoinPreviewTrackFactory(),
       response: const JoinResponse(token: 'token', isAlreadyPresent: false),
       sessionController: _SuccessfulSessionController.new,
       keeperSlug: 'keeper',
@@ -1925,7 +1925,7 @@ void main() {
   });
 
   test('successful join transfers the initialized preview tracks', () async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.receivedMedia = null;
     final container = _container(
       factory: factory,
@@ -1951,7 +1951,7 @@ void main() {
   test(
     'failed session creation disposes unclaimed tracks before recapture',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _container(
         factory: factory,
         response: const JoinResponse(token: 'token', isAlreadyPresent: false),
@@ -1980,7 +1980,7 @@ void main() {
   );
 
   test('X3: a lost camera still joins, without it', () async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.receivedMedia = null;
     final container = _container(
       factory: factory,
@@ -2011,7 +2011,7 @@ void main() {
   });
 
   test('W9: a lost microphone prevents joining with stale tracks', () async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.receivedMedia = null;
     final container = _container(
       factory: factory,
@@ -2034,7 +2034,7 @@ void main() {
   });
 
   test('W9: a microphone lost while the session loads still blocks', () async {
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.receivedMedia = null;
     final precache = Completer<void>();
     final container = _container(
@@ -2115,7 +2115,7 @@ void main() {
 
   test('failed precache leaves preview media available for a retry', () async {
     var failPrecache = true;
-    final factory = _TrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     _SuccessfulSessionController.receivedMedia = null;
     final container = _container(
       factory: factory,
@@ -2141,7 +2141,7 @@ void main() {
   test(
     'retryable failure tears down first and opens fresh preview media',
     () async {
-      final factory = _TrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       _RetryableSessionController.resets = 0;
       final resetStarted = Completer<void>();
       final resetGate = Completer<void>();

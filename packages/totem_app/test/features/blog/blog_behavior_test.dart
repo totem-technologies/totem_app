@@ -18,7 +18,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 
 import '../../support/fake_auth_controller.dart';
 import 'package:totem_core/shared/router.dart';
-import 'package:totem_core/testing/fake_totem_router.dart';
+import '../../../../totem_core/test/support/fake_totem_router.dart';
 
 final class _TestRouter extends FakeTotemRouter {
   @override
@@ -148,7 +148,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            authControllerProvider.overrideWith(FakeAuthController.new),
+            authControllerProvider.overrideWith(() => FakeAuthController()),
             listBlogPostsProvider.overrideWith(
               (_) async => PagedBlogPostListSchema(
                 items: [_post('post-slug', 'A blog post')],

@@ -11,6 +11,8 @@ import 'package:totem_core/features/sessions/presentation/session_status_effects
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_cues_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
+import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 
 /// One notification queue preserves precedence across independent effect owners.
@@ -56,32 +58,91 @@ class _SessionPresentationEffectsState
         cues.playSessionTransitionCue();
       }
     });
+    return SessionReactionPresentation(
+      child: SessionStatusEffects(
+        key: ObjectKey(session),
+        notifications: _notifications,
+        now: widget.now,
+        child: SessionDeviceEffects(
+          notifications: _notifications,
+          child: SessionEnvironmentEffects(
+            notifications: _notifications,
+            child: SessionActionFeedbackEffects(
+              notifications: _notifications,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SessionReactionPresentation extends ConsumerStatefulWidget {
+  const SessionReactionPresentation({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  ConsumerState<SessionReactionPresentation> createState() =>
+      _SessionReactionPresentationState();
+}
+
+class _SessionReactionPresentationState
+    extends ConsumerState<SessionReactionPresentation> {
+  final _pendingReactions =
+      <SessionEmojiReaction, void Function(SessionEmojiReaction)>{};
+
+  @override
+  void dispose() {
+    final pending = Map.of(_pendingReactions);
+    _pendingReactions.clear();
+    scheduleMicrotask(() {
+      for (final entry in pending.entries) {
+        entry.value(entry.key);
+      }
+    });
+    super.dispose();
+  }
+
+  Future<void> _displayReaction(
+    SessionEmojiReaction reaction,
+    bool listening,
+  ) async {
+    final reactions = ref.read(emojiReactionsProvider.notifier);
+    if (isAppHidden()) {
+      reactions.remove(reaction);
+      return;
+    }
+
+    reactions.markDisplayed(reaction);
+    _pendingReactions[reaction] = reactions.remove;
+    try {
+      await Future.wait([
+        presentEmojiReaction(
+          context,
+          reaction.emoji,
+          overlayKey: emojiReactionOverlayKey,
+          isInListeningTurnScreen: listening,
+        ),
+        Future<void>.delayed(const Duration(seconds: 4)),
+      ]);
+    } finally {
+      _pendingReactions.remove(reaction);
+      if (mounted) reactions.remove(reaction);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     ref.listen(emojiReactionsProvider, (_, next) {
       if (!mounted) return;
       final listening =
           ref.read(resolveCurrentScreenProvider) == RoomScreen.listening;
       for (final reaction in next.where((reaction) => !reaction.displayed)) {
-        unawaited(
-          ref
-              .read(emojiReactionsProvider.notifier)
-              .displayReaction(context, reaction, listening),
-        );
+        unawaited(_displayReaction(reaction, listening));
       }
     });
-    return SessionStatusEffects(
-      key: ObjectKey(session),
-      notifications: _notifications,
-      now: widget.now,
-      child: SessionDeviceEffects(
-        notifications: _notifications,
-        child: SessionEnvironmentEffects(
-          notifications: _notifications,
-          child: SessionActionFeedbackEffects(
-            notifications: _notifications,
-            child: widget.child,
-          ),
-        ),
-      ),
-    );
+    return widget.child;
   }
 }

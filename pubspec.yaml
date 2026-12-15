@@ -8,6 +8,7 @@ workspace:
   - packages/totem_web
   - packages/totem_benchmark
   - packages/totem_widgetbook
+  - packages/totem_test_support
 
 dev_dependencies:
   checks: any

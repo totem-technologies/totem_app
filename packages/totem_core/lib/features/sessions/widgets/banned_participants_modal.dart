@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
@@ -181,7 +182,9 @@ class _BannedParticipantItemState
     if (_loading) return;
     setState(() => _loading = true);
     try {
-      await widget.session.keeper.unbanParticipant(widget.participantSlug);
+      await ref
+          .read(sessionKeeperControllerProvider(widget.session).notifier)
+          .unbanParticipant(widget.participantSlug);
       if (!mounted) return;
       widget.onUnbanned();
     } catch (error) {

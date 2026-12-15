@@ -23,6 +23,7 @@ import 'package:totem_core/features/sessions/admission/session_admission_service
 import 'package:totem_core/features/sessions/admission/session_admission_settings.dart';
 import 'package:totem_core/features/sessions/admission/session_waiting_queue_button.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart'
     as session_state;
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
@@ -46,44 +47,6 @@ import '../session_test_mocks.dart';
 
 DateTime _testNow() => DateTime.utc(2026);
 
-class _AdmissionPreferences implements SessionAdmissionPreferences {
-  _AdmissionPreferences({this.readError});
-
-  Error? readError;
-  final values = <String, String>{};
-  int writeCount = 0;
-  bool writesSucceed = true;
-  Future<bool> Function(String key, String value)? beforeSet;
-  Future<bool> Function(String key)? beforeRemove;
-
-  @override
-  String? getString(String key) {
-    final error = readError;
-    if (error != null) throw error;
-    return values[key];
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    writeCount++;
-    if (!writesSucceed ||
-        !await (beforeSet?.call(key, value) ?? Future.syncValue(true))) {
-      return false;
-    }
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    if (!await (beforeRemove?.call(key) ?? Future.syncValue(true))) {
-      return false;
-    }
-    values.remove(key);
-    return true;
-  }
-}
-
 class _RemovalBackend extends Fake implements SessionModerationBackend {
   int calls = 0;
   final started = Completer<void>();
@@ -101,7 +64,7 @@ class _AdmissionRoom extends FakeRoom {
   _AdmissionRoom(super.participant);
 
   int transportCreations = 0;
-  final listener = _AdmissionEvents();
+  final listener = FakeRoomEvents();
   final remotes = <String, RemoteParticipant>{};
 
   @override
@@ -115,42 +78,12 @@ class _AdmissionRoom extends FakeRoom {
   })();
 }
 
-class _AdmissionEvents implements EventsListener<RoomEvent> {
-  final handlers = <Type, List<FutureOr<void> Function(Object?)>>{};
-
-  @override
-  CancelListenFunc on<E>(
-    FutureOr<void> Function(E event) handler, {
-    bool Function(E)? filter,
-  }) {
-    handlers.putIfAbsent(E, () => []).add((event) {
-      final typed = event as E;
-      if (filter == null || filter(typed)) return handler(typed);
-    });
-    return () async {};
-  }
-
-  Future<void> trigger<E>(E event) async {
-    for (final handler in handlers[E] ?? <FutureOr<void> Function(Object?)>[]) {
-      await handler(event);
-    }
-  }
-
-  @override
-  Future<bool> dispose() async => true;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 class _RemoteParticipant extends Fake implements RemoteParticipant {
   _RemoteParticipant(this.identity);
 
   @override
   final String identity;
 }
-
-class _SessionController extends Mock implements SessionController {}
 
 class _VideoPlaceholder extends StatefulWidget {
   const _VideoPlaceholder(this.builds);
@@ -199,9 +132,9 @@ class _AdmissionOverlayHost extends ConsumerWidget {
 
 class _AdmissionHarness {
   _AdmissionHarness({
-    _AdmissionPreferences? preferences,
+    FakeSessionAdmissionPreferences? preferences,
     Future<SessionAdmissionPreferences> Function(Ref ref)? preferencesOverride,
-  }) : preferences = preferences ?? _AdmissionPreferences() {
+  }) : preferences = preferences ?? FakeSessionAdmissionPreferences() {
     final participant = MockLocalParticipant('keeper');
     when(
       () => participant.publishData(
@@ -222,7 +155,8 @@ class _AdmissionHarness {
       }
     });
     room = _AdmissionRoom(participant);
-    session = _SessionController();
+    session = MockSessionController();
+    runtime = sessionRuntimeMock(session);
     when(() => session.updateAdmittedMediaRecipients(any())).thenAnswer((
       invocation,
     ) {
@@ -231,10 +165,10 @@ class _AdmissionHarness {
       );
     });
     state = MockSessionRoomState();
-    when(() => session.room).thenReturn(room);
+    when(() => runtime.legacyRoom).thenReturn(room);
     when(
-      () => session.transport,
-    ).thenAnswer((_) => _transportFor(session.room!));
+      () => runtime.transport,
+    ).thenAnswer((_) => _transportFor(runtime.legacyRoom!));
     when(() => state.connection).thenReturn(
       const session_state.ConnectionState(
         phase: session_state.SessionPhase.connected,
@@ -260,7 +194,7 @@ class _AdmissionHarness {
 
   final DateTime Function() _now = _testNow;
   var _requestCount = 0;
-  final _AdmissionPreferences preferences;
+  final FakeSessionAdmissionPreferences preferences;
   late Ref serviceRef;
   final _transports = Map<Room, TestRoomTransport>.identity();
   SessionAdmissionService? _admissionService;
@@ -268,7 +202,7 @@ class _AdmissionHarness {
       _transports.putIfAbsent(room, () {
         final transport = TestRoomTransport(room);
         final subscription = transport.events.listen((event) {
-          if (identical(session.transport, transport)) {
+          if (identical(runtime.transport, transport)) {
             _admissionService?.handleTransportEvent(event);
           }
         });
@@ -284,7 +218,8 @@ class _AdmissionHarness {
   final mediaRecipients = <Set<String>>[];
   Future<void> Function(AdmissionPacket packet)? afterSend;
   late final _AdmissionRoom room;
-  late final _SessionController session;
+  late final MockSessionController session;
+  late final MockSessionRuntime runtime;
   late final MockSessionRoomState state;
   late final Future<SessionAdmissionPreferences> Function(Ref ref)?
   _preferencesOverride;
@@ -302,7 +237,7 @@ class _AdmissionHarness {
         now: _testNow,
       );
       _admissionService = service;
-      when(() => session.admission).thenReturn(service);
+      when(() => runtime.admission).thenReturn(service);
       when(() => session.state).thenAnswer((_) => state);
       when(() => session.options).thenReturn(
         const session_state.SessionOptions(
@@ -314,7 +249,7 @@ class _AdmissionHarness {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
         ),
       );
-      when(() => session.session).thenReturn(null);
+      when(() => runtime.session).thenReturn(null);
       ref
         ..onDispose(
           () => unawaited(
@@ -383,7 +318,7 @@ void main() {
       'session_admission_revocations:["session","keeper"]';
 
   Future<(_AdmissionHarness, ProviderContainer, SessionAdmissionService)>
-  removalSession(_AdmissionPreferences preferences) async {
+  removalSession(FakeSessionAdmissionPreferences preferences) async {
     preferences.values.putIfAbsent(
       removalRosterKey,
       () => jsonEncode({
@@ -397,7 +332,7 @@ void main() {
     final harness = _AdmissionHarness(preferences: preferences);
     final container = ProviderContainer(overrides: harness.overrides);
     final retained = container.listen(currentSessionProvider, (_, _) {});
-    final service = container.read(currentSessionProvider)!.admission;
+    final service = container.read(currentSessionRuntimeProvider)!.admission!;
     await container.read(
       keeperAdmissionRosterProvider('session', 'keeper').future,
     );
@@ -429,7 +364,7 @@ void main() {
       backend: backend,
       state: () => harness.session.state,
       isKeeper: () => true,
-      transport: () => harness.session.transport,
+      transport: () => harness.runtime.transport,
       applyState: (_) {},
       prepareRemoval: admission.prepareRemoval,
       markRemoved: (_) {},
@@ -468,7 +403,7 @@ void main() {
     test(
       'concurrent close waits for final roster persistence before releasing controllers',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final controllerClosed = observeControllerClosure(service);
         final saving = Completer<void>();
@@ -506,7 +441,7 @@ void main() {
     test(
       'close drains an in-flight sync without recreating its replacement controller',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final controllerClosed = observeControllerClosure(service);
         final saving = Completer<void>();
@@ -517,7 +452,7 @@ void main() {
           return saved.future;
         };
         final replacement = _AdmissionRoom(harness.room.participant);
-        when(() => harness.session.room).thenReturn(replacement);
+        when(() => harness.runtime.legacyRoom).thenReturn(replacement);
         service.sync();
         await saving.future;
         var completed = false;
@@ -547,7 +482,7 @@ void main() {
     test(
       'ending waits for an earlier save and leaves storage cleared after close',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final storeProvider = keeperAdmissionRosterProvider(
           'session',
@@ -584,7 +519,7 @@ void main() {
     test(
       'a failed teardown save still closes controllers and reports the storage failure',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final controllerClosed = observeControllerClosure(service);
         harness.expectShutdownFailure = true;
@@ -607,7 +542,7 @@ void main() {
     test(
       'successful final save recovers an earlier in-flight roster write failure',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, _, service) = await removalSession(preferences);
         final firstWriteFailed = Completer<void>();
         var rosterWrites = 0;
@@ -644,7 +579,7 @@ void main() {
       test(
         'end clearing attempts every store and reports failure for $failingKey',
         () async {
-          final preferences = _AdmissionPreferences();
+          final preferences = FakeSessionAdmissionPreferences();
           const declinedKey =
               'session_admission_declined_participants:session:keeper';
           preferences.values[declinedKey] = jsonEncode(['declined']);
@@ -676,7 +611,7 @@ void main() {
     test(
       'disconnect followed by close releases one controller and rejects stale packets',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final controllerClosed = observeControllerClosure(service);
         await Future.wait([service.disconnect(), service.disconnect()]);
@@ -695,7 +630,7 @@ void main() {
     test(
       'a new entry waits for the previous teardown and reloads its final roster',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (oldHarness, oldContainer, oldService) = await removalSession(
           preferences,
         );
@@ -714,7 +649,7 @@ void main() {
           return saved.future;
         };
         final staleReplacement = _AdmissionRoom(oldHarness.room.participant);
-        when(() => oldHarness.session.room).thenReturn(staleReplacement);
+        when(() => oldHarness.runtime.legacyRoom).thenReturn(staleReplacement);
         oldService.sync();
         await saving.future;
         final closing = oldService.close();
@@ -727,8 +662,8 @@ void main() {
           (_, _) {},
         );
         final replacement = replacementContainer
-            .read(currentSessionProvider)!
-            .admission;
+            .read(currentSessionRuntimeProvider)!
+            .admission!;
         final ready = Completer<void>();
         void observeReady() {
           if (replacement.keeperController != null && !ready.isCompleted) {
@@ -775,14 +710,16 @@ void main() {
     test(
       'a replacement retries recovery after the previous final save fails',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (oldHarness, _, oldService) = await removalSession(preferences);
         oldHarness.expectShutdownFailure = true;
         preferences.beforeSet = (key, _) async => key != removalRosterKey;
         final harness = _AdmissionHarness(preferences: preferences);
         final container = ProviderContainer(overrides: harness.overrides);
         final retained = container.listen(currentSessionProvider, (_, _) {});
-        final service = container.read(currentSessionProvider)!.admission;
+        final service = container
+            .read(currentSessionRuntimeProvider)!
+            .admission!;
         addTearDown(() async {
           await service.close();
           retained.close();
@@ -822,7 +759,7 @@ void main() {
     test(
       'provider disposal while close is saving does not read an unmounted Ref',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (_, container, service) = await removalSession(preferences);
         final controllerClosed = observeControllerClosure(service);
         final saving = Completer<void>();
@@ -845,7 +782,7 @@ void main() {
     test(
       'close drains already-started revocation persistence before returning',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final removal = await service.prepareRemoval('guest');
         final saving = Completer<void>();
@@ -875,7 +812,7 @@ void main() {
   });
 
   test('removal intent must be durable before preparation succeeds', () async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final (harness, _, service) = await removalSession(preferences);
     preferences.beforeSet = (key, _) async => key != removalJournalKey;
     final backend = _RemovalBackend();
@@ -894,7 +831,7 @@ void main() {
     test(
       'backend rejection preserves admission even when journal cleanup fails ($cleanupFails)',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, _, service) = await removalSession(preferences);
         const rejection = ApiError<RoomState, RoomErrorResponse>(
           statusCode: 403,
@@ -938,7 +875,7 @@ void main() {
   test(
     'confirmed removal restricts live media before final persistence completes',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final (harness, container, service) = await removalSession(preferences);
       final backend = _RemovalBackend();
       final backendResult = Completer<void>();
@@ -975,7 +912,7 @@ void main() {
     test(
       'committed removal survives $failure failure and successful recovery retry',
       () async {
-        final preferences = _AdmissionPreferences();
+        final preferences = FakeSessionAdmissionPreferences();
         final (harness, container, service) = await removalSession(preferences);
         final removal = await service.prepareRemoval('guest');
         preferences
@@ -1000,7 +937,7 @@ void main() {
           // The durable record still says "intent", but this active service
           // knows the backend committed. Reconnecting must not downgrade it.
           final replacement = _AdmissionRoom(harness.room.participant);
-          when(() => harness.session.room).thenReturn(replacement);
+          when(() => harness.runtime.legacyRoom).thenReturn(replacement);
           service.sync();
           await service.synchronized;
           check(service.unresolvedRemovals).isEmpty();
@@ -1047,7 +984,7 @@ void main() {
   test(
     'unknown removal remains quarantined through recovery until explicitly reconciled',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final (harness, _, service) = await removalSession(preferences);
       final removal = await service.prepareRemoval('guest');
       await removal.unknown();
@@ -1065,7 +1002,7 @@ void main() {
   );
 
   test('verified removal reconciles after admission detaches', () async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final (_, container, service) = await removalSession(preferences);
     final removal = await service.prepareRemoval('guest');
     await removal.unknown();
@@ -1084,7 +1021,7 @@ void main() {
   });
 
   test('detach waits for an in-flight removal reconciliation', () async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final (_, _, service) = await removalSession(preferences);
     final removal = await service.prepareRemoval('guest');
     await removal.unknown();
@@ -1112,7 +1049,7 @@ void main() {
   test(
     'consecutive removals persist both revocations and cannot be auto-admitted again',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final (harness, _, service) = await removalSession(preferences);
       await (await service.prepareRemoval('guest')).commit();
       await (await service.prepareRemoval('another')).commit();
@@ -1135,7 +1072,7 @@ void main() {
   test(
     'committed removal after service disposal remains revoked on re-entry without stale notifications',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final (oldHarness, _, oldService) = await removalSession(preferences);
       final removal = await oldService.prepareRemoval('guest');
       await oldService.close();
@@ -1154,7 +1091,7 @@ void main() {
   test(
     'unfinished durable intent stays quarantined after re-entry until outcome is verified',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final (_, _, oldService) = await removalSession(preferences);
       await oldService.prepareRemoval('guest');
       await oldService.close();
@@ -1175,7 +1112,7 @@ void main() {
   test(
     'repeated failed recovery cannot clear journal from an already mutated roster',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       preferences.values[removalJournalKey] = jsonEncode({
         'guest': 'committed',
       });
@@ -1200,7 +1137,7 @@ void main() {
   test(
     'corrupt removal journal can be explicitly reset and admission recovers',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       preferences.values[removalJournalKey] = '{not-json';
       final (_, _, service) = await removalSession(preferences);
 
@@ -1222,7 +1159,7 @@ void main() {
   test(
     'failed corrupt journal reset preserves fail-closed admission',
     () async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       preferences.values[removalJournalKey] = '{not-json';
       final (_, _, service) = await removalSession(preferences);
       preferences.beforeRemove = (key) async => key != removalJournalKey;
@@ -1241,7 +1178,7 @@ void main() {
       final harness = _AdmissionHarness();
       final container = ProviderContainer(overrides: harness.overrides);
       final retained = container.listen(currentSessionProvider, (_, _) {});
-      final service = container.read(currentSessionProvider)!.admission;
+      final service = container.read(currentSessionRuntimeProvider)!.admission!;
       try {
         await container.read(
           keeperAdmissionRosterProvider('session', 'keeper').future,
@@ -1278,7 +1215,7 @@ void main() {
         ).isFalse();
         check(harness.mediaRecipients.last.contains('guest')).isFalse();
         final replacement = _AdmissionRoom(harness.room.participant);
-        when(() => harness.session.room).thenReturn(replacement);
+        when(() => harness.runtime.legacyRoom).thenReturn(replacement);
         service.sync();
         await service.synchronized;
         check(identical(controller, service.keeperController)).isFalse();
@@ -1362,7 +1299,7 @@ void main() {
       tester.element(find.byType(SessionAdmissionOverlay)),
       listen: false,
     );
-    final service = container.read(currentSessionProvider)!.admission;
+    final service = container.read(currentSessionRuntimeProvider)!.admission!;
     // Most scenarios start after durable admission data has loaded. Tests of
     // loading explicitly control the preferences future instead.
     if (harness._preferencesOverride == null) {
@@ -1379,14 +1316,14 @@ void main() {
         listen: false,
       );
       await tester.runAsync(
-        () => container.read(currentSessionProvider)!.admission.close(),
+        () => container.read(currentSessionRuntimeProvider)!.admission!.close(),
       );
     }
     await tester.pumpWidget(const SizedBox.shrink());
   }
 
   Future<void> seedDeclined(
-    _AdmissionPreferences preferences,
+    FakeSessionAdmissionPreferences preferences,
     String identity,
   ) async {
     final container = ProviderContainer(
@@ -1406,7 +1343,7 @@ void main() {
   }
 
   Future<KeeperAdmissionRosterStore> seedRoster(
-    _AdmissionPreferences preferences, {
+    FakeSessionAdmissionPreferences preferences, {
     required Iterable<String> members,
     required int revision,
     Iterable<String> awaitingReadiness = const [],
@@ -1450,7 +1387,7 @@ void main() {
   testWidgets(
     'Keeper reconciles an unknown removal through verified recovery without resending it',
     (tester) async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       await seedRoster(preferences, members: ['guest'], revision: 1);
       final harness = _AdmissionHarness(preferences: preferences);
       final videoBuilds = ValueNotifier(0);
@@ -1462,7 +1399,7 @@ void main() {
         harness,
         videoBuilds: videoBuilds,
       );
-      final service = container.read(currentSessionProvider)!.admission;
+      final service = container.read(currentSessionRuntimeProvider)!.admission!;
       await container.read(
         keeperAdmissionRosterProvider('session', 'keeper').future,
       );
@@ -2020,7 +1957,7 @@ void main() {
     tester,
   ) async {
     final preferencesReady = Completer<SessionAdmissionPreferences>();
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedDeclined(preferences, 'guest');
     final harness = _AdmissionHarness(
       preferences: preferences,
@@ -2042,7 +1979,7 @@ void main() {
     preferencesReady.complete(harness.preferences);
     await waitForAdmissionReady(
       tester,
-      container.read(currentSessionProvider)!.admission,
+      container.read(currentSessionRuntimeProvider)!.admission!,
     );
 
     await harness.sendRequest(harness.request('blocked-after-preferences'));
@@ -2068,7 +2005,7 @@ void main() {
     testWidgets('reset restores admission with corrupt $corruptStores', (
       tester,
     ) async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       await seedDeclined(preferences, 'blocked');
       final declinedKey = preferences.values.keys.single;
       await seedRoster(preferences, members: ['member'], revision: 2);
@@ -2156,7 +2093,7 @@ void main() {
   testWidgets('keeper can explicitly reset a corrupt removal journal', (
     tester,
   ) async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedDeclined(preferences, 'blocked');
     await seedRoster(preferences, members: ['member'], revision: 2);
     preferences.values[removalJournalKey] = '{';
@@ -2184,7 +2121,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final service = container.read(currentSessionProvider)!.admission;
+    final service = container.read(currentSessionRuntimeProvider)!.admission!;
     check(preferences.values.containsKey(removalJournalKey)).isFalse();
     check(service.hasCorruptRemovalJournal).isFalse();
     check(service.keeperController).isNotNull();
@@ -2198,7 +2135,7 @@ void main() {
   testWidgets('ordinary read errors offer retry without resetting data', (
     tester,
   ) async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedDeclined(preferences, 'blocked');
     await seedRoster(preferences, members: ['member'], revision: 2);
     final original = Map<String, String>.of(preferences.values);
@@ -2236,7 +2173,9 @@ void main() {
     tester,
   ) async {
     final harness = _AdmissionHarness(
-      preferences: _AdmissionPreferences(readError: StateError('unavailable')),
+      preferences: FakeSessionAdmissionPreferences(
+        readError: StateError('unavailable'),
+      ),
     );
     harness.room.remotes['guest'] = _RemoteParticipant('guest');
     final videoBuilds = ValueNotifier(0);
@@ -2257,7 +2196,7 @@ void main() {
   testWidgets(
     'persists roster authority but not queue-only admission changes',
     (tester) async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final harness = _AdmissionHarness(preferences: preferences);
       final videoBuilds = ValueNotifier(0);
       addTearDown(videoBuilds.dispose);
@@ -2313,7 +2252,7 @@ void main() {
   );
 
   test('ending a Session removes its local admission data', () async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedDeclined(preferences, 'guest');
     await seedRoster(preferences, members: ['guest'], revision: 2);
     final (harness, _, service) = await removalSession(preferences);
@@ -2332,7 +2271,7 @@ void main() {
   testWidgets(
     'restores admitted media-off members across a fresh ProviderScope',
     (tester) async {
-      final preferences = _AdmissionPreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final savedRoster = await seedRoster(
         preferences,
         members: ['guest', 'silent'],
@@ -2395,7 +2334,7 @@ void main() {
   testWidgets('removed admitted guest must request approval again', (
     tester,
   ) async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedRoster(preferences, members: ['guest', 'silent'], revision: 7);
     final harness = _AdmissionHarness(preferences: preferences);
     harness.room.remotes['guest'] = _RemoteParticipant('guest');
@@ -2423,7 +2362,7 @@ void main() {
     await tester.pump();
     check(harness.mediaRecipients.last).deepEquals({'guest', 'silent'});
 
-    await harness.session.admission.revokeRemovedParticipant('guest');
+    await harness.runtime.admission!.revokeRemovedParticipant('guest');
     await tester.pump();
     check(
       container.read(admittedSessionParticipantIdentitiesProvider),
@@ -2455,7 +2394,7 @@ void main() {
     // owns admission and must accept requests when the host returns.
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    final controller = harness.session.admission.keeperController;
+    final controller = harness.runtime.admission!.keeperController;
     check(controller).isNotNull();
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -2468,7 +2407,7 @@ void main() {
     );
     await tester.pump();
     check(
-      identical(harness.session.admission.keeperController, controller),
+      identical(harness.runtime.admission!.keeperController, controller),
     ).isTrue();
     check(harness.room.transportCreations).equals(1);
     await closeHost(tester);
@@ -2480,7 +2419,7 @@ void main() {
   testWidgets('does not restore pending or awaiting-readiness applicants', (
     tester,
   ) async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final savedRoster = await seedRoster(
       preferences,
       members: ['guest'],
@@ -2777,7 +2716,7 @@ void main() {
   );
 
   test('ending a Session removes its local admission data', () async {
-    final preferences = _AdmissionPreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     await seedDeclined(preferences, 'guest');
     await seedRoster(preferences, members: ['guest'], revision: 2);
     final (harness, _, service) = await removalSession(preferences);

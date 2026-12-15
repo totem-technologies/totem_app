@@ -9,31 +9,9 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 
-class _PromptApiClient implements ApiClient {
-  _PromptApiClient(this.onRequest);
+import '../../../../support/recording_api_client.dart';
 
-  final Future<ApiResponse> Function(ApiRequest request) onRequest;
-  final requests = <ApiRequest>[];
-
-  @override
-  Future<ApiResponse> send(ApiRequest request) {
-    requests.add(request);
-    return onRequest(request);
-  }
-
-  @override
-  Future<StreamedApiResponse> sendStreaming(ApiRequest request) {
-    throw UnsupportedError('Streaming is not used by this test.');
-  }
-
-  @override
-  Uri get baseUrl => Uri.parse('https://test.example.com');
-
-  @override
-  Future<void> close() async {}
-}
-
-ProviderContainer _containerFor(_PromptApiClient client) => ProviderContainer(
+ProviderContainer _containerFor(RecordingApiClient client) => ProviderContainer(
   overrides: [
     apiServiceProvider.overrideWithValue(ClientApi(ApiConfig(client: client))),
   ],
@@ -63,7 +41,7 @@ Future<void> _flushMicrotasks() async {
 Future<SessionPromptsState> _runMutationFailure(int statusCode) async {
   final firstGetStarted = Completer<void>();
   var getCount = 0;
-  final client = _PromptApiClient((request) {
+  final client = RecordingApiClient((request) {
     if (request.method == 'GET') {
       getCount++;
       if (getCount == 1) firstGetStarted.complete();
@@ -97,9 +75,9 @@ void main() {
     final firstGetStarted = Completer<void>();
     final putStarted = Completer<void>();
     final putResponse = Completer<ApiResponse>();
-    late _PromptApiClient client;
+    late RecordingApiClient client;
     var getCount = 0;
-    client = _PromptApiClient((request) {
+    client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         getCount++;
         if (getCount == 1) {
@@ -153,8 +131,8 @@ void main() {
     final updateStarted = Completer<void>();
     final updateResponse = Completer<ApiResponse>();
     var getCount = 0;
-    late final _PromptApiClient client;
-    client = _PromptApiClient((request) {
+    late final RecordingApiClient client;
+    client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         getCount++;
         if (getCount == 1) {
@@ -207,7 +185,7 @@ void main() {
     final refreshStarted = Completer<void>();
     final refreshResponse = Completer<ApiResponse>();
     var getCount = 0;
-    final client = _PromptApiClient((request) {
+    final client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         getCount++;
         if (getCount == 1) {
@@ -251,7 +229,7 @@ void main() {
     final updateStarted = Completer<void>();
     final updateResponse = Completer<ApiResponse>();
     var putCount = 0;
-    final client = _PromptApiClient((request) {
+    final client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         firstGetStarted.complete();
         return Future.syncValue(_promptsResponse(1, 'Original'));
@@ -287,7 +265,7 @@ void main() {
     final recoveryStarted = Completer<void>();
     final recoveryResponse = Completer<ApiResponse>();
     var getCount = 0;
-    final client = _PromptApiClient((request) {
+    final client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         getCount++;
         if (getCount == 1) {
@@ -327,7 +305,7 @@ void main() {
     final firstGetStarted = Completer<void>();
     final updateStarted = Completer<void>();
     final updateResponse = Completer<ApiResponse>();
-    final client = _PromptApiClient((request) {
+    final client = RecordingApiClient((request) {
       if (request.method == 'GET') {
         firstGetStarted.complete();
         return Future.syncValue(_promptsResponse(1, 'Original'));
@@ -362,7 +340,7 @@ void main() {
     'uses the authoritative snapshot from a stale revision response',
     () async {
       final firstGetStarted = Completer<void>();
-      final client = _PromptApiClient((request) {
+      final client = RecordingApiClient((request) {
         if (request.method == 'GET') {
           firstGetStarted.complete();
           return Future.syncValue(_promptsResponse(1, 'Original'));
@@ -410,7 +388,7 @@ void main() {
     () async {
       final firstGetStarted = Completer<void>();
       var getCount = 0;
-      final client = _PromptApiClient((request) {
+      final client = RecordingApiClient((request) {
         if (request.method == 'GET') {
           getCount++;
           if (getCount == 1) {

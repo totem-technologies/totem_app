@@ -60,7 +60,7 @@ final class SessionDeviceControllerProvider
 }
 
 String _$sessionDeviceControllerHash() =>
-    r'51555badcecd5e7e11d1269becd6e6b3bc593832';
+    r'6f6cef576d12e4d5aa9ed27f8fed03a6f2e59edd';
 
 final class SessionDeviceControllerFamily extends $Family
     with

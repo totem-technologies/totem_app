@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
 
-class _MockConnectivity extends Mock implements Connectivity {}
+import 'test_support.dart';
 
 class _ConnectivityHarness {
   _ConnectivityHarness({
@@ -30,7 +30,7 @@ class _ConnectivityHarness {
     );
   }
 
-  final connectivity = _MockConnectivity();
+  final connectivity = MockConnectivity();
   final changes = StreamController<List<ConnectivityResult>>();
   final values = <bool>[];
   late final ProviderContainer container;
@@ -68,7 +68,7 @@ void main() {
   });
 
   test('checkIsOffline falls back to online when the plugin fails', () async {
-    final connectivity = _MockConnectivity();
+    final connectivity = MockConnectivity();
     when(connectivity.checkConnectivity).thenThrow(Exception('unavailable'));
 
     check(await checkIsOffline(connectivity)).equals(false);

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_cues_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
@@ -33,7 +34,9 @@ class _ReceiveTotemScreenState extends ConsumerState<ReceiveTotemScreen> {
       final feedback = ref.read(sessionActionFeedbackProvider.notifier);
       final turnBefore = feedback.turnSnapshot();
       try {
-        await session.keeper.acceptTotem();
+        await ref
+            .read(sessionKeeperControllerProvider(session).notifier)
+            .acceptTotem();
         cues.pulseActionCompletion();
         return true;
       } catch (error, stackTrace) {
@@ -42,7 +45,10 @@ class _ReceiveTotemScreenState extends ConsumerState<ReceiveTotemScreen> {
           error,
           turnBefore,
           action: SessionAction.acceptTotem,
-          localIdentity: session.transport?.localIdentity,
+          localIdentity: ref
+              .read(sessionRuntimeProvider(session))
+              .transport
+              ?.localIdentity,
         )) {
           cues.pulseActionCompletion();
           return true;

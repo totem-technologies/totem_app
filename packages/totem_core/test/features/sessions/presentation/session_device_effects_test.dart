@@ -5,13 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:mocktail/mocktail.dart';
+
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
 import 'package:totem_core/features/sessions/presentation/session_device_effects.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
+
+import '../session_test_mocks.dart';
 
 /// Counts each registration rather than only the first broadcast subscriber.
 class _ObservedEvents<T> {
@@ -35,17 +37,19 @@ class _ObservedEvents<T> {
   Future<void> close() => _source.close();
 }
 
-class _Session extends Mock implements SessionController {}
-
 class _Devices extends SessionDeviceController {
   final attention = _ObservedEvents<MediaKind>();
   final blocked = _ObservedEvents<(MediaKind, TurnOnBlocker)>();
 
   @override
-  Stream<MediaKind> get deviceNeedsAttention => attention.stream;
+  StreamSubscription<MediaKind> listenForDeviceNeedsAttention(
+    void Function(MediaKind) listener,
+  ) => attention.stream.listen(listener);
 
   @override
-  Stream<(MediaKind, TurnOnBlocker)> get turnOnBlocked => blocked.stream;
+  StreamSubscription<(MediaKind, TurnOnBlocker)> listenForTurnOnBlocked(
+    void Function((MediaKind, TurnOnBlocker)) listener,
+  ) => blocked.stream.listen(listener);
 
   @override
   SessionDeviceState build(SessionController session) =>
@@ -120,9 +124,9 @@ void main() {
   effectsTest(
     'rebuilding registers device feedback once and removal rejects late notices',
     (tester) async {
-      final session = _Session();
+      final session = MockSessionController();
       final devices = _Devices();
-      when(() => session.devices).thenReturn(devices);
+
       final revision = ValueNotifier(0);
       final showEffects = ValueNotifier(true);
       final container = ProviderContainer(
@@ -176,12 +180,11 @@ void main() {
   effectsTest('replacing a session cancels old device feedback sources', (
     tester,
   ) async {
-    final first = _Session();
-    final next = _Session();
+    final first = MockSessionController();
+    final next = MockSessionController();
     final firstDevices = _Devices();
     final nextDevices = _Devices();
-    when(() => first.devices).thenReturn(firstDevices);
-    when(() => next.devices).thenReturn(nextDevices);
+
     final selection = ValueNotifier<SessionController?>(first);
     final revision = ValueNotifier(0);
     final showEffects = ValueNotifier(true);

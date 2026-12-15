@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:mocktail/mocktail.dart';
+
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -17,31 +18,11 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 
 import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
-import '../livekit_mocks.dart';
+
+import 'fake_pre_join_preview_track_factory.dart';
 
 const _sessionSlug = 'pre-join-media-test';
 const _chrome = WebPlatform(browser: WebBrowser.chrome, os: HostOs.macos);
-
-class _PreviewTrackFactory extends PreJoinPreviewTrackFactory {
-  final videoTracks = <MockPreJoinLocalVideoTrack>[];
-  final audioTracks = <MockPreJoinLocalAudioTrack>[];
-
-  @override
-  Future<LocalVideoTrack?> createVideoTrack(
-    CameraCaptureOptions cameraOptions,
-  ) async {
-    final track = MockPreJoinLocalVideoTrack();
-    videoTracks.add(track);
-    return track;
-  }
-
-  @override
-  Future<LocalAudioTrack?> createAudioTrack() async {
-    final track = MockPreJoinLocalAudioTrack();
-    audioTracks.add(track);
-    return track;
-  }
-}
 
 class _ForegroundMonitor implements PreJoinForegroundMonitor {
   _ForegroundMonitor.create({required this.isForeground});
@@ -66,7 +47,7 @@ class _ForegroundMonitor implements PreJoinForegroundMonitor {
   }
 }
 
-class _DelayedCameraFactory extends _PreviewTrackFactory {
+class _DelayedCameraFactory extends FakePreJoinPreviewTrackFactory {
   final gate = Completer<void>();
   bool cameraRequested = false;
 
@@ -80,7 +61,7 @@ class _DelayedCameraFactory extends _PreviewTrackFactory {
   }
 }
 
-class _DelayedMicrophoneFactory extends _PreviewTrackFactory {
+class _DelayedMicrophoneFactory extends FakePreJoinPreviewTrackFactory {
   final gate = Completer<void>();
   bool microphoneRequested = false;
 
@@ -92,14 +73,14 @@ class _DelayedMicrophoneFactory extends _PreviewTrackFactory {
   }
 }
 
-class _UnavailableCameraFactory extends _PreviewTrackFactory {
+class _UnavailableCameraFactory extends FakePreJoinPreviewTrackFactory {
   @override
   Future<LocalVideoTrack?> createVideoTrack(
     CameraCaptureOptions cameraOptions,
   ) => throw Exception('NotFoundError: no camera is available');
 }
 
-class _PermissionDeniedCameraFactory extends _PreviewTrackFactory {
+class _PermissionDeniedCameraFactory extends FakePreJoinPreviewTrackFactory {
   @override
   Future<LocalVideoTrack?> createVideoTrack(
     CameraCaptureOptions cameraOptions,
@@ -107,7 +88,8 @@ class _PermissionDeniedCameraFactory extends _PreviewTrackFactory {
 }
 
 /// A microphone the browser refuses until the site setting is changed.
-class _BlockedThenAllowedMicrophoneFactory extends _PreviewTrackFactory {
+class _BlockedThenAllowedMicrophoneFactory
+    extends FakePreJoinPreviewTrackFactory {
   bool allowed = false;
 
   @override
@@ -120,7 +102,7 @@ class _BlockedThenAllowedMicrophoneFactory extends _PreviewTrackFactory {
 }
 
 /// Fails each device's first capture with an error nobody recognizes.
-class _FailsOnceFactory extends _PreviewTrackFactory {
+class _FailsOnceFactory extends FakePreJoinPreviewTrackFactory {
   bool cameraFailed = false;
   bool microphoneFailed = false;
 
@@ -209,7 +191,7 @@ void main() {
     }
 
     test('X2: waits for access, with both devices off', () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(
         factory,
         platform: const IosApp(),
@@ -232,7 +214,7 @@ void main() {
     });
 
     test('X5: starts capturing once access is granted', () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(
         factory,
         platform: const IosApp(),
@@ -263,7 +245,7 @@ void main() {
     });
 
     test('X1: captures right away when access is already granted', () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory, platform: const IosApp());
       addTearDown(container.dispose);
 
@@ -275,7 +257,7 @@ void main() {
     });
 
     test('X3: a refused camera stays off while the mic works', () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(
         factory,
         platform: const IosApp(),
@@ -295,7 +277,7 @@ void main() {
   test(
     'X2: turning on a waiting device while access is granted captures once',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(
         factory,
         platform: const IosApp(),
@@ -358,7 +340,7 @@ void main() {
   );
 
   test('a device turned off stays off when access is granted', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final adapter = FakeMediaPermissionAdapter(camera: MediaPermission.unknown);
     final container = _createContainer(factory, adapter: adapter);
     addTearDown(container.dispose);
@@ -383,7 +365,7 @@ void main() {
   test(
     'switching cameras while on captures again with the new facing',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory);
       addTearDown(container.dispose);
       await _waitUntilInitialized(container);
@@ -476,7 +458,7 @@ void main() {
   test(
     'W9: camera permission revocation invalidates ready preview media',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory);
       addTearDown(container.dispose);
       await _waitUntilInitialized(container);
@@ -505,7 +487,7 @@ void main() {
   test(
     'W9: microphone permission revocation invalidates ready preview media',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory);
       addTearDown(container.dispose);
       await _waitUntilInitialized(container);
@@ -528,7 +510,7 @@ void main() {
   );
 
   test('hidden foreground gate defers camera and resumes it once', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final foreground = _ForegroundMonitor.create(isForeground: false);
     final container = _createContainer(factory, foregroundMonitor: foreground);
     addTearDown(() {
@@ -597,7 +579,7 @@ void main() {
   test(
     'camera disabled while deferred does not start after foreground',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final foreground = _ForegroundMonitor.create(isForeground: false);
       final container = _createContainer(
         factory,
@@ -626,7 +608,7 @@ void main() {
   );
 
   test('terminal release stops preview tracks and prevents restart', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final container = _createContainer(factory);
     addTearDown(container.dispose);
     await _waitUntilInitialized(container);
@@ -746,7 +728,7 @@ void main() {
   test(
     'transfer reuses tracks and provider disposal does not stop them',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory);
       await _waitUntilInitialized(container);
       final media = await container
@@ -767,7 +749,7 @@ void main() {
   test(
     'detaching transferred tracks clears render state synchronously',
     () async {
-      final factory = _PreviewTrackFactory();
+      final factory = FakePreJoinPreviewTrackFactory();
       final container = _createContainer(factory);
       await _waitUntilInitialized(container);
       final controller = container.read(
@@ -798,7 +780,7 @@ void main() {
   );
 
   test('provider disposal stops tracks that were not transferred', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final container = _createContainer(factory);
     await _waitUntilInitialized(container);
 
@@ -812,7 +794,7 @@ void main() {
   });
 
   test('concurrent transfer claims a preview capture only once', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final container = _createContainer(factory);
     addTearDown(container.dispose);
     final controller = container.read(
@@ -833,7 +815,7 @@ void main() {
   });
 
   test('failed join reset creates a fresh sequential capture pair', () async {
-    final factory = _PreviewTrackFactory();
+    final factory = FakePreJoinPreviewTrackFactory();
     final container = _createContainer(factory);
     addTearDown(container.dispose);
     await _waitUntilInitialized(container);

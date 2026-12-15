@@ -6,16 +6,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/auth/repositories/auth_repository.dart';
+
 import 'package:totem_core/core/api/api_client/models/token_response.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/services/api_service.dart';
+import 'package:totem_test_support/mock_auth.dart';
 
 import '../../setup.dart';
-import 'test_support.dart';
-
-class _MockAuthRepository extends Mock implements AuthRepository {}
 
 class _RecordingAdapter implements HttpClientAdapter {
   final requests = <RequestOptions>[];
@@ -41,13 +39,13 @@ void main() {
   setupAppConfig();
   silenceLogger();
 
-  late _MockAuthRepository authRepository;
+  late MockAuthRepository authRepository;
   late MockSecureStorage secureStorage;
   late _RecordingAdapter adapter;
   late Dio dio;
 
   setUp(() {
-    authRepository = _MockAuthRepository();
+    authRepository = MockAuthRepository();
     secureStorage = MockSecureStorage();
     adapter = _RecordingAdapter();
     dio = Dio(BaseOptions(baseUrl: 'https://test.example.com'))

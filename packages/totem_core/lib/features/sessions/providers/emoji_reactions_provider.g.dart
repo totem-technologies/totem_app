@@ -20,17 +20,25 @@ final class EmojiReactionsProvider
         argument: null,
         retry: null,
         name: r'emojiReactionsProvider',
-        isAutoDispose: false,
-        dependencies: <ProviderOrFamily>[currentSessionProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        isAutoDispose: true,
+        dependencies: <ProviderOrFamily>[
+          currentSessionProvider,
+          currentSessionRuntimeProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
           EmojiReactionsProvider.$allTransitiveDependencies0,
           EmojiReactionsProvider.$allTransitiveDependencies1,
-        ],
+          EmojiReactionsProvider.$allTransitiveDependencies2,
+          EmojiReactionsProvider.$allTransitiveDependencies3,
+        },
       );
 
   static final $allTransitiveDependencies0 = currentSessionProvider;
   static final $allTransitiveDependencies1 =
       CurrentSessionProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = currentSessionRuntimeProvider;
+  static final $allTransitiveDependencies3 =
+      CurrentSessionRuntimeProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$emojiReactionsHash();
@@ -48,7 +56,7 @@ final class EmojiReactionsProvider
   }
 }
 
-String _$emojiReactionsHash() => r'e7ab827932f5c2da57b11787c0e9dcade8dac444';
+String _$emojiReactionsHash() => r'8700b70b66410c6cd96202bc1d4dbacec8a98fa2';
 
 abstract class _$EmojiReactions extends $Notifier<List<SessionEmojiReaction>> {
   List<SessionEmojiReaction> build();
@@ -95,6 +103,10 @@ final class ParticipantEmojisProvider
       EmojiReactionsProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       EmojiReactionsProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      EmojiReactionsProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      EmojiReactionsProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$participantEmojisHash();
@@ -145,11 +157,13 @@ final class ParticipantEmojisFamily extends $Family
         retry: null,
         name: r'participantEmojisProvider',
         dependencies: <ProviderOrFamily>[emojiReactionsProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           ParticipantEmojisProvider.$allTransitiveDependencies0,
           ParticipantEmojisProvider.$allTransitiveDependencies1,
           ParticipantEmojisProvider.$allTransitiveDependencies2,
-        ],
+          ParticipantEmojisProvider.$allTransitiveDependencies3,
+          ParticipantEmojisProvider.$allTransitiveDependencies4,
+        },
         isAutoDispose: true,
       );
 

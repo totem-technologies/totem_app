@@ -5,8 +5,9 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 part 'room_media_providers.g.dart';
 
 /// Media for the current session's room, or null outside a session.
-@Riverpod(dependencies: [currentSession])
-RoomMedia? roomMedia(Ref ref) => ref.watch(currentSessionProvider)?.roomMedia;
+@Riverpod(dependencies: [currentSession, currentSessionRuntime])
+RoomMedia? roomMedia(Ref ref) =>
+    ref.watch(currentSessionRuntimeProvider)?.factory.roomMedia;
 
 /// A participant's media state. Starts from the current state, so the first
 /// frame is already correct, then follows every change.

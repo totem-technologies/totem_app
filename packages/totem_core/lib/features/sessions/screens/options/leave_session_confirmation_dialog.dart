@@ -37,10 +37,7 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
         if (canEnd) {
           final currentSession = ref.read(currentSessionProvider);
           if (currentSession == null) return;
-          final ended = await endSessionWithErrorHandling(
-            context,
-            currentSession,
-          );
+          final ended = await endSessionWithErrorHandling(ref, currentSession);
           if (!ended) return;
           TotemRouter.instance.setTabCloseConfirmationEnabled(false);
           if (context.mounted) {

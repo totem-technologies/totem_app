@@ -7,8 +7,10 @@ import 'package:totem_core/features/permissions/platform_info.dart';
 
 /// Overrides for tests that don't exercise permissions: an iOS app with the
 /// camera and microphone already allowed.
-List<Override> grantedMediaPermissionOverrides() => [
-  platformInfoProvider.overrideWithValue(const IosApp()),
+List<Override> grantedMediaPermissionOverrides({
+  PlatformInfo platformInfo = const IosApp(),
+}) => [
+  platformInfoProvider.overrideWithValue(platformInfo),
   mediaPermissionAdapterProvider.overrideWithValue(
     FakeMediaPermissionAdapter(),
   ),

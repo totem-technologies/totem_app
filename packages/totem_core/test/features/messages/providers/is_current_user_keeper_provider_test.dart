@@ -6,7 +6,7 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/is_current_user_keeper_provider.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
 UserSchema _user({required bool isStaff}) => UserSchema(
   profileAvatarType: ProfileAvatarTypeEnum.td,

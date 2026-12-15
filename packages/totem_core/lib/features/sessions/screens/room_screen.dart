@@ -314,9 +314,13 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
         return const ReceiveTotemScreen();
       case RoomScreen.speaking:
       case RoomScreen.passing:
-        return SpeakingTurnScreen(session: session.session!);
+        return SpeakingTurnScreen(
+          session: ref.watch(currentSessionRuntimeProvider)!.session!,
+        );
       case RoomScreen.listening:
-        return ListeningTurnScreen(session: session.session!);
+        return ListeningTurnScreen(
+          session: ref.watch(currentSessionRuntimeProvider)!.session!,
+        );
     }
   }
 }

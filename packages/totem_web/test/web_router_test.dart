@@ -9,7 +9,7 @@ import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
-import 'package:totem_core/core/api/api_client/models/join_response.dart';
+
 import 'package:totem_core/core/api/api_client/models/profile_avatar_type_enum.dart';
 import 'package:totem_core/core/api/api_client/models/user_schema.dart';
 import 'package:totem_core/core/config/app_config.dart';
@@ -21,8 +21,10 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_web/core/navigation/web_router.dart';
 import 'package:totem_web/core/navigation/browser_environment.dart';
-import 'package:url_launcher_platform_interface/link.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
+import 'package:totem_test_support/fake_repositories.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:totem_test_support/fake_url_launcher.dart';
 
 class _FakeBrowserEnvironment implements BrowserEnvironment {
   @override
@@ -52,39 +54,6 @@ class _FakeBrowserEnvironment implements BrowserEnvironment {
   void setPageExitHandler(void Function()? onExit) => pageExitHandler = onExit;
 }
 
-class _FakeUrlLauncher extends UrlLauncherPlatform {
-  final launches = <({String url, String? window})>[];
-  bool launchResult = true;
-  Object? launchError;
-
-  @override
-  LinkDelegate? get linkDelegate => null;
-
-  @override
-  Future<bool> launch(
-    String url, {
-    required bool useSafariVC,
-    required bool useWebView,
-    required bool enableJavaScript,
-    required bool enableDomStorage,
-    required bool universalLinksOnly,
-    required Map<String, String> headers,
-    String? webOnlyWindowName,
-  }) async {
-    launches.add((url: url, window: webOnlyWindowName));
-    if (launchError case final error?) throw error;
-    return launchResult;
-  }
-}
-
-class _FakeSessionRepository extends SessionRepository {
-  _FakeSessionRepository(super.ref);
-
-  @override
-  Future<JoinResponse> joinSession(String slug) =>
-      Future.error(Exception('test'));
-}
-
 class _FakePreJoinMediaController extends PreJoinMediaController {
   @override
   PreJoinMediaState build(String sessionSlug) => const PreJoinMediaState(
@@ -92,25 +61,6 @@ class _FakePreJoinMediaController extends PreJoinMediaController {
     camera: PreJoinCaptureState(phase: PreJoinCapturePhase.disabled),
     microphone: PreJoinCaptureState(phase: PreJoinCapturePhase.disabled),
   );
-}
-
-/// A minimal [AuthController] fake used in web router tests.
-class _FakeAuthController extends AuthController {
-  _FakeAuthController(this.fakeState);
-
-  final AuthState fakeState;
-
-  @override
-  AuthState build() => fakeState;
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  Future<void> logout() async {}
 }
 
 final _fakeUser = UserSchema(
@@ -121,7 +71,12 @@ final _fakeUser = UserSchema(
 );
 
 List<dynamic> _sessionRouteOverrides(String slug) => [
-  sessionRepositoryProvider.overrideWith(_FakeSessionRepository.new),
+  sessionRepositoryProvider.overrideWith(
+    (ref) => FakeSessionRepository(
+      ref,
+      join: (_) => Future.error(Exception('test')),
+    ),
+  ),
   sessionProvider(slug).overrideWith((_) async => throw Exception('test')),
   preJoinMediaControllerProvider(
     slug,
@@ -141,7 +96,7 @@ Future<GoRouter> _pumpTestRouter(
     ProviderScope(
       overrides: [
         authControllerProvider.overrideWith(
-          () => _FakeAuthController(authState),
+          () => FakeAuthController(authState),
         ),
         ...overrides,
       ],
@@ -167,11 +122,11 @@ Future<GoRouter> _pumpTestRouter(
 
 void main() {
   late UrlLauncherPlatform originalUrlLauncher;
-  late _FakeUrlLauncher urlLauncher;
+  late FakeUrlLauncher urlLauncher;
 
   setUp(() {
     originalUrlLauncher = UrlLauncherPlatform.instance;
-    urlLauncher = _FakeUrlLauncher();
+    urlLauncher = FakeUrlLauncher();
     UrlLauncherPlatform.instance = urlLauncher;
   });
 
@@ -242,7 +197,7 @@ void main() {
 
     check(browser.tabCloseConfirmationEnabled).isFalse();
     check(browser.reloaded).isTrue();
-    check(urlLauncher.launches).isEmpty();
+    check(urlLauncher.launches).length.equals(0);
   });
 
   group('browser navigation failures', () {
@@ -395,9 +350,9 @@ void main() {
 
       // Root always redirects to origin via the redirect screen.
       check(tester.widgetList(find.byType(Scaffold))).length.equals(1);
-      check(
-        urlLauncher.launches,
-      ).deepEquals([(url: 'https://totem.org/', window: '_self')]);
+      check(urlLauncher.launches).length.equals(1);
+      check(urlLauncher.launches.single.url).equals('https://totem.org/');
+      check(urlLauncher.launches.single.window).equals('_self');
     });
   });
 }

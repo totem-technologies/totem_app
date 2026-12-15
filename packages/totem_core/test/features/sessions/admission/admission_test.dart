@@ -10,6 +10,8 @@ import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 import 'package:totem_core/features/sessions/admission/admission_transport.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
+import '../livekit_mocks.dart';
+
 final _fixedNow = DateTime.utc(2030);
 
 DateTime _testNow() => _fixedNow;
@@ -69,34 +71,6 @@ LiveKitAdmissionTransport _admissionTransport(
   DateTime Function()? now,
 }) => LiveKitAdmissionTransport(room, now: now ?? _testNow);
 
-class _RoomEvents implements EventsListener<RoomEvent> {
-  final handlers = <Type, List<FutureOr<void> Function(Object?)>>{};
-
-  @override
-  CancelListenFunc on<E>(
-    FutureOr<void> Function(E event) handler, {
-    bool Function(E)? filter,
-  }) {
-    handlers.putIfAbsent(E, () => []).add((event) {
-      final typed = event as E;
-      if (filter == null || filter(typed)) return handler(typed);
-    });
-    return () async {};
-  }
-
-  Future<void> trigger<E>(E event) async {
-    for (final handler in handlers[E] ?? <FutureOr<void> Function(Object?)>[]) {
-      await handler(event);
-    }
-  }
-
-  @override
-  Future<bool> dispose() async => true;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 class _Participant implements LocalParticipant {
   _Participant(this.identity);
 
@@ -131,7 +105,7 @@ class _AdmissionRoom implements Room {
   @override
   String? metadata;
   _Participant? participant;
-  final listener = _RoomEvents();
+  final listener = FakeRoomEvents();
 
   @override
   LocalParticipant? get localParticipant => participant;

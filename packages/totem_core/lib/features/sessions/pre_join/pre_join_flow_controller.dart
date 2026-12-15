@@ -528,7 +528,11 @@ class PreJoinFlowController extends _$PreJoinFlowController {
       if (failureReceiptAttempted ||
           admissionRequest == null ||
           admissionRoom == null ||
-          (session != null && !identical(session.room, admissionRoom))) {
+          (session != null &&
+              !identical(
+                ref.read(sessionRuntimeProvider(session)).legacyRoom,
+                admissionRoom,
+              ))) {
         return;
       }
       failureReceiptAttempted = true;
@@ -538,7 +542,10 @@ class PreJoinFlowController extends _$PreJoinFlowController {
             ? (temporaryTransport = createAdmissionTransport(
                 admissionRoom,
               )).send(AdmissionProtocol.joinFailed(admissionRequest))
-            : session.messaging.sendAdmissionJoinFailed(admissionRequest);
+            : ref
+                  .read(sessionRuntimeProvider(session))
+                  .admission!
+                  .sendAdmissionJoinFailed(admissionRequest);
         await send.timeout(const Duration(milliseconds: 500));
       } catch (error, stackTrace) {
         ErrorHandler.logError(
@@ -650,7 +657,9 @@ class PreJoinFlowController extends _$PreJoinFlowController {
               result == SessionJoinResult.fatalFailure)) {
         // Keep the cause so the join note can say what went wrong; a failed
         // join otherwise leaves the user on the join card with no feedback.
-        final failure = SessionJoinFailure(currentSession.lastJoinFailure);
+        final failure = SessionJoinFailure(
+          ref.read(sessionRuntimeProvider(currentSession)).lastFailure,
+        );
         await sendFailureReceipt();
         await _resetAfterFailedJoin(currentSession);
         if (ref.mounted) state = state.copyWith(error: failure);
@@ -671,9 +680,10 @@ class PreJoinFlowController extends _$PreJoinFlowController {
         // Retain best-effort receipt recovery on presence and reconnect.
         unawaited(() async {
           try {
-            await currentSession.messaging.sendAdmissionJoined(
-              admissionRequest,
-            );
+            await ref
+                .read(sessionRuntimeProvider(currentSession))
+                .admission!
+                .sendAdmissionJoined(admissionRequest);
           } catch (error, stackTrace) {
             ErrorHandler.logError(
               error,

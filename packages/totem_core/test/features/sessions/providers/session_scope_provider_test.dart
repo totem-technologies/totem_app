@@ -11,9 +11,9 @@ import 'package:totem_core/features/sessions/controllers/features/session_messag
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
-import '../controllers/core/session_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
+import '../session_test_mocks.dart';
 
 RoomState _roomState({
   RoomStatus status = RoomStatus.waitingRoom,
@@ -138,7 +138,9 @@ void main() {
 
       check(container.read(sessionChatUnreadThreadsProvider)).contains('lucas');
       check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
-      final everyoneUnread = controller.latestUnreadThread;
+      final everyoneUnread = container.read(
+        latestUnreadSessionChatThreadProvider,
+      );
       check(everyoneUnread).isNotNull();
       check(everyoneUnread?.thread).isNull();
 
@@ -148,11 +150,13 @@ void main() {
       check(
         container.read(sessionChatUnreadThreadsProvider).contains(null),
       ).isFalse();
-      check(controller.latestUnreadThread?.thread).equals('lucas');
+      check(
+        container.read(latestUnreadSessionChatThreadProvider)?.thread,
+      ).equals('lucas');
 
       controller.markRead('lucas');
 
-      check(controller.latestUnreadThread).isNull();
+      check(container.read(latestUnreadSessionChatThreadProvider)).isNull();
     });
   });
 
@@ -281,9 +285,10 @@ void main() {
     test('chat updates do not mutate participant state', () {
       final participant = testParticipant('alice', name: 'Alice');
       final state = _state(participants: [participant]);
-      final chat = FakeSessionController()..mockState = state;
+      final fixture = FakeSessionControllerFixture()..mockState = state;
+      final chat = FakeSessionController(fixture: fixture);
       final before = sessionParticipantLayout(state);
-      chat.chat.add(
+      fixture.chat.add(
         const SessionChatMessage(
           message: 'Hello',
           timestamp: 1,
@@ -291,8 +296,8 @@ void main() {
           sender: false,
         ),
       );
-      final previousMessages = chat.chat.messages;
-      chat.chat.add(
+      final previousMessages = fixture.chat.messages;
+      fixture.chat.add(
         const SessionChatMessage(
           message: 'Another message',
           timestamp: 2,
@@ -305,8 +310,8 @@ void main() {
       check(
         previousMessages.map((message) => message.id),
       ).deepEquals(['message-1']);
-      check(chat.chat.messages).length.equals(2);
-      chat.chat.dispose();
+      check(fixture.chat.messages).length.equals(2);
+      fixture.chat.dispose();
     });
 
     test('defaults when scope is not overridden', () {
@@ -434,9 +439,10 @@ void main() {
         testParticipant('keeper'),
       ];
 
-      final fakeSession = FakeSessionController()
+      final fixture = FakeSessionControllerFixture()
         ..mockRoom = FakeRoom(alice)
         ..isCurrentUserKeeperValue = true;
+      final fakeSession = FakeSessionController(fixture: fixture);
 
       final container = ProviderContainer(
         overrides: [
@@ -478,7 +484,8 @@ void main() {
 
     test('resolveCurrentScreen resolves different states', () {
       final alice = MockLocalParticipant('alice');
-      final fakeSession = FakeSessionController();
+      final fixture = FakeSessionControllerFixture();
+      final fakeSession = FakeSessionController(fixture: fixture);
 
       ProviderContainer containerForState(
         RoomConnectionState connState,
@@ -492,11 +499,11 @@ void main() {
         bool wasJoining = false,
       }) {
         if (noRoom) {
-          fakeSession.mockRoom = null;
+          fixture.mockRoom = null;
         } else if (noLocalParticipant) {
-          fakeSession.mockRoom = FakeRoom(MockLocalParticipant('other'));
+          fixture.mockRoom = FakeRoom(MockLocalParticipant('other'));
         } else {
-          fakeSession.mockRoom = FakeRoom(alice);
+          fixture.mockRoom = FakeRoom(alice);
         }
 
         final container = ProviderContainer(

@@ -35,7 +35,7 @@ final class SessionActionFeedbackProvider
         argument: null,
         retry: null,
         name: r'sessionActionFeedbackProvider',
-        isAutoDispose: false,
+        isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           sessionScopeProvider,
           currentSessionStateProvider,
@@ -66,7 +66,7 @@ final class SessionActionFeedbackProvider
 }
 
 String _$sessionActionFeedbackHash() =>
-    r'd34800f88b09dc455296b8df871dfb87a76f722d';
+    r'dd69410e02b63973704351920e3405ab67f0c2c5';
 
 /// Room-level channel for failed manual actions.
 ///

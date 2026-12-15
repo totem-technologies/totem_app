@@ -6,7 +6,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
-import 'test_support.dart';
+import 'package:totem_test_support/mock_auth.dart';
 
 void main() {
   late MockSecureStorage storage;

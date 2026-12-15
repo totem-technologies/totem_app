@@ -18,8 +18,8 @@ import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camer
 import 'package:totem_core/shared/totem_icons.dart';
 
 import '../../../permissions/fake_media_permission_adapter.dart';
-import '../../controllers/core/session_controller_mock.dart';
 import '../../media/fake_local_media.dart';
+import '../../session_test_mocks.dart';
 
 Finder _cameraCaret() {
   return find.byWidgetPredicate(
@@ -29,9 +29,11 @@ Finder _cameraCaret() {
 
 void main() {
   late FakeSessionController sessionController;
+  late FakeSessionControllerFixture sessionFixture;
 
   setUp(() {
-    sessionController = FakeSessionController();
+    sessionFixture = FakeSessionControllerFixture();
+    sessionController = FakeSessionController(fixture: sessionFixture);
   });
 
   group('ActionBarCameraSwitcherButton', () {
@@ -416,7 +418,7 @@ void main() {
     }
 
     testWidgets('toggles the camera on and off', (tester) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       await pumpCameraButton(tester);
 
       await tester.tap(find.byType(ActionBarButton));
@@ -439,7 +441,7 @@ void main() {
     testWidgets('X6: asks for access first, then turns the camera on', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final adapter = FakeMediaPermissionAdapter(
         camera: MediaPermission.unknown,
         requestResults: {MediaKind.camera: MediaPermission.granted},
@@ -457,7 +459,7 @@ void main() {
     testWidgets('X7: a refused camera explains the fix instead of capturing', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final adapter = FakeMediaPermissionAdapter(
         camera: MediaPermission.blocked,
       );
@@ -485,7 +487,7 @@ void main() {
     testWidgets("the dialog's Allow button never stacks another dialog", (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..onCameraCommand = (enabled) async {
           if (enabled) throw Exception('NotFoundError');
         };
@@ -519,7 +521,7 @@ void main() {
     testWidgets('X7: a capture refused by the OS explains the fix', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..onCameraCommand = (enabled) async {
           if (enabled) throw Exception('NotAllowedError');
         };
@@ -537,7 +539,7 @@ void main() {
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..isCameraEnabled = true
         ..cameraFacing = CameraFacing.front;
 
@@ -562,7 +564,7 @@ void main() {
       'mobile web applies the requested facing when state is unknown',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        final media = sessionController.mockLocalMedia..isCameraEnabled = true;
+        final media = sessionFixture.mockLocalMedia..isCameraEnabled = true;
 
         await pumpCameraButton(tester);
         await tester.tap(find.bySemanticsLabel('Switch camera'));
@@ -578,7 +580,7 @@ void main() {
     testWidgets('web camera action ignores overlapping presses and recovers', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final pendingEnable = Completer<void>();
       media.onCameraCommand = (enabled) async {
         if (enabled) await pendingEnable.future;

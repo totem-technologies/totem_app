@@ -13,7 +13,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
 
@@ -440,7 +440,9 @@ void main() {
         tester.widgetList(find.textContaining('New message')),
       ).length.equals(1);
 
-      container.read(sessionChatThreadTargetProvider.notifier).target = 'lucas';
+      container
+          .read(sessionChatThreadTargetProvider.notifier)
+          .selectThread('lucas');
       await tester.pump();
       await tester.pump();
 

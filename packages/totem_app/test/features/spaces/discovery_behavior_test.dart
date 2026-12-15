@@ -98,7 +98,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith(
             (_) async => SummarySpacesSchema(
               upcoming: const [],
@@ -151,7 +151,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith(
             (_) async => SummarySpacesSchema(
               upcoming: const [],
@@ -191,7 +191,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith((_) async {
             loads++;
             if (loads == 1) throw StateError('temporary failure');

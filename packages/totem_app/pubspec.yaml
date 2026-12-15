@@ -54,6 +54,8 @@ dependencies:
   flutter_image_compress: ^2.5.1
 
 dev_dependencies:
+  totem_test_support:
+    path: ../totem_test_support
   # Testing
   flutter_test:
     sdk: flutter
