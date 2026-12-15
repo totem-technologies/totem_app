@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
@@ -11,6 +11,7 @@ import 'package:totem_app/features/auth/controllers/user_profile_controller.dart
 import 'package:totem_app/features/auth/screens/profile_setup_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/models/category_filter_schema.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/router.dart';
 
@@ -19,11 +20,43 @@ import 'auth_screen_test_support.dart';
 void main() {
   setUp(configureAuthScreenTests);
 
-  testWidgets('loads categories on demand and refreshes recommendations', (
+  testWidgets('submits selected unknown category slug from topics', (
+    tester,
+  ) async {
+    final profile = TestUserProfileController();
+    final router = await _pumpProfile(
+      tester,
+      profile,
+      loadCategories: () async => const [
+        CategoryFilterSchema(name: 'Unlisted topic', slug: 'unlisted-topic'),
+      ],
+    );
+
+    await _openProfileTab(tester);
+    await tester.enterText(find.byType(TextFormField).at(0), 'Alex');
+    await tester.enterText(find.byType(TextFormField).at(1), '29');
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.pumpAndSettle();
+
+    check(profile.completeOnboardingCalls).equals(0);
+    check(find.text('Unlisted topic').evaluate().length).equals(1);
+    await tester.tap(find.text('Unlisted topic'));
+    await tester.pump();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    check(profile.completeOnboardingCalls).equals(1);
+    check(profile.submittedInterestTopics!).deepEquals({'unlisted-topic'});
+    check(find.text('Suggested sessions').evaluate().length).equals(1);
+    await disposeAuthScreenTest(tester, router);
+  });
+
+  testWidgets('loads categories on demand and filters recommendations', (
     tester,
   ) async {
     var categoryLoads = 0;
-    var categories = const [
+    const categories = [
       CategoryFilterSchema(name: 'Community Care', slug: 'community-care'),
     ];
     final profile = TestUserProfileController();
@@ -56,19 +89,47 @@ void main() {
     await tester.pumpAndSettle();
     check(find.text("Couldn't load suggestions.").evaluate().length).equals(1);
 
-    categories = const [];
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(ProfileSetupScreen)),
-      listen: false,
+    await disposeAuthScreenTest(tester, router);
+  });
+
+  testWidgets('keeps topic loading and content through page transitions', (
+    tester,
+  ) async {
+    final categories = Completer<List<CategoryFilterSchema>>();
+    final profile = TestUserProfileController();
+    final router = await _pumpProfile(
+      tester,
+      profile,
+      loadCategories: () => categories.future,
     );
-    container.invalidate(listSpaceCategoriesProvider);
+
+    await _openProfileTab(tester);
+    await tester.enterText(find.byType(TextFormField).at(0), 'Alex');
+    await tester.enterText(find.byType(TextFormField).at(1), '29');
+    await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+
+    check(find.byType(CircularProgressIndicator).evaluate().length).equals(1);
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.pump(const Duration(milliseconds: 250));
+    check(find.byType(CircularProgressIndicator).evaluate().length).equals(1);
+    categories.complete(const [
+      CategoryFilterSchema(name: 'Community Care', slug: 'community-care'),
+    ]);
     await tester.pumpAndSettle();
-    check(
-      find
-          .text('No suggestions yet. Try selecting a few topics.')
-          .evaluate()
-          .length,
-    ).equals(1);
+    check(find.byType(CheckboxListTile).evaluate().length).equals(1);
+
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    check(find.byType(CheckboxListTile).evaluate().length).equals(1);
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pumpAndSettle();
     await disposeAuthScreenTest(tester, router);
   });
 
@@ -163,31 +224,36 @@ void main() {
     await tester.enterText(find.byType(TextFormField).at(1), '29');
     await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
     await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.pumpAndSettle();
+    check(profile.completeOnboardingCalls).equals(0);
+
+    await tester.tap(find.text('Next'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
+    await tester.tap(find.text('Next'));
     await tester.pump();
 
     check(profile.completeOnboardingCalls).equals(1);
     check(
       tester
-          .widget<ElevatedButton>(
-            find.widgetWithText(ElevatedButton, 'Continue'),
-          )
+          .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Next'))
           .onPressed,
     ).isNull();
 
     completion.complete();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    check(tester.widgetList(find.text('Topics'))).length.equals(1);
+    check(find.text('Suggested sessions').evaluate().length).equals(1);
     await disposeAuthScreenTest(tester, router);
   });
 
-  testWidgets('keeps the profile form usable after submission failure', (
+  testWidgets('allows retrying onboarding submission after failure', (
     tester,
   ) async {
+    var attempts = 0;
     final profile = TestUserProfileController()
-      ..onCompleteOnboarding = () async => throw StateError('save failed');
+      ..onCompleteOnboarding = () async {
+        if (attempts++ == 0) throw AppNetworkException.timeout();
+      };
     final router = await _pumpProfile(tester, profile);
 
     await _openProfileTab(tester);
@@ -195,18 +261,21 @@ void main() {
     await tester.enterText(find.byType(TextFormField).at(1), '29');
     await tester.ensureVisible(find.widgetWithText(ElevatedButton, 'Continue'));
     await tester.tap(find.widgetWithText(ElevatedButton, 'Continue'));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
 
     check(profile.completeOnboardingCalls).equals(1);
-    check(
-      tester
-          .widget<ElevatedButton>(
-            find.widgetWithText(ElevatedButton, 'Continue'),
-          )
-          .onPressed,
-    ).isNotNull();
+    check(find.text('Something Went Wrong').evaluate().length).equals(1);
+    check(find.text('Retry').evaluate().length).equals(1);
+    check(find.text('Topics').evaluate().length).equals(1);
     check(router.state.uri.path).equals(RouteNames.onboarding);
+
+    profile.onCompleteOnboarding = () async {};
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    check(profile.completeOnboardingCalls).equals(2);
+    check(find.text('Suggested sessions').evaluate().length).equals(1);
     await disposeAuthScreenTest(tester, router);
   });
 }
@@ -241,6 +310,10 @@ Future<GoRouter> _pumpProfile(
       ).overrideWith((ref) async => throw StateError('recommendation failed')),
       getRecommendedSessionsProvider(
         categorySlugs: CategorySlugs(const []),
+        limit: 10,
+      ).overrideWith((ref) => []),
+      getRecommendedSessionsProvider(
+        categorySlugs: CategorySlugs(['unlisted-topic']),
         limit: 10,
       ).overrideWith((ref) => []),
       userProfileControllerProvider.overrideWith(() => profile),

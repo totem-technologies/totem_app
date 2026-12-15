@@ -39,7 +39,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   String? _referralOther;
   bool _isLoading = false;
   bool _newsletterConsent = false;
-  int _currentPage = 0;
 
   @override
   void dispose() {
@@ -65,14 +64,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
           ..removeWhere((selected) => !isSelected && selected == slug),
       );
     });
-  }
-
-  void _reconcileTopics(List<CategoryFilterSchema> categories) {
-    final availableSlugs = categories.map((category) => category.slug).toSet();
-    final reconciled = _selectedTopics.intersection(availableSlugs);
-    if (reconciled.length != _selectedTopics.length) {
-      setState(() => _selectedTopics = Set.unmodifiable(reconciled));
-    }
   }
 
   Future<void> _submitProfile() async {
@@ -105,11 +96,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_currentPage >= 2) {
-      ref.listen(listSpaceCategoriesProvider, (previous, next) {
-        next.whenData(_reconcileTopics);
-      });
-    }
     return PopScope(
       canPop: !_isLoading,
       onPopInvokedWithResult: (didPop, _) async {
@@ -125,7 +111,6 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
       },
       child: PageView(
         controller: _pageController,
-        onPageChanged: (page) => setState(() => _currentPage = page),
         physics: const NeverScrollableScrollPhysics(),
         children: [
           _GuidelinesTab(onContinue: _nextPage),
@@ -142,21 +127,18 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
             newsletterConsent: _newsletterConsent,
             onNewsletterConsentChanged: (consent) =>
                 setState(() => _newsletterConsent = consent),
-            onContinue: () async {
+            onContinue: () {
               FocusScope.of(context).unfocus();
               if (_formKeyTab1.currentState!.validate()) {
-                setState(() => _isLoading = true);
-                await _submitProfile();
-                if (mounted) setState(() => _isLoading = false);
+                _nextPage();
               }
             },
           ),
           _TopicsTab(
             selectedTopics: _selectedTopics,
             isLoading: _isLoading,
-            isActive: _currentPage == 2,
             onTopicSelectionChanged: _handleTopicSelection,
-            onContinue: _nextPage,
+            onContinue: _submitProfile,
           ),
           _SuggestionsTab(
             selectedTopics: _selectedTopics,
@@ -535,22 +517,18 @@ class _TopicsTab extends ConsumerWidget {
   const _TopicsTab({
     required this.selectedTopics,
     required this.isLoading,
-    required this.isActive,
     required this.onTopicSelectionChanged,
     required this.onContinue,
   });
   final Set<String> selectedTopics;
   final bool isLoading;
-  final bool isActive;
   final _TopicSelectionChanged onTopicSelectionChanged;
   final VoidCallback onContinue;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final categories = isActive
-        ? ref.watch(listSpaceCategoriesProvider)
-        : const AsyncData<List<CategoryFilterSchema>>([]);
+    final categories = ref.watch(listSpaceCategoriesProvider);
     return CardScreen(
       isLoading: isLoading,
       children: [

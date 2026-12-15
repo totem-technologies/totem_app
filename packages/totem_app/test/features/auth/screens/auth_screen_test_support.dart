@@ -72,6 +72,7 @@ class TestMobileAuthController extends MobileAuthController {
 class TestUserProfileController extends UserProfileController {
   int markWelcomeCalls = 0;
   int completeOnboardingCalls = 0;
+  Set<String>? submittedInterestTopics;
   AsyncCallback? onMarkWelcome;
   AsyncCallback? onCompleteOnboarding;
 
@@ -94,6 +95,7 @@ class TestUserProfileController extends UserProfileController {
     String? referralOther,
   }) async {
     completeOnboardingCalls++;
+    submittedInterestTopics = interestTopics;
     await onCompleteOnboarding?.call();
   }
 }
