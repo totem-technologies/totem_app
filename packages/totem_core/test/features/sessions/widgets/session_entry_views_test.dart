@@ -108,7 +108,6 @@ void main() {
               onAdmitAll: () {},
               onClose: () {},
               busy: false,
-              desktop: false,
             ),
           ),
         ),

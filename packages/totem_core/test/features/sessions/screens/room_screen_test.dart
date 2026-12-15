@@ -19,6 +19,8 @@ import 'package:totem_core/core/services/connectivity_service.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
+import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
+import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
@@ -35,6 +37,8 @@ import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
+import 'package:totem_core/features/sessions/widgets/banned_participants_modal.dart';
+import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_entry_notice.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
@@ -51,6 +55,22 @@ import '../media/test_participants.dart';
 import '../media/test_room_transport.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
+
+class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
+  final _values = <String, String>{};
+
+  @override
+  String? getString(String key) => _values[key];
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    _values[key] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async => _values.remove(key) != null;
+}
 
 class _PresentationPrompts extends SessionPromptsController {
   @override
@@ -1048,6 +1068,9 @@ void main() {
       SessionPanel.chat,
       SessionPanel.prompts,
       SessionPanel.admission,
+      SessionPanel.reorder,
+      SessionPanel.banned,
+      SessionPanel.declined,
     ]) {
       testWidgets(
         '$panel closes on layout changes in both directions without losing unread state',
@@ -1066,6 +1089,9 @@ void main() {
               sessionPromptsControllerProvider(
                 'test-session',
               ).overrideWith(_PresentationPrompts.new),
+              sessionAdmissionPreferencesProvider.overrideWith(
+                (ref) async => _MemoryAdmissionPreferences(),
+              ),
             ],
           );
           final container = ProviderScope.containerOf(
@@ -1086,6 +1112,9 @@ void main() {
           final finder = switch (panel) {
             SessionPanel.chat => find.byType(SessionChatPanel),
             SessionPanel.prompts => find.byType(SessionPromptsModal),
+            SessionPanel.reorder => find.byType(ParticipantReorderWidget),
+            SessionPanel.banned => find.byType(BannedParticipantsPanel),
+            SessionPanel.declined => find.byType(DeclinedParticipantsPanel),
             _ => find.byType(SessionAdmissionPanel),
           };
           check(finder.evaluate()).length.equals(1);
@@ -1153,6 +1182,52 @@ void main() {
           controller.closePanel();
           await tester.pumpAndSettle();
           check(finder.evaluate()).isEmpty();
+          await _unmountRoomScreen(tester);
+        },
+      );
+    }
+
+    for (final size in const [
+      Size(400, 900),
+      Size(900, 900),
+      Size(1600, 1200),
+    ]) {
+      testWidgets(
+        'keeper-only panels stay closed for a participant at ${size.width.toInt()} wide',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          await _pumpRoomScreenForResolvedScreen(
+            tester,
+            session: session,
+            event: testSessionWithElapsed(_testNow(tester)),
+            screen: RoomScreen.listening,
+            extraOverrides: [
+              sessionAdmissionPreferencesProvider.overrideWith(
+                (ref) async => _MemoryAdmissionPreferences(),
+              ),
+            ],
+          );
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(VideoSessionScreen)),
+            listen: false,
+          );
+          for (final (panel, finder) in [
+            (SessionPanel.reorder, find.byType(ParticipantReorderWidget)),
+            (SessionPanel.banned, find.byType(BannedParticipantsPanel)),
+            (SessionPanel.declined, find.byType(DeclinedParticipantsPanel)),
+          ]) {
+            container
+                .read(sessionPresentationProvider.notifier)
+                .openPanel(panel);
+            await tester.pumpAndSettle();
+            check(finder.evaluate()).isEmpty();
+            check(
+              container.read(sessionPresentationProvider).panel,
+            ).equals(SessionPanel.none);
+          }
           await _unmountRoomScreen(tester);
         },
       );
@@ -1353,7 +1428,7 @@ void main() {
       check(tester.widgetList(find.byType(SessionChatPanel))).length.equals(1);
 
       // Close via the panel close control (pops the overlay host).
-      await tester.tap(find.bySemanticsLabel('Close chat'));
+      await tester.tap(find.byTooltip('Close chat'));
       await tester.pumpAndSettle();
 
       check(tester.widgetList(find.byType(SessionChatPanel))).isEmpty();
