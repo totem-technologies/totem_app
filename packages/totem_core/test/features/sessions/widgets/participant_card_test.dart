@@ -24,8 +24,8 @@ import 'package:totem_core/features/sessions/widgets/speaking_indicator.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/totem_icon.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
-
 import 'package:totem_test_support/fake_auth_controller.dart';
+
 import '../media/fake_room_media.dart';
 import '../media/test_participants.dart';
 import '../presentation/action_feedback_host.dart';

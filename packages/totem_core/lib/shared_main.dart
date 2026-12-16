@@ -33,14 +33,20 @@ Future<void> sharedMain(
     Future<void> launch(Widget rootChild) async {
       await init();
       _initializeBestEffortServices();
-      runApp(
-        ProviderScope(
-          observers: [ObserverService()],
-          overrides: providerOverrides,
-          retry: _retryPolicy,
-          child: _AuthBootstrap(child: rootChild),
-        ),
+      final container = ProviderContainer(
+        observers: [ObserverService()],
+        overrides: providerOverrides,
+        retry: _retryPolicy,
       );
+      try {
+        await container
+            .read(authControllerProvider.notifier)
+            .checkExistingAuth();
+      } catch (_) {
+        container.dispose();
+        rethrow;
+      }
+      runApp(UncontrolledProviderScope(container: container, child: rootChild));
     }
 
     final dsn = AppConfig.instance.sentryDsn;
@@ -68,53 +74,6 @@ Future<void> sharedMain(
       ),
     );
   }
-}
-
-class _AuthBootstrap extends ConsumerStatefulWidget {
-  const _AuthBootstrap({required this.child});
-
-  final Widget child;
-
-  @override
-  ConsumerState<_AuthBootstrap> createState() => _AuthBootstrapState();
-}
-
-class _AuthBootstrapState extends ConsumerState<_AuthBootstrap> {
-  late final Future<void> _authCheck;
-  var _authFailed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _authCheck = ref
-        .read(authControllerProvider.notifier)
-        .checkExistingAuth()
-        .catchError((Object error, StackTrace stackTrace) {
-          ErrorHandler.logError(
-            error,
-            stackTrace: stackTrace,
-            message: 'App startup failed',
-          );
-          _authFailed = true;
-        });
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<void>(
-    future: _authCheck,
-    builder: (context, snapshot) {
-      if (_authFailed || snapshot.hasError) {
-        return MaterialApp(
-          theme: AppTheme.lightTheme,
-          debugShowCheckedModeBanner: false,
-          home: const ErrorScreen(hideAppBar: true),
-        );
-      }
-      return snapshot.connectionState == ConnectionState.done
-          ? widget.child
-          : const SizedBox.shrink();
-    },
-  );
 }
 
 /// Riverpod retries failed providers by default (exponential backoff, up to

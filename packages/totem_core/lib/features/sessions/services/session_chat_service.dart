@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -28,9 +29,11 @@ class SessionChatService extends ChangeNotifier {
     required this.keeperIdentity,
     required this.isKeeper,
     required this.isChatOpen,
+    String? Function()? localIdentity,
     DateTime Function()? now,
     String Function()? createId,
-  }) : _now = now ?? DateTime.now,
+  }) : localIdentity = localIdentity ?? (() => transport()?.localIdentity),
+       _now = now ?? DateTime.now,
        _createId = createId ?? const Uuid().v4;
 
   final String sessionSlug;
@@ -38,6 +41,7 @@ class SessionChatService extends ChangeNotifier {
   final String Function() keeperIdentity;
   final bool Function() isKeeper;
   final bool Function() isChatOpen;
+  final String? Function() localIdentity;
   final DateTime Function() _now;
   final String Function() _createId;
   // Seen keys are retained after removal; adding a key before delivery also
@@ -45,7 +49,43 @@ class SessionChatService extends ChangeNotifier {
   final Set<_MessageKey> _seen = {};
   final Map<SessionChatMessage, Future<ChatSendOutcome>> _unsending = {};
   List<SessionChatMessage> _messages = const [];
+  final StreamController<List<SessionChatMessage>> _messageChanges =
+      StreamController<List<SessionChatMessage>>.broadcast();
+  final _unreadArrivalOrder =
+      <({String? thread, SessionChatMessage message})>[];
+  final _manualUnreadOrder = <String?>[];
+  final StreamController<List<String?>> _unreadChanges =
+      StreamController<List<String?>>.broadcast();
   List<SessionChatMessage> get messages => _messages;
+  List<String?> get unreadThreads {
+    final threads = <String?>[];
+    for (final entry in _unreadArrivalOrder) {
+      final thread = entry.thread;
+      threads
+        ..remove(thread)
+        ..add(thread);
+    }
+    for (final thread in _manualUnreadOrder) {
+      threads
+        ..remove(thread)
+        ..add(thread);
+    }
+    return List.unmodifiable(threads);
+  }
+
+  bool _chatVisible = false;
+  String? _visibleThread;
+
+  Stream<List<SessionChatMessage>> get messageSnapshots => Stream.multi((out) {
+    final subscription = _messageChanges.stream.listen(
+      out.add,
+      onError: out.addError,
+      onDone: out.close,
+    );
+    out
+      ..add(_messages)
+      ..onCancel = subscription.cancel;
+  }, isBroadcast: true);
   Object? lastError;
   bool _disposed = false;
   int _generation = 0;
@@ -53,11 +93,79 @@ class SessionChatService extends ChangeNotifier {
   _MessageKey _key(SessionChatMessage message) =>
       (message.senderIdentity, message.id, message.recipientIdentity);
 
+  Stream<List<String?>> get unreadSnapshots => Stream.multi((out) {
+    final subscription = _unreadChanges.stream.listen(
+      out.add,
+      onError: out.addError,
+      onDone: out.close,
+    );
+    out
+      ..add(unreadThreads)
+      ..onCancel = subscription.cancel;
+  }, isBroadcast: true);
+
+  void setChatVisibility({required bool visible, String? thread}) {
+    if (_disposed) return;
+    _chatVisible = visible;
+    _visibleThread = visible ? thread : null;
+    if (visible) markRead(thread);
+  }
+
+  void resetUnread() {
+    if (_disposed) return;
+    _chatVisible = false;
+    _visibleThread = null;
+    if (unreadThreads.isEmpty) return;
+    _unreadArrivalOrder.clear();
+    _manualUnreadOrder.clear();
+    _publishUnread();
+  }
+
+  void selectVisibleThread(String? thread) {
+    if (!_chatVisible || _visibleThread == thread) return;
+    _visibleThread = thread;
+    markRead(thread);
+  }
+
+  void markRead(String? thread) {
+    final previous = unreadThreads;
+    _unreadArrivalOrder.removeWhere((entry) => entry.thread == thread);
+    _manualUnreadOrder.remove(thread);
+    if (!listEquals(previous, unreadThreads)) _publishUnread();
+  }
+
+  void markUnread(String? thread, {SessionChatMessage? message}) {
+    if (_disposed) return;
+    if (message != null) {
+      if (_unreadArrivalOrder.any(
+        (entry) => entry.thread == thread && entry.message == message,
+      )) {
+        return;
+      }
+      _unreadArrivalOrder.add((thread: thread, message: message));
+    } else {
+      _manualUnreadOrder
+        ..remove(thread)
+        ..add(thread);
+    }
+    _publishUnread();
+  }
+
+  void removeUnreadMessage(String? thread, SessionChatMessage message) =>
+      _removeUnread(thread, message);
+
   void add(SessionChatMessage message) {
     if (_disposed || !_seen.add(_key(message))) return;
     // Preserve reliable arrival order. Peer timestamps are display data, not
     // authority to reorder history or unread-message arrivals.
     _messages = List.unmodifiable([..._messages, message]);
+    if (!message.sender) {
+      final thread = message.threadTargetFor(localIdentity());
+      if (!_chatVisible || thread != _visibleThread) {
+        markUnread(thread, message: message);
+      }
+    }
+    _messageChanges.add(_messages);
     notifyListeners();
   }
 
@@ -71,7 +179,7 @@ class SessionChatService extends ChangeNotifier {
       final map = jsonDecode(utf8.decode(packet.bytes)) as Map<String, dynamic>;
       final sender = packet.senderIdentity;
       final keeper = keeperIdentity();
-      final local = transport()?.localIdentity;
+      final local = localIdentity();
       if (sender == null || keeper.isEmpty) return;
       if (unsend) {
         if (map case {'sessionSlug': final String slug, 'id': final String id}
@@ -201,12 +309,26 @@ class SessionChatService extends ChangeNotifier {
 
   void _remove(_MessageKey key) {
     _seen.add(key);
-    final remaining = _messages
-        .where((message) => _key(message) != key)
-        .toList();
-    if (remaining.length == _messages.length) return;
-    _messages = List.unmodifiable(remaining);
+    final message = _messages
+        .where((message) => _key(message) == key)
+        .firstOrNull;
+    if (message == null) return;
+    _messages = List.unmodifiable(
+      _messages.where((message) => _key(message) != key),
+    );
+    _removeUnread(message.threadTargetFor(localIdentity()), message);
+    _messageChanges.add(_messages);
     notifyListeners();
+  }
+
+  void _removeUnread(String? thread, SessionChatMessage message) {
+    final previous = unreadThreads;
+    if (!_unreadArrivalOrder.remove((thread: thread, message: message))) return;
+    if (!listEquals(previous, unreadThreads)) _publishUnread();
+  }
+
+  void _publishUnread() {
+    _unreadChanges.add(unreadThreads);
   }
 
   Future<ChatSendOutcome> _publish(
@@ -255,6 +377,10 @@ class SessionChatService extends ChangeNotifier {
     _seen.clear();
     _unsending.clear();
     _messages = const [];
+    _unreadArrivalOrder.clear();
+    _manualUnreadOrder.clear();
+    _messageChanges.close();
+    _unreadChanges.close();
     super.dispose();
   }
 }

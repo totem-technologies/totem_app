@@ -73,6 +73,7 @@ class _Harness {
     String? identity,
     String sessionSlug = 'session',
     FakeSessionTransport? transport,
+    String? Function()? localIdentity,
   }) {
     connection = transport ?? FakeSessionTransport();
     connection!
@@ -85,6 +86,7 @@ class _Harness {
       keeperIdentity: () => keeperIdentity,
       isKeeper: () => connection?.localIdentity == keeperIdentity,
       isChatOpen: () => isChatOpen,
+      localIdentity: localIdentity,
       now: () => DateTime.fromMillisecondsSinceEpoch(1234),
       createId: () => 'outgoing-${_ids++}',
     );
@@ -103,6 +105,176 @@ class _Harness {
 }
 
 void main() {
+  test('unread ordering follows latest arrival across interleaved threads', () {
+    final h = _Harness();
+    addTearDown(h.dispose);
+
+    h.service
+      ..add(
+        const SessionChatMessage(
+          id: 'private-first',
+          message: 'first',
+          timestamp: 1,
+          sender: false,
+          senderIdentity: 'keeper',
+          recipientIdentity: 'participant',
+        ),
+      )
+      ..add(
+        const SessionChatMessage(
+          id: 'everyone',
+          message: 'everyone',
+          timestamp: 2,
+          sender: false,
+          senderIdentity: 'keeper',
+        ),
+      )
+      ..add(
+        const SessionChatMessage(
+          id: 'private-latest',
+          message: 'latest',
+          timestamp: 3,
+          sender: false,
+          senderIdentity: 'keeper',
+          recipientIdentity: 'participant',
+        ),
+      );
+
+    check(h.service.unreadThreads).deepEquals([null, 'keeper']);
+  });
+
+  test(
+    'rapid unread additions and removals retain remaining arrival order',
+    () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final snapshots = <List<String?>>[];
+      final received = Completer<void>();
+      final subscription = h.service.unreadSnapshots.listen((snapshot) {
+        snapshots.add(snapshot);
+        if (snapshots.length == 5) received.complete();
+      });
+      addTearDown(subscription.cancel);
+
+      h.service
+        ..add(
+          const SessionChatMessage(
+            id: 'everyone-old',
+            message: 'old',
+            timestamp: 1,
+            sender: false,
+            senderIdentity: 'keeper',
+          ),
+        )
+        ..add(
+          const SessionChatMessage(
+            id: 'private',
+            message: 'private',
+            timestamp: 2,
+            sender: false,
+            senderIdentity: 'keeper',
+            recipientIdentity: 'participant',
+          ),
+        )
+        ..add(
+          const SessionChatMessage(
+            id: 'everyone-new',
+            message: 'new',
+            timestamp: 3,
+            sender: false,
+            senderIdentity: 'keeper',
+          ),
+        );
+      h.service.receive(
+        SessionTransportPacket(
+          topic: SessionCommunicationTopics.chatUnsend.topic,
+          senderIdentity: 'keeper',
+          bytes: utf8.encode(
+            jsonEncode({'sessionSlug': 'session', 'id': 'everyone-new'}),
+          ),
+        ),
+      );
+      await received.future;
+
+      check(snapshots.last).deepEquals([null, 'keeper']);
+      check(h.service.unreadThreads).deepEquals([null, 'keeper']);
+    },
+  );
+
+  test('messages in the visible thread stay read until visibility changes', () {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.service.setChatVisibility(visible: true, thread: 'keeper');
+    h.service.add(
+      const SessionChatMessage(
+        id: 'visible',
+        message: 'visible',
+        timestamp: 1,
+        sender: false,
+        senderIdentity: 'keeper',
+        recipientIdentity: 'participant',
+      ),
+    );
+    check(h.service.unreadThreads).isEmpty();
+
+    h.service.setChatVisibility(visible: false);
+    h.service.add(
+      const SessionChatMessage(
+        id: 'hidden',
+        message: 'hidden',
+        timestamp: 2,
+        sender: false,
+        senderIdentity: 'keeper',
+        recipientIdentity: 'participant',
+      ),
+    );
+    check(h.service.unreadThreads).deepEquals(['keeper']);
+  });
+
+  test('resetUnread clears stale visibility before a rejoin', () {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h.service.setChatVisibility(visible: true, thread: 'keeper');
+
+    h.service
+      ..resetUnread()
+      ..add(
+        const SessionChatMessage(
+          id: 'after-rejoin',
+          message: 'new message',
+          timestamp: 1,
+          sender: false,
+          senderIdentity: 'keeper',
+          recipientIdentity: 'participant',
+        ),
+      );
+
+    check(h.service.unreadThreads).deepEquals(['keeper']);
+  });
+
+  test('private messages use the configured local identity fallback', () {
+    final h = _Harness(localIdentity: () => 'participant');
+    addTearDown(h.dispose);
+    h.connection!.localIdentity = null;
+
+    h.service.receive(_packet(recipient: 'participant'));
+
+    check(h.service.messages).length.equals(1);
+  });
+
+  test('same-slug service replacement starts with an empty unread ledger', () {
+    final first = _Harness(sessionSlug: 'same');
+    final second = _Harness(sessionSlug: 'same');
+    addTearDown(first.dispose);
+    addTearDown(second.dispose);
+    first.service.markUnread('keeper');
+
+    check(first.service.unreadThreads).deepEquals(['keeper']);
+    first.service.resetUnread();
+    check(first.service.unreadThreads).isEmpty();
+    check(second.service.unreadThreads).isEmpty();
+  });
+
   test(
     'Keeper broadcasts reliably and sends private packets only to their recipient',
     () async {
@@ -288,6 +460,40 @@ void main() {
       check(
         h.service.messages.single.threadTargetFor('keeper'),
       ).equals('participant');
+    },
+  );
+
+  test(
+    'message snapshots start with current state and preserve later event order',
+    () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+
+      h.service.receive(_packet(id: 'before-subscription'));
+      final snapshots = <List<SessionChatMessage>>[];
+      final receivedAll = Completer<void>();
+      final subscription = h.service.messageSnapshots.listen((messages) {
+        snapshots.add(messages);
+        if (snapshots.length == 3) receivedAll.complete();
+      });
+      h.service
+        ..receive(_packet(id: 'first'))
+        ..receive(_packet(id: 'second'));
+      await receivedAll.future;
+
+      check(
+        snapshots.map(
+          (messages) => messages.map((message) => message.id).toList(),
+        ),
+      ).deepEquals([
+        ['before-subscription'],
+        ['before-subscription', 'first'],
+        ['before-subscription', 'first', 'second'],
+      ]);
+
+      await subscription.cancel();
+      h.service.receive(_packet(id: 'after-cancel'));
+      check(snapshots).length.equals(3);
     },
   );
 

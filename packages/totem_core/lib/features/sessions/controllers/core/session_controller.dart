@@ -191,6 +191,14 @@ class SessionController extends _$SessionController {
       transport: () => _requireRuntime().transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
+      localIdentity: () {
+        final roomIdentity = _transport?.localIdentity;
+        if (roomIdentity != null && roomIdentity.isNotEmpty) {
+          return roomIdentity;
+        }
+        final user = ref.read(authControllerProvider).user;
+        return user?.slug.value ?? user?.email;
+      },
       isChatOpen: () =>
           ref.mounted &&
           !_requireRuntime().isLeaving &&
@@ -288,6 +296,7 @@ class SessionController extends _$SessionController {
       ..reactionBuffer = ownedReactionBuffer
       ..admission = SessionAdmissionService(ref, this, state: () => state)
       ..onNewEntry = () {
+        ownedChat.resetUnread();
         ownedRuntime.admission = SessionAdmissionService(
           ref,
           this,

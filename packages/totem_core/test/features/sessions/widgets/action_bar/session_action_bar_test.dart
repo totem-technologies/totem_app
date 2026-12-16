@@ -16,22 +16,26 @@ import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
-
 import 'package:totem_test_support/fake_auth_controller.dart';
+
 import '../../../permissions/fake_media_permission_adapter.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
 import '../../session_test_mocks.dart';
 
+SessionChatService? _testChat;
+
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
   List<SessionChatMessage> build() => const [];
 
   void receive(SessionChatMessage message) {
+    _testChat?.markUnread(message.threadTargetFor(null), message: message);
     state = [...state, message];
   }
 }
@@ -117,14 +121,25 @@ void main() {
     late FakeRoom room;
     late MockLocalParticipant participant;
     late MockSessionDeviceController deviceController;
+    late SessionChatService chat;
 
     setUp(() {
+      chat = SessionChatService(
+        sessionSlug: 'test-session',
+        transport: () => null,
+        keeperIdentity: () => 'keeper-1',
+        isKeeper: () => false,
+        isChatOpen: () => true,
+      );
+      _testChat = chat;
+      addTearDown(chat.dispose);
       session = MockSessionController();
       deviceController = MockSessionDeviceController();
       participant = MockLocalParticipant();
       room = FakeRoom(participant);
 
       when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
+      when(() => sessionRuntimeMock(session).chat).thenReturn(chat);
 
       when(() => session.state).thenReturn(_createSessionState());
       when(() => session.options).thenReturn(
@@ -166,6 +181,7 @@ void main() {
       FakeMediaPermissionAdapter? adapter,
       bool hasSession = true,
       bool hasIdentity = true,
+      bool includeChatPanel = false,
     }) async {
       final authState = isStaff
           ? AuthState.authenticated(
@@ -180,7 +196,21 @@ void main() {
           : AuthState.unauthenticated();
       await pumpWidget(
         tester,
-        child: const SessionActionBar(),
+        child: includeChatPanel
+            ? SizedBox(
+                height: 500,
+                child: Consumer(
+                  builder: (context, ref, child) => Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (ref.watch(sessionChatSelectedProvider))
+                        const Expanded(child: SessionChatPanel(embedded: true)),
+                      const SessionActionBar(),
+                    ],
+                  ),
+                ),
+              )
+            : const SessionActionBar(),
         overrides: [
           authControllerProvider.overrideWith(
             () => FakeAuthController(authState),
@@ -381,7 +411,11 @@ void main() {
     autoSizeTest('unread chat notifications and Chat select the shared panel', (
       tester,
     ) async {
-      await pumpSessionActionBar(tester, screen: RoomScreen.listening);
+      await pumpSessionActionBar(
+        tester,
+        screen: RoomScreen.listening,
+        includeChatPanel: true,
+      );
       final context = tester.element(find.byType(SessionActionBar));
       final container = ProviderScope.containerOf(context, listen: false);
       check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
@@ -400,6 +434,7 @@ void main() {
               ),
             );
         await tester.pump();
+        await tester.pumpAndSettle();
         check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
         await tester.pump(const Duration(milliseconds: 600));
         await tester.tap(
@@ -410,12 +445,15 @@ void main() {
           container.read(sessionPresentationProvider).panel,
         ).equals(SessionPanel.chat);
         check(container.read(sessionChatThreadTargetProvider)).isNull();
-        check(find.text(message).evaluate()).isEmpty();
-        // Only the room-owned panel marks its visible thread read.
-        container
-            .read(sessionChatUnreadThreadsProvider.notifier)
-            .markRead(null);
-        await tester.pump();
+        check(
+          tester.widgetList(
+            find.descendant(
+              of: find.byType(SessionChatPanel),
+              matching: find.text(message),
+            ),
+          ),
+        ).length.equals(1);
+        check(find.text('New message from Keeper').evaluate()).isEmpty();
         check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
         await tester.tap(find.bySemanticsLabel('Chat'));
         await tester.pump();

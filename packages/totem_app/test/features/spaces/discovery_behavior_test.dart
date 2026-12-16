@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
 import 'package:totem_app/features/spaces/widgets/session_card.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
-import '../../support/fake_auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';

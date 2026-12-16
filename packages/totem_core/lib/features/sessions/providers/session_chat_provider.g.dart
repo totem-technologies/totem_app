@@ -18,11 +18,13 @@ final sessionChatMessagesProvider = SessionChatMessagesFamily._();
 final class SessionChatMessagesProvider
     extends
         $FunctionalProvider<
+          AsyncValue<List<SessionChatMessage>>,
           List<SessionChatMessage>,
-          List<SessionChatMessage>,
-          List<SessionChatMessage>
+          Stream<List<SessionChatMessage>>
         >
-    with $Provider<List<SessionChatMessage>> {
+    with
+        $FutureModifier<List<SessionChatMessage>>,
+        $StreamProvider<List<SessionChatMessage>> {
   /// Read-only projection; messages live only in SessionChatService.
   SessionChatMessagesProvider._({
     required SessionChatMessagesFamily super.from,
@@ -47,22 +49,14 @@ final class SessionChatMessagesProvider
 
   @$internal
   @override
-  $ProviderElement<List<SessionChatMessage>> $createElement(
+  $StreamProviderElement<List<SessionChatMessage>> $createElement(
     $ProviderPointer pointer,
-  ) => $ProviderElement(pointer);
+  ) => $StreamProviderElement(pointer);
 
   @override
-  List<SessionChatMessage> create(Ref ref) {
+  Stream<List<SessionChatMessage>> create(Ref ref) {
     final argument = this.argument as SessionController;
     return sessionChatMessages(ref, argument);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(List<SessionChatMessage> value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<List<SessionChatMessage>>(value),
-    );
   }
 
   @override
@@ -77,13 +71,16 @@ final class SessionChatMessagesProvider
 }
 
 String _$sessionChatMessagesHash() =>
-    r'5821aa838d2b24c67d38d36bd53e5f62b4969395';
+    r'5945ea39b8827c1654d850a401e8cd819f10ceb5';
 
 /// Read-only projection; messages live only in SessionChatService.
 
 final class SessionChatMessagesFamily extends $Family
     with
-        $FunctionalFamilyOverride<List<SessionChatMessage>, SessionController> {
+        $FunctionalFamilyOverride<
+          Stream<List<SessionChatMessage>>,
+          SessionController
+        > {
   SessionChatMessagesFamily._()
     : super(
         retry: null,
@@ -100,4 +97,90 @@ final class SessionChatMessagesFamily extends $Family
 
   @override
   String toString() => r'sessionChatMessagesProvider';
+}
+
+/// Unread thread snapshots from the chat service owned by [session].
+
+@ProviderFor(sessionChatUnreadSnapshots)
+final sessionChatUnreadSnapshotsProvider = SessionChatUnreadSnapshotsFamily._();
+
+/// Unread thread snapshots from the chat service owned by [session].
+
+final class SessionChatUnreadSnapshotsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<String?>>,
+          List<String?>,
+          Stream<List<String?>>
+        >
+    with $FutureModifier<List<String?>>, $StreamProvider<List<String?>> {
+  /// Unread thread snapshots from the chat service owned by [session].
+  SessionChatUnreadSnapshotsProvider._({
+    required SessionChatUnreadSnapshotsFamily super.from,
+    required SessionController super.argument,
+  }) : super(
+         retry: null,
+         name: r'sessionChatUnreadSnapshotsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$sessionChatUnreadSnapshotsHash();
+
+  @override
+  String toString() {
+    return r'sessionChatUnreadSnapshotsProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $StreamProviderElement<List<String?>> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<List<String?>> create(Ref ref) {
+    final argument = this.argument as SessionController;
+    return sessionChatUnreadSnapshots(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SessionChatUnreadSnapshotsProvider &&
+        other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$sessionChatUnreadSnapshotsHash() =>
+    r'f0e305433b84995f5ee9c8f8be59bccd7a1cb81f';
+
+/// Unread thread snapshots from the chat service owned by [session].
+
+final class SessionChatUnreadSnapshotsFamily extends $Family
+    with $FunctionalFamilyOverride<Stream<List<String?>>, SessionController> {
+  SessionChatUnreadSnapshotsFamily._()
+    : super(
+        retry: null,
+        name: r'sessionChatUnreadSnapshotsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Unread thread snapshots from the chat service owned by [session].
+
+  SessionChatUnreadSnapshotsProvider call(SessionController session) =>
+      SessionChatUnreadSnapshotsProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'sessionChatUnreadSnapshotsProvider';
 }

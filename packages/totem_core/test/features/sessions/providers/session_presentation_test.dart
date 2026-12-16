@@ -25,7 +25,7 @@ void main() {
       ).equals(SessionPanel.none);
     }
   });
-  test('a replacement entry has fresh panels and unread threads', () {
+  test('a replacement entry has fresh panels', () {
     final root = ProviderContainer();
     addTearDown(root.dispose);
     ProviderContainer entry() => ProviderContainer(
@@ -36,13 +36,13 @@ void main() {
     first
         .read(sessionPresentationProvider.notifier)
         .openPanel(SessionPanel.chat);
-    first.read(sessionChatUnreadThreadsProvider.notifier).markUnread(null);
+
     final second = entry();
     addTearDown(second.dispose);
     check(
       second.read(sessionPresentationProvider).panel,
     ).equals(SessionPanel.none);
-    check(second.read(sessionChatUnreadThreadsProvider)).isEmpty();
+
     first.dispose();
     second
         .read(sessionPresentationProvider.notifier)

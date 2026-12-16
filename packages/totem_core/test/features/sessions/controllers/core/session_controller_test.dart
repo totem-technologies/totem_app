@@ -23,8 +23,8 @@ import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
-
 import 'package:totem_test_support/fake_auth_controller.dart';
+
 import '../../../../setup.dart';
 import '../../livekit_mocks.dart';
 import '../../session_test_fixtures.dart';

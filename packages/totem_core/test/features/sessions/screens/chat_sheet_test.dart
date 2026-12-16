@@ -30,7 +30,6 @@ import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 import 'package:totem_test_support/fake_auth_controller.dart';
 import '../media/test_participants.dart';
 import '../session_test_fixtures.dart';
-
 import '../session_test_mocks.dart';
 import '../transport/fake_session_transport.dart';
 
@@ -302,6 +301,24 @@ void main() {
       ).thenAnswer((_) async => const TurnedOn());
       when(() => devices.disableCamera()).thenAnswer((_) async {});
     });
+
+    FakeSessionController realChatSession({required bool isKeeper}) {
+      final participants = [
+        testParticipant('keeper-1', name: 'Heather'),
+        testParticipant('lucas', name: 'Lucas'),
+      ];
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.connected
+        ..localIdentity = isKeeper ? 'keeper-1' : 'lucas'
+        ..participants = participants;
+      addTearDown(transport.dispose);
+      return FakeSessionController(
+        fixture: FakeSessionControllerFixture()
+          ..isCurrentUserKeeperValue = isKeeper
+          ..mockState = _createSessionState(participants: participants)
+          ..mockTransport = transport,
+      );
+    }
 
     Future<void> runOnDesktop(AsyncCallback body) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -765,6 +782,7 @@ void main() {
       testWidgets('$role can select unread Everyone history with two people', (
         tester,
       ) async {
+        final chatSession = realChatSession(isKeeper: isKeeper);
         await pumpChatSheet(
           tester,
           isKeeper: isKeeper,
@@ -776,7 +794,7 @@ void main() {
               timestamp: 1,
             ),
           ],
-          session: session,
+          session: chatSession,
           authState: roleAuthState,
         );
         final container = ProviderScope.containerOf(

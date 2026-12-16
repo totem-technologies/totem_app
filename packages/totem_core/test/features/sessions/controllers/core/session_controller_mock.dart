@@ -63,6 +63,7 @@ class MockSessionController extends Mock implements SessionController {
       () => _runtime.factory,
     ).thenReturn(_FixtureTransportFactory(_localMedia, _roomMedia));
     when(shouldEnableMicrophone).thenReturn(true);
+    when(() => options).thenReturn(testSessionOptions);
   }
 
   final _runtime = MockSessionRuntime();

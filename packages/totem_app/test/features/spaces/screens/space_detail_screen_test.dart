@@ -6,8 +6,8 @@ import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
-import '../../../support/fake_auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';

@@ -27,8 +27,8 @@ import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
-
 import 'package:totem_test_support/fake_auth_controller.dart';
+
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';

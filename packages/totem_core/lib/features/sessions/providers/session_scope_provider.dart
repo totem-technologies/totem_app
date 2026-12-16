@@ -16,6 +16,7 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_chat_provider.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 
 export 'package:totem_core/features/sessions/controllers/core/session_controller.dart'
     show sessionRuntimeProvider;
@@ -345,7 +346,7 @@ List<SessionChatMessage> sessionMessages(Ref ref) {
   final session = ref.watch(currentSessionProvider);
   return session == null
       ? const []
-      : ref.watch(sessionChatMessagesProvider(session));
+      : ref.watch(sessionChatMessagesProvider(session)).value ?? const [];
 }
 
 /// Messages visible in a single chat thread.
@@ -393,16 +394,48 @@ class SessionPresentationState {
   final bool busy;
 }
 
-@Riverpod(keepAlive: true, dependencies: [sessionScope])
+void _setSessionChatVisibility(
+  Ref ref, {
+  required bool visible,
+  required String? thread,
+}) {
+  final chat = _sessionChat(ref);
+  chat?.setChatVisibility(visible: visible, thread: thread);
+}
+
+void _selectSessionChatThread(Ref ref, String? thread) {
+  _sessionChat(ref)?.selectVisibleThread(thread);
+}
+
+SessionChatService? _sessionChat(Ref ref) {
+  final session = ref.read(currentSessionProvider);
+  return session == null
+      ? null
+      : ref.read(sessionRuntimeProvider(session)).chat;
+}
+
+@Riverpod(dependencies: [sessionScope, currentSession, SessionChatThreadTarget])
 class SessionPresentation extends _$SessionPresentation {
   @override
   SessionPresentationState build() {
     ref.watch(sessionScopeProvider);
+    final keepAlive = ref.keepAlive();
+    ref.onDispose(keepAlive.close);
     return const SessionPresentationState();
   }
 
   void openPanel(SessionPanel panel) {
     if (state.panel == panel) return;
+    final session = ref.read(currentSessionProvider);
+    if (session != null) {
+      _setSessionChatVisibility(
+        ref,
+        visible: panel == SessionPanel.chat,
+        thread: panel == SessionPanel.chat
+            ? ref.read(sessionChatThreadTargetProvider)
+            : null,
+      );
+    }
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision + 1,
@@ -411,7 +444,7 @@ class SessionPresentation extends _$SessionPresentation {
 
   /// Marks [panel] busy or idle while it is the selected panel.
   void setBusy(SessionPanel panel, {required bool busy}) {
-    if (state.panel != panel || state.busy == busy) return;
+    if (!ref.mounted || state.panel != panel || state.busy == busy) return;
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision,
@@ -489,6 +522,7 @@ String? sessionChatTwoPersonPeer(
 @Riverpod(
   dependencies: [
     sessionScope,
+    currentSession,
     sessionParticipants,
     localParticipantIdentity,
     keeperIdentity,
@@ -500,21 +534,18 @@ class SessionChatThreadTarget extends _$SessionChatThreadTarget {
   @override
   String? build() {
     ref.watch(sessionScopeProvider);
-    ref.listen(sessionParticipantsProvider, (_, _) => _scheduleReconcile());
-    ref.listen(
-      localParticipantIdentityProvider,
-      (_, _) => _scheduleReconcile(),
-    );
+    ref.listen(sessionParticipantsProvider, (_, _) => _reconcile());
+    ref.listen(localParticipantIdentityProvider, (_, _) => _reconcile());
     ref.listen(
       authControllerProvider.select((auth) => auth.user),
-      (_, _) => _scheduleReconcile(),
+      (_, _) => _reconcile(),
     );
-    ref.listen(keeperIdentityProvider, (_, _) => _scheduleReconcile());
+    ref.listen(keeperIdentityProvider, (_, _) => _reconcile());
     ref.listen(
       currentSessionEventProvider.select(
         (event) => event?.space.author.slug.value,
       ),
-      (_, _) => _scheduleReconcile(),
+      (_, _) => _reconcile(),
     );
     final peer = _peer();
     _automaticTarget = peer;
@@ -524,17 +555,6 @@ class SessionChatThreadTarget extends _$SessionChatThreadTarget {
 
   String? _automaticTarget;
   String? _explicitEveryonePeer;
-  bool _reconcileScheduled = false;
-
-  void _scheduleReconcile() {
-    // Coalesce dependent provider updates and reconcile against their latest values.
-    if (_reconcileScheduled) return;
-    _reconcileScheduled = true;
-    scheduleMicrotask(() {
-      _reconcileScheduled = false;
-      if (ref.mounted) _reconcile();
-    });
-  }
 
   String? _peer() {
     final user = ref.read(authControllerProvider).user;
@@ -586,46 +606,35 @@ class SessionChatThreadTarget extends _$SessionChatThreadTarget {
     _automaticTarget = null;
     _explicitEveryonePeer = identity == null ? peer : null;
     state = identity;
+    _selectSessionChatThread(ref, identity);
   }
 
   void _selectAutomatically(String identity) {
     _explicitEveryonePeer = null;
     _automaticTarget = identity;
     state = identity;
+    _selectSessionChatThread(ref, identity);
   }
 }
 
-/// Threads with messages the user has not viewed in a mounted chat panel.
-@Riverpod(keepAlive: true, dependencies: [sessionScope])
+/// Threads with incoming messages the user has not viewed in the session.
+@Riverpod(dependencies: [currentSession, sessionChatUnreadSnapshots])
 class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
-  final _messages = <String?, Set<SessionChatMessage>>{};
-
   @override
   Set<String?> build() {
-    ref.watch(sessionScopeProvider);
-    _messages.clear();
-    return <String?>{};
+    final session = ref.watch(currentSessionProvider);
+    if (session == null) return const {};
+    final chat = ref.watch(sessionRuntimeProvider(session)).chat;
+    if (chat == null) return const {};
+    final snapshots = ref.watch(sessionChatUnreadSnapshotsProvider(session));
+    return Set.unmodifiable(snapshots.value ?? chat.unreadThreads);
   }
 
   void markUnread(String? thread, {SessionChatMessage? message}) {
-    if (message != null) (_messages[thread] ??= {}).add(message);
-    state = {...state}
-      ..remove(thread)
-      ..add(thread);
+    _sessionChat(ref)?.markUnread(thread, message: message);
   }
 
-  void removeMessage(String? thread, SessionChatMessage message) {
-    final messages = _messages[thread];
-    if (messages != null && messages.remove(message) && messages.isEmpty) {
-      markRead(thread);
-    }
-  }
-
-  void markRead(String? thread) {
-    _messages.remove(thread);
-    if (!state.contains(thread)) return;
-    state = {...state}..remove(thread);
-  }
+  void markRead(String? thread) => _sessionChat(ref)?.markRead(thread);
 }
 
 /// Most recently unread thread, including the Everyone thread when selected.
