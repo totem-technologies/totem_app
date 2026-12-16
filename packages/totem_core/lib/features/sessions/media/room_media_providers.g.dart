@@ -26,16 +26,24 @@ final class RoomMediaProvider
         retry: null,
         name: r'roomMediaProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[currentSessionProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        dependencies: <ProviderOrFamily>[
+          currentSessionProvider,
+          currentSessionRuntimeProvider,
+        ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
           RoomMediaProvider.$allTransitiveDependencies0,
           RoomMediaProvider.$allTransitiveDependencies1,
-        ],
+          RoomMediaProvider.$allTransitiveDependencies2,
+          RoomMediaProvider.$allTransitiveDependencies3,
+        },
       );
 
   static final $allTransitiveDependencies0 = currentSessionProvider;
   static final $allTransitiveDependencies1 =
       CurrentSessionProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 = currentSessionRuntimeProvider;
+  static final $allTransitiveDependencies3 =
+      CurrentSessionRuntimeProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$roomMediaHash();
@@ -59,7 +67,7 @@ final class RoomMediaProvider
   }
 }
 
-String _$roomMediaHash() => r'a1c25d6bb539947f13473a92a407ea51ec3a1c9e';
+String _$roomMediaHash() => r'0cbdbee230c5dbd1e4fa0773f23f3451f19ae377';
 
 /// A participant's media state. Starts from the current state, so the first
 /// frame is already correct, then follows every change.
@@ -89,6 +97,10 @@ final class ParticipantMediaProvider
       RoomMediaProvider.$allTransitiveDependencies0;
   static final $allTransitiveDependencies2 =
       RoomMediaProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      RoomMediaProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      RoomMediaProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$participantMediaHash();
@@ -142,11 +154,13 @@ final class ParticipantMediaFamily extends $Family
         retry: null,
         name: r'participantMediaProvider',
         dependencies: <ProviderOrFamily>[roomMediaProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           ParticipantMediaProvider.$allTransitiveDependencies0,
           ParticipantMediaProvider.$allTransitiveDependencies1,
           ParticipantMediaProvider.$allTransitiveDependencies2,
-        ],
+          ParticipantMediaProvider.$allTransitiveDependencies3,
+          ParticipantMediaProvider.$allTransitiveDependencies4,
+        },
         isAutoDispose: true,
       );
 

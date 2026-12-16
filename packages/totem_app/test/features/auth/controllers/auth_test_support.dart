@@ -1,9 +1,12 @@
-import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
+
+class MockFirebaseMessaging extends Mock implements FirebaseMessaging {}
 
 class MockUserRepository extends Mock implements UserRepository {}
 

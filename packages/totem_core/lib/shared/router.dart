@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show AsyncValueGetter;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -112,12 +113,12 @@ abstract class TotemRouter {
 
   void setActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    AsyncValueGetter<bool> handler,
   ) {}
 
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    AsyncValueGetter<bool> handler,
   ) {}
 
   /// Runs [onExit] when the page is being unloaded, such as when the user

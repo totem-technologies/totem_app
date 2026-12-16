@@ -14,8 +14,6 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import '../../../setup.dart';
 import '../livekit_mocks.dart';
 
-class _MockRoom extends Mock implements Room {}
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -34,14 +32,14 @@ void main() {
   group('LiveKitLocalMedia', () {
     late EventsEmitter<RoomEvent> roomEvents;
     late MockLocalParticipant participant;
-    late _MockRoom room;
+    late MockRoom room;
     late LiveKitLocalMedia media;
     late int changes;
 
     setUp(() {
       roomEvents = EventsEmitter<RoomEvent>();
       participant = MockLocalParticipant();
-      room = _MockRoom();
+      room = MockRoom();
       when(() => room.localParticipant).thenReturn(participant);
       when(() => room.roomOptions).thenReturn(const RoomOptions());
       when(room.createListener).thenAnswer((_) => EventsListener(roomEvents));

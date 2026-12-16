@@ -20,30 +20,32 @@ import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
-import '../controllers/core/session_controller_mock.dart';
-import '../controllers/features/session_device_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../media/test_participants.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
 import '../transport/fake_session_transport.dart';
 
 class _ChatTestController extends SessionController {
-  _ChatTestController(this.transport, this.initial);
+  _ChatTestController(this._testTransport, this.initial);
 
-  @override
-  final SessionTransport transport;
+  final SessionTransport _testTransport;
   final SessionRoomState initial;
 
   @override
   SessionRoomState build(SessionOptions options) {
     super.build(options);
+    ref
+        .read(sessionRuntimeProvider(this))
+        .installCompatibilityTransport(_testTransport);
+    ref.read(sessionRuntimeProvider(this)).observeCompatibilityTransport();
     return initial;
   }
 
@@ -93,48 +95,6 @@ class _ChatSheetHarness {
   messagesProvider;
 }
 
-SessionDetailSchema _createSessionEvent() {
-  return SessionDetailSchema(
-    slug: 'session-1',
-    title: 'session',
-    space: MobileSpaceDetailSchema(
-      slug: 'space-1',
-      title: 'Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-        slug: const Omittable('keeper-1'),
-        name: const Omittable('Heather'),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 1, 1, 10),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
 SessionRoomState _createSessionState({
   List<SessionChatMessage> messages = const [],
   List<ParticipantInfo>? participants,
@@ -182,7 +142,17 @@ List<Object?> _sharedOverrides({
     authControllerProvider.overrideWith(() => FakeAuthController(authState)),
     currentSessionProvider.overrideWith((ref) => session),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
-    currentSessionEventProvider.overrideWith((ref) => _createSessionEvent()),
+    currentSessionEventProvider.overrideWith(
+      (ref) => testSession(
+        slug: 'session-1',
+        title: 'session',
+        spaceSlug: 'space-1',
+        spaceTitle: 'Space',
+        keeperSlug: 'keeper-1',
+        keeperName: 'Heather',
+        start: DateTime(2024, 1, 1, 10),
+      ),
+    ),
     currentSessionStateProvider.overrideWithValue(
       _createSessionState(messages: messages, participants: participants),
     ),
@@ -306,22 +276,22 @@ void main() {
       testParticipant('third', name: 'Third'),
     ];
     late MockSessionController session;
-    late MockSessionMessagingController messaging;
+    late MockSessionChatService chat;
     late MockSessionDeviceController devices;
 
     setUp(() {
       session = MockSessionController();
-      messaging = MockSessionMessagingController();
+      chat = MockSessionChatService();
       devices = MockSessionDeviceController();
-      when(() => session.messaging).thenReturn(messaging);
-      when(() => session.devices).thenReturn(devices);
+      when(() => sessionRuntimeMock(session).chat).thenReturn(chat);
+
       when(
-        () => messaging.sendMessage(
+        () => chat.send(
           any(),
           recipientIdentity: any(named: 'recipientIdentity'),
         ),
-      ).thenAnswer((_) async => true);
-      when(() => messaging.sendReaction(any())).thenAnswer((_) async {});
+      ).thenAnswer((_) async => ChatSendOutcome.sent);
+
       when(
         () => devices.turnOn(MediaKind.microphone),
       ).thenAnswer((_) async => const TurnedOn());
@@ -330,9 +300,25 @@ void main() {
         () => devices.turnOn(MediaKind.camera),
       ).thenAnswer((_) async => const TurnedOn());
       when(() => devices.disableCamera()).thenAnswer((_) async {});
-      when(() => devices.isMicrophoneEnabled).thenReturn(false);
-      when(() => devices.isCameraEnabled).thenReturn(false);
     });
+
+    FakeSessionController realChatSession({required bool isKeeper}) {
+      final participants = [
+        testParticipant('keeper-1', name: 'Heather'),
+        testParticipant('lucas', name: 'Lucas'),
+      ];
+      final transport = FakeSessionTransport()
+        ..connectionState = SessionTransportConnectionState.connected
+        ..localIdentity = isKeeper ? 'keeper-1' : 'lucas'
+        ..participants = participants;
+      addTearDown(transport.dispose);
+      return FakeSessionController(
+        fixture: FakeSessionControllerFixture()
+          ..isCurrentUserKeeperValue = isKeeper
+          ..mockState = _createSessionState(participants: participants)
+          ..mockTransport = transport,
+      );
+    }
 
     Future<void> runOnDesktop(AsyncCallback body) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -363,11 +349,12 @@ void main() {
             ..connectionState = SessionTransportConnectionState.connected
             ..participants = participants;
           addTearDown(transport.dispose);
-          final keeper = FakeSessionController()
+          final fixture = FakeSessionControllerFixture()
             ..mockState = _createSessionState(participants: participants)
             ..mockTransport = transport
             ..isCurrentUserKeeperValue = true;
-          void addHistory(int index) => keeper.chat.add(
+          final keeper = FakeSessionController(fixture: fixture);
+          void addHistory(int index) => fixture.chat.add(
             SessionChatMessage(
               id: 'peer-$index',
               message: 'Other message $index',
@@ -381,12 +368,12 @@ void main() {
             addHistory(i);
           }
           if (input == 'mouse') {
-            await keeper.chat.send(
+            await fixture.chat.send(
               'Another Keeper message',
               recipientIdentity: peer.identity,
             );
           }
-          await keeper.chat.send(
+          await fixture.chat.send(
             'Keeper message',
             recipientIdentity: peer.identity,
           );
@@ -533,11 +520,12 @@ void main() {
         ..connectionState = SessionTransportConnectionState.connected
         ..participants = groupParticipants;
       addTearDown(transport.dispose);
-      final keeper = FakeSessionController()
+      final fixture = FakeSessionControllerFixture()
         ..mockState = _createSessionState(participants: groupParticipants)
         ..mockTransport = transport
         ..isCurrentUserKeeperValue = true;
-      await keeper.chat.send(
+      final keeper = FakeSessionController(fixture: fixture);
+      await fixture.chat.send(
         List.filled(85, 'A long message in the session chat.').join('\n'),
       );
       final controller = ScrollController();
@@ -630,9 +618,19 @@ void main() {
               sessionTransportFactoryProvider(
                 options,
               ).overrideWithValue(FakeSessionTransportFactory()),
-              sessionProvider(
-                options.sessionSlug,
-              ).overrideWithValue(AsyncData(_createSessionEvent())),
+              sessionProvider(options.sessionSlug).overrideWithValue(
+                AsyncData(
+                  testSession(
+                    slug: 'session-1',
+                    title: 'session',
+                    spaceSlug: 'space-1',
+                    spaceTitle: 'Space',
+                    keeperSlug: 'keeper-1',
+                    keeperName: 'Heather',
+                    start: DateTime(2024, 1, 1, 10),
+                  ),
+                ),
+              ),
               authControllerProvider.overrideWith(
                 () => FakeAuthController(
                   AuthState.authenticated(
@@ -730,6 +728,16 @@ void main() {
       final localIdentity = isKeeper ? 'keeper-1' : 'lucas';
       final recipient = isKeeper ? 'lucas' : 'keeper-1';
       final recipientName = isKeeper ? 'Lucas' : 'Heather';
+      final roleAuthState = AuthState.authenticated(
+        user: UserSchema(
+          email: '$localIdentity@example.com',
+          slug: Omittable(localIdentity),
+          name: Omittable(role),
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          circleCount: 0,
+          dateCreated: DateTime(2024),
+        ),
+      );
 
       testWidgets(
         '$role defaults to private chat and cannot select empty Everyone history',
@@ -739,16 +747,7 @@ void main() {
             isKeeper: isKeeper,
             messages: const [],
             session: session,
-            authState: AuthState.authenticated(
-              user: UserSchema(
-                email: '$localIdentity@example.com',
-                slug: Omittable(localIdentity),
-                name: Omittable(role),
-                profileAvatarType: ProfileAvatarTypeEnum.td,
-                circleCount: 0,
-                dateCreated: DateTime(2024),
-              ),
-            ),
+            authState: roleAuthState,
           );
 
           final container = ProviderScope.containerOf(
@@ -762,10 +761,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('message-input-send')));
           await tester.pump();
           verify(
-            () => messaging.sendMessage(
-              'Private hello',
-              recipientIdentity: recipient,
-            ),
+            () => chat.send('Private hello', recipientIdentity: recipient),
           ).called(1);
 
           await tester.tap(find.text(recipientName).first);
@@ -786,6 +782,7 @@ void main() {
       testWidgets('$role can select unread Everyone history with two people', (
         tester,
       ) async {
+        final chatSession = realChatSession(isKeeper: isKeeper);
         await pumpChatSheet(
           tester,
           isKeeper: isKeeper,
@@ -797,17 +794,8 @@ void main() {
               timestamp: 1,
             ),
           ],
-          session: session,
-          authState: AuthState.authenticated(
-            user: UserSchema(
-              email: '$localIdentity@example.com',
-              slug: Omittable(localIdentity),
-              name: Omittable(role),
-              profileAvatarType: ProfileAvatarTypeEnum.td,
-              circleCount: 0,
-              dateCreated: DateTime(2024),
-            ),
-          ),
+          session: chatSession,
+          authState: roleAuthState,
         );
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SessionChatPanel)),
@@ -900,10 +888,7 @@ void main() {
             await tester.tap(find.byKey(const ValueKey('message-input-send')));
             await tester.pump();
             verify(
-              () => messaging.sendMessage(
-                'Hello everyone',
-                recipientIdentity: null,
-              ),
+              () => chat.send('Hello everyone', recipientIdentity: null),
             ).called(1);
           }
           await tester.pumpWidget(const SizedBox.shrink());
@@ -1215,7 +1200,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('message-input-send')));
       await tester.pump();
       verify(
-        () => messaging.sendMessage('Above keyboard', recipientIdentity: null),
+        () => chat.send('Above keyboard', recipientIdentity: null),
       ).called(1);
       check(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -1380,10 +1365,7 @@ void main() {
         await tester.pump();
 
         verify(
-          () => messaging.sendMessage(
-            'I need help',
-            recipientIdentity: 'keeper-1',
-          ),
+          () => chat.send('I need help', recipientIdentity: 'keeper-1'),
         ).called(1);
 
         await tester.tap(find.text('View Everyone messages'));
@@ -1594,7 +1576,7 @@ void main() {
       await tester.pump();
 
       verify(
-        () => messaging.sendMessage(
+        () => chat.send(
           'Hello chat',
           recipientIdentity: any(named: 'recipientIdentity'),
         ),
@@ -1654,11 +1636,11 @@ void main() {
       tester,
     ) async {
       when(
-        () => messaging.sendMessage(
+        () => chat.send(
           any(),
           recipientIdentity: any(named: 'recipientIdentity'),
         ),
-      ).thenAnswer((_) async => false);
+      ).thenAnswer((_) async => ChatSendOutcome.failed);
 
       await pumpChatSheet(
         tester,
@@ -1718,7 +1700,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('message-input-send')));
       await tester.pump();
       verify(
-        () => messaging.sendMessage('Hello Lucas', recipientIdentity: 'lucas'),
+        () => chat.send('Hello Lucas', recipientIdentity: 'lucas'),
       ).called(1);
 
       // Re-open on the Lucas thread and confirm selection moved.
@@ -1775,7 +1757,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('message-input-send')));
       await tester.pump();
       verify(
-        () => messaging.sendMessage(
+        () => chat.send(
           'At the end of the list',
           recipientIdentity: 'participant-49',
         ),
@@ -1855,7 +1837,7 @@ void main() {
         await tester.pump();
 
         verifyNever(() => devices.turnOn(MediaKind.microphone));
-        verifyNever(() => messaging.sendReaction(any()));
+        verifyNever(() => chat.send(any()));
       });
     });
 

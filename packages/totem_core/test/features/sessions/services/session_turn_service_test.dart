@@ -640,6 +640,61 @@ void main() {
   }
 
   test(
+    'distinct command failures survive unrelated success and clear on their own retry',
+    () async {
+      final gate = SessionCommandGate(
+        () =>
+            () => true,
+      );
+      addTearDown(gate.dispose);
+      final firstStarted = Completer<void>();
+      final firstResult = Completer<void>();
+
+      final first = gate.run<void>((_) {
+        firstStarted.complete();
+        return firstResult.future;
+      }, key: 'first');
+      final firstRejected = check(first).throws<StateError>();
+      await firstStarted.future;
+
+      await gate.run<void>((_) async {}, key: 'second');
+      check(gate.lastFailure).isNull();
+
+      final failure = StateError('first failed');
+      firstResult.completeError(failure);
+      await firstRejected;
+      check(gate.lastFailure?.error).identicalTo(failure);
+
+      await gate.run<void>((_) async {}, key: 'first');
+      check(gate.lastFailure).isNull();
+    },
+  );
+
+  test(
+    'a disposed gate ignores failures from late command completion',
+    () async {
+      final gate = SessionCommandGate(
+        () =>
+            () => true,
+      );
+      final started = Completer<void>();
+      final result = Completer<void>();
+      final command = gate.run<void>((_) {
+        started.complete();
+        return result.future;
+      }, key: 'first');
+      final rejected = check(command).throws<StateError>();
+      await started.future;
+
+      gate.dispose();
+      result.completeError(StateError('late failure'));
+      await rejected;
+
+      check(gate.lastFailure).isNull();
+    },
+  );
+
+  test(
     'acceptance rejection never starts capture or changes the next speaker',
     () async {
       final h = _Harness(accepting: true);

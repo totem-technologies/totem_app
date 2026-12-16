@@ -24,15 +24,21 @@ final class SessionAdmissionSettingsProvider
         dependencies: <ProviderOrFamily>[
           sessionScopeProvider,
           currentSessionProvider,
+          currentSessionRuntimeProvider,
         ],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           SessionAdmissionSettingsProvider.$allTransitiveDependencies0,
           SessionAdmissionSettingsProvider.$allTransitiveDependencies1,
-        ],
+          SessionAdmissionSettingsProvider.$allTransitiveDependencies2,
+          SessionAdmissionSettingsProvider.$allTransitiveDependencies3,
+        },
       );
 
   static final $allTransitiveDependencies0 = sessionScopeProvider;
   static final $allTransitiveDependencies1 = currentSessionProvider;
+  static final $allTransitiveDependencies2 = currentSessionRuntimeProvider;
+  static final $allTransitiveDependencies3 =
+      CurrentSessionRuntimeProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$sessionAdmissionSettingsHash();
@@ -51,7 +57,7 @@ final class SessionAdmissionSettingsProvider
 }
 
 String _$sessionAdmissionSettingsHash() =>
-    r'e7460db9f2325c05634ee6dd31d313c9ba39e122';
+    r'47898071cc8e01510bdc885880199a99e6ca4219';
 
 abstract class _$SessionAdmissionSettings extends $Notifier<bool> {
   bool build();

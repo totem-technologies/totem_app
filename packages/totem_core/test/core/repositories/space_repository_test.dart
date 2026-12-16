@@ -94,7 +94,7 @@ void main() {
     );
 
     test(
-      'subscribes and unsubscribes through the public repository providers',
+      'runs each subscription mutation and confirms with the server response',
       () async {
         final client = RecordingClient(
           onRequest: (request) => ApiResponse(
@@ -107,25 +107,80 @@ void main() {
         addTearDown(container.dispose);
 
         check(
-          await container.read(subscribeToSpaceProvider('wellbeing').future),
+          await container
+              .read(spaceRepositoryProvider.notifier)
+              .subscribe('wellbeing'),
         ).isTrue();
         check(
-          await container.read(
-            unsubscribeFromSpaceProvider('wellbeing').future,
-          ),
+          await container
+              .read(spaceRepositoryProvider.notifier)
+              .subscribe('wellbeing'),
         ).isTrue();
-        check(client.requests).length.equals(2);
+        check(
+          await container
+              .read(spaceRepositoryProvider.notifier)
+              .unsubscribe('wellbeing'),
+        ).isTrue();
+        check(client.requests).length.equals(3);
         check(client.requests[0].method).equals('POST');
-        check(client.requests[1].method).equals('DELETE');
+        check(client.requests[1].method).equals('POST');
+        check(client.requests[2].method).equals('DELETE');
         check(
           client.requests[0].path,
         ).equals('/api/mobile/protected/spaces/subscribe/wellbeing');
         check(
           client.requests[1].path,
         ).equals('/api/mobile/protected/spaces/subscribe/wellbeing');
+        check(
+          client.requests[2].path,
+        ).equals('/api/mobile/protected/spaces/subscribe/wellbeing');
       },
     );
   });
+
+  test(
+    'returns false when the server declines a subscription mutation',
+    () async {
+      final client = RecordingClient(
+        onRequest: (_) => ApiResponse(statusCode: 200, body: 'false'),
+      );
+      final container = _container(client: client, cache: _FakeCache());
+      addTearDown(container.dispose);
+      final repository = container.read(spaceRepositoryProvider.notifier);
+
+      check(await repository.subscribe('wellbeing')).isFalse();
+      check(await repository.unsubscribe('wellbeing')).isFalse();
+      check(client.requests).length.equals(2);
+    },
+  );
+
+  test(
+    'propagates RSVP failures without retrying or confirming state',
+    () async {
+      final client = RecordingClient(
+        onRequest: (_) => ApiResponse(statusCode: 500, body: 'unavailable'),
+      );
+      final container = _container(client: client, cache: _FakeCache());
+      addTearDown(container.dispose);
+      final repository = container.read(spaceRepositoryProvider.notifier);
+
+      for (final operation in [
+        () => repository.confirmRsvp('session'),
+        () => repository.cancelRsvp('session'),
+        () => repository.forceConfirmRsvp('session', const ['conflicting']),
+      ]) {
+        var failed = false;
+        try {
+          await operation();
+        } catch (_) {
+          failed = true;
+        }
+        check(failed).isTrue();
+      }
+
+      check(client.requests).length.equals(3);
+    },
+  );
 
   test(
     'converts an RSVP conflict response into the app-owned exception',
@@ -146,7 +201,9 @@ void main() {
 
       RsvpConflictException? caught;
       try {
-        await container.read(rsvpConfirmProvider('new').future);
+        await container
+            .read(spaceRepositoryProvider.notifier)
+            .confirmRsvp('new');
       } on RsvpConflictException catch (error) {
         caught = error;
       }

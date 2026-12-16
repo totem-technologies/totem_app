@@ -9,6 +9,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_cues_provider.dart';
@@ -63,14 +64,17 @@ class _SpeakingTurnState extends ConsumerState<SpeakingTurnScreen> {
 
     if (shouldPass) {
       if (session == null || !mounted) return false;
+      final keeper = ref.read(
+        sessionKeeperControllerProvider(session).notifier,
+      );
       final cues = ref.read(sessionCuesServiceProvider);
       final feedback = ref.read(sessionActionFeedbackProvider.notifier);
       final turnBefore = feedback.turnSnapshot();
       try {
         if (clearPrompt) {
-          await session.keeper.setPrompt(clearPrompt: true);
+          await keeper.setPrompt(clearPrompt: true);
         }
-        await session.keeper.passTotem(
+        await keeper.passTotem(
           customPrompt: customPrompt,
           sessionPromptId: sessionPromptId,
         );
@@ -82,9 +86,12 @@ class _SpeakingTurnState extends ConsumerState<SpeakingTurnScreen> {
           error,
           turnBefore,
           action: SessionAction.passTotem,
-          localIdentity: session.transport?.localIdentity,
+          localIdentity: ref
+              .read(sessionRuntimeProvider(session))
+              .transport
+              ?.localIdentity,
         )) {
-          await session.keeper.silenceIfNoLongerSpeaking();
+          await keeper.silenceIfNoLongerSpeaking();
           cues.pulseActionCompletion();
           return true;
         }

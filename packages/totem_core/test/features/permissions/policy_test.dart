@@ -84,45 +84,68 @@ void main() {
   });
 
   group('recoveryFor', () {
-    test('granted with no problem needs nothing', () {
+    test('maps permission state to the appropriate recovery action', () {
       check(
         recoveryFor(MediaPermission.granted, null, ios),
       ).equals(RecoveryAction.none);
-    });
-
-    test('X11/A1: unknown and denied can be asked again', () {
       for (final platform in [ios, android, chrome]) {
-        check(
-          recoveryFor(MediaPermission.unknown, null, platform),
-        ).equals(RecoveryAction.request);
-        check(
-          recoveryFor(MediaPermission.denied, null, platform),
-        ).equals(RecoveryAction.request);
+        for (final permission in [
+          MediaPermission.unknown,
+          MediaPermission.denied,
+        ]) {
+          check(
+            recoveryFor(permission, null, platform),
+          ).equals(RecoveryAction.request);
+        }
       }
-    });
-
-    test('I2/A2: blocked on native opens app Settings', () {
-      check(
-        recoveryFor(MediaPermission.blocked, null, ios),
-      ).equals(RecoveryAction.openAppSettings);
-      check(
-        recoveryFor(MediaPermission.blocked, null, android),
-      ).equals(RecoveryAction.openAppSettings);
-    });
-
-    test('W3/WF2: blocked on web shows browser site settings', () {
+      for (final platform in [ios, android]) {
+        check(
+          recoveryFor(MediaPermission.blocked, null, platform),
+        ).equals(RecoveryAction.openAppSettings);
+      }
       check(
         recoveryFor(MediaPermission.blocked, null, chrome),
       ).equals(RecoveryAction.showBrowserSiteSettings);
-    });
-
-    test('WC3/WF4: blocked by the OS shows system privacy settings', () {
       check(
         recoveryFor(MediaPermission.blockedBySystem, null, chrome),
       ).equals(RecoveryAction.showSystemPrivacySettings);
+      check(
+        recoveryFor(MediaPermission.restricted, null, ios),
+      ).equals(RecoveryAction.explainRestricted);
+      check(
+        recoveryFor(MediaPermission.unsupported, null, chrome),
+      ).equals(RecoveryAction.explainUnsupported);
+      const inApp = WebPlatform(
+        browser: WebBrowser.other,
+        os: HostOs.ios,
+        inAppBrowser: true,
+      );
+      check(
+        recoveryFor(MediaPermission.unsupported, null, inApp),
+      ).equals(RecoveryAction.openInBrowser);
     });
 
-    test('browser and OS settings steps are only offered on web', () {
+    test(
+      'device problems retry unless a permission refusal takes precedence',
+      () {
+        for (final problem in DeviceProblem.values) {
+          check(
+            recoveryFor(MediaPermission.granted, problem, chrome),
+          ).equals(RecoveryAction.retry);
+        }
+        check(
+          recoveryFor(MediaPermission.unknown, DeviceProblem.inUse, chrome),
+        ).equals(RecoveryAction.retry);
+        check(
+          recoveryFor(MediaPermission.blocked, DeviceProblem.lost, chrome),
+        ).equals(RecoveryAction.showBrowserSiteSettings);
+        check(
+          recoveryFor(MediaPermission.denied, DeviceProblem.lost, android),
+        ).equals(RecoveryAction.request);
+      },
+    );
+
+    test('browser and OS settings actions are never offered on native', () {
       for (final permission in MediaPermission.values) {
         for (final problem in [null, ...DeviceProblem.values]) {
           for (final platform in [ios, android, const OtherPlatform()]) {
@@ -135,52 +158,6 @@ void main() {
           }
         }
       }
-    });
-
-    test('I3: restricted is explained, not fixable here', () {
-      check(
-        recoveryFor(MediaPermission.restricted, null, ios),
-      ).equals(RecoveryAction.explainRestricted);
-    });
-
-    test('X9/X10: a device problem with the permission fine is retried', () {
-      for (final problem in DeviceProblem.values) {
-        check(
-          recoveryFor(MediaPermission.granted, problem, chrome),
-        ).equals(RecoveryAction.retry);
-      }
-    });
-
-    test('a device problem beats an unknown permission on web', () {
-      check(
-        recoveryFor(MediaPermission.unknown, DeviceProblem.inUse, chrome),
-      ).equals(RecoveryAction.retry);
-    });
-
-    test('X13: a refusal beats a device problem', () {
-      check(
-        recoveryFor(MediaPermission.blocked, DeviceProblem.lost, chrome),
-      ).equals(RecoveryAction.showBrowserSiteSettings);
-      check(
-        recoveryFor(MediaPermission.denied, DeviceProblem.lost, android),
-      ).equals(RecoveryAction.request);
-    });
-
-    test('WS5: unsupported in an in-app browser suggests a real browser', () {
-      const inApp = WebPlatform(
-        browser: WebBrowser.other,
-        os: HostOs.ios,
-        inAppBrowser: true,
-      );
-      check(
-        recoveryFor(MediaPermission.unsupported, null, inApp),
-      ).equals(RecoveryAction.openInBrowser);
-    });
-
-    test('W1: unsupported elsewhere is explained', () {
-      check(
-        recoveryFor(MediaPermission.unsupported, null, chrome),
-      ).equals(RecoveryAction.explainUnsupported);
     });
   });
 

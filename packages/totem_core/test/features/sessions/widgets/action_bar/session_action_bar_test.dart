@@ -1,6 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart'
@@ -16,20 +17,25 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../../permissions/fake_media_permission_adapter.dart';
-import '../../controllers/core/session_controller_mock.dart';
-import '../../controllers/features/session_device_controller_mock.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
+import '../../session_test_fixtures.dart';
+import '../../session_test_mocks.dart';
+
+SessionChatService? _testChat;
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
   List<SessionChatMessage> build() => const [];
 
   void receive(SessionChatMessage message) {
+    _testChat?.markUnread(message.threadTargetFor(null), message: message);
     state = [...state, message];
   }
 }
@@ -62,46 +68,6 @@ SessionRoomState _createSessionState() {
         roundNumber: 1,
       ),
     ),
-  );
-}
-
-SessionDetailSchema _createSessionEvent() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 1, 1, 10),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
   );
 }
 
@@ -155,15 +121,26 @@ void main() {
     late FakeRoom room;
     late MockLocalParticipant participant;
     late MockSessionDeviceController deviceController;
+    late SessionChatService chat;
 
     setUp(() {
+      chat = SessionChatService(
+        sessionSlug: 'test-session',
+        transport: () => null,
+        keeperIdentity: () => 'keeper-1',
+        isKeeper: () => false,
+        isChatOpen: () => true,
+      );
+      _testChat = chat;
+      addTearDown(chat.dispose);
       session = MockSessionController();
       deviceController = MockSessionDeviceController();
       participant = MockLocalParticipant();
       room = FakeRoom(participant);
 
-      when(() => session.room).thenReturn(room);
-      when(() => session.devices).thenReturn(deviceController);
+      when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
+      when(() => sessionRuntimeMock(session).chat).thenReturn(chat);
+
       when(() => session.state).thenReturn(_createSessionState());
       when(() => session.options).thenReturn(
         const SessionOptions(
@@ -175,8 +152,6 @@ void main() {
           cameraOptions: SessionController.defaultCameraCaptureOptions,
         ),
       );
-      when(() => deviceController.isCameraEnabled).thenReturn(false);
-      when(() => deviceController.selectedCameraDeviceId).thenReturn(null);
       when(
         () => deviceController.turnOn(MediaKind.camera),
       ).thenAnswer((_) async => const TurnedOn());
@@ -194,7 +169,9 @@ void main() {
       when(() => participant.isCameraEnabled()).thenReturn(false);
 
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
-      when(() => session.session).thenReturn(_createSessionEvent());
+      when(
+        () => sessionRuntimeMock(session).session,
+      ).thenReturn(testSession(start: DateTime(2024, 1, 1, 10)));
     });
 
     Future<void> pumpSessionActionBar(
@@ -204,6 +181,7 @@ void main() {
       FakeMediaPermissionAdapter? adapter,
       bool hasSession = true,
       bool hasIdentity = true,
+      bool includeChatPanel = false,
     }) async {
       final authState = isStaff
           ? AuthState.authenticated(
@@ -218,7 +196,21 @@ void main() {
           : AuthState.unauthenticated();
       await pumpWidget(
         tester,
-        child: const SessionActionBar(),
+        child: includeChatPanel
+            ? SizedBox(
+                height: 500,
+                child: Consumer(
+                  builder: (context, ref, child) => Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (ref.watch(sessionChatSelectedProvider))
+                        const Expanded(child: SessionChatPanel(embedded: true)),
+                      const SessionActionBar(),
+                    ],
+                  ),
+                ),
+              )
+            : const SessionActionBar(),
         overrides: [
           authControllerProvider.overrideWith(
             () => FakeAuthController(authState),
@@ -226,6 +218,7 @@ void main() {
           currentSessionProvider.overrideWith(
             (ref) => hasSession ? session : null,
           ),
+
           localParticipantIdentityProvider.overrideWith(
             (ref) => hasIdentity ? 'user-2' : null,
           ),
@@ -284,7 +277,7 @@ void main() {
     autoSizeTest(
       'confirms before unmuting when another participant has the Totem',
       (tester) async {
-        session.mockLocalMedia
+        mockSessionLocalMedia(session)
           ..hasMicrophoneTrack = true
           ..isMicrophoneEnabled = true;
         await pumpSessionActionBar(tester, screen: RoomScreen.listening);
@@ -299,14 +292,16 @@ void main() {
         await tester.tap(find.text('Stay Muted'));
         await tester.pumpAndSettle();
         // Muted by the first tap, and never unmuted.
-        check(session.mockLocalMedia.microphoneCommands).deepEquals([false]);
+        check(
+          mockSessionLocalMedia(session).microphoneCommands,
+        ).deepEquals([false]);
       },
     );
 
     autoSizeTest('the microphone asks for access, then unmutes', (
       tester,
     ) async {
-      session.mockLocalMedia.hasMicrophoneTrack = true;
+      mockSessionLocalMedia(session).hasMicrophoneTrack = true;
       final adapter = FakeMediaPermissionAdapter(
         microphone: MediaPermission.unknown,
         requestResults: {MediaKind.microphone: MediaPermission.granted},
@@ -321,13 +316,15 @@ void main() {
       await tapMicrophone(tester);
 
       check(adapter.requested).deepEquals([MediaKind.microphone]);
-      check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+      check(
+        mockSessionLocalMedia(session).microphoneCommands,
+      ).deepEquals([true]);
     });
 
     autoSizeTest('a blocked microphone offers recovery without unmuting', (
       tester,
     ) async {
-      session.mockLocalMedia.hasMicrophoneTrack = true;
+      mockSessionLocalMedia(session).hasMicrophoneTrack = true;
       final adapter = FakeMediaPermissionAdapter(
         microphone: MediaPermission.blocked,
       );
@@ -340,14 +337,14 @@ void main() {
 
       await tapMicrophone(tester);
 
-      check(session.mockLocalMedia.microphoneCommands).isEmpty();
+      check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
       check(adapter.settingsOpened).equals(1);
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
       check(find.text('Close').evaluate()).isEmpty();
-      check(session.mockLocalMedia.microphoneCommands).isEmpty();
+      check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
     });
 
     autoSizeTest(
@@ -414,7 +411,11 @@ void main() {
     autoSizeTest('unread chat notifications and Chat select the shared panel', (
       tester,
     ) async {
-      await pumpSessionActionBar(tester, screen: RoomScreen.listening);
+      await pumpSessionActionBar(
+        tester,
+        screen: RoomScreen.listening,
+        includeChatPanel: true,
+      );
       final context = tester.element(find.byType(SessionActionBar));
       final container = ProviderScope.containerOf(context, listen: false);
       check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
@@ -433,6 +434,7 @@ void main() {
               ),
             );
         await tester.pump();
+        await tester.pumpAndSettle();
         check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
         await tester.pump(const Duration(milliseconds: 600));
         await tester.tap(
@@ -443,12 +445,15 @@ void main() {
           container.read(sessionPresentationProvider).panel,
         ).equals(SessionPanel.chat);
         check(container.read(sessionChatThreadTargetProvider)).isNull();
-        check(find.text(message).evaluate()).isEmpty();
-        // Only the room-owned panel marks its visible thread read.
-        container
-            .read(sessionChatUnreadThreadsProvider.notifier)
-            .markRead(null);
-        await tester.pump();
+        check(
+          tester.widgetList(
+            find.descendant(
+              of: find.byType(SessionChatPanel),
+              matching: find.text(message),
+            ),
+          ),
+        ).length.equals(1);
+        check(find.text('New message from Keeper').evaluate()).isEmpty();
         check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
         await tester.tap(find.bySemanticsLabel('Chat'));
         await tester.pump();

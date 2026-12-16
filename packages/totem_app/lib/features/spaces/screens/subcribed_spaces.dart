@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/router.dart';
@@ -162,11 +163,15 @@ class _SubscribedSpaceTileState extends ConsumerState<_SubscribedSpaceTile> {
                 });
 
                 try {
-                  await ref.read(
-                    unsubscribeFromSpaceProvider(
-                      widget.space.slug.value!,
-                    ).future,
-                  );
+                  final success = await ref
+                      .read(spaceRepositoryProvider.notifier)
+                      .unsubscribe(widget.space.slug.value!);
+                  if (!success && context.mounted) {
+                    await ErrorHandler.handleApiError(
+                      context,
+                      AppDataException('Could not confirm unsubscription'),
+                    );
+                  }
                 } catch (error) {
                   // This is handled internally
                   // ignore: use_build_context_synchronously

@@ -14,59 +14,65 @@ class SessionCommandBackend
     int version, {
     String? customPrompt,
     int? sessionPromptId,
-  }) => ref.read(
-    passTotemProvider(
-      slug,
-      version,
-      roundMessage: customPrompt,
-      sessionPromptId: sessionPromptId,
-    ).future,
-  );
+  }) => ref
+      .read(sessionRepositoryProvider)
+      .passTotem(
+        slug,
+        version,
+        roundMessage: customPrompt,
+        sessionPromptId: sessionPromptId,
+      );
   @override
   Future<RoomState> accept(int version) =>
-      ref.read(acceptTotemProvider(slug, version).future);
+      ref.read(sessionRepositoryProvider).acceptTotem(slug, version);
   @override
-  Future<RoomState> reorder(int version, List<String> order) =>
-      ref.read(reorderParticipantsProvider(slug, order, version).future);
+  Future<RoomState> reorder(int version, List<String> order) => ref
+      .read(sessionRepositoryProvider)
+      .reorderParticipants(slug, order, version);
   @override
   Future<RoomState> forcePass(int version) =>
-      ref.read(forcePassTotemProvider(slug, version).future);
+      ref.read(sessionRepositoryProvider).forcePassTotem(slug, version);
   @override
-  Future<RoomState> start(int version, {String? prompt}) =>
-      ref.read(startSessionProvider(slug, version, prompt: prompt).future);
+  Future<RoomState> start(int version, {String? prompt}) => ref
+      .read(sessionRepositoryProvider)
+      .startSession(slug, version, prompt: prompt);
   @override
   Future<RoomState> end(int version) =>
-      ref.read(endSessionProvider(slug, version).future);
+      ref.read(sessionRepositoryProvider).endSession(slug, version);
   @override
   Future<RoomState> setPrompt(
     int version, {
     String? customPrompt,
     int? sessionPromptId,
     bool clearPrompt = false,
-  }) => ref.read(
-    setSessionPromptProvider(
-      slug,
-      version,
-      customPrompt: customPrompt,
-      sessionPromptId: sessionPromptId,
-      clearPrompt: clearPrompt,
-    ).future,
-  );
+  }) => ref
+      .read(sessionRepositoryProvider)
+      .setSessionPrompt(
+        slug,
+        version,
+        customPrompt: customPrompt,
+        sessionPromptId: sessionPromptId,
+        clearPrompt: clearPrompt,
+      );
   @override
   Future<void> remove(String identity) =>
-      ref.read(removeParticipantProvider(slug, identity).future);
+      ref.read(sessionRepositoryProvider).removeParticipant(slug, identity);
   @override
-  Future<RoomState> ban(int version, String identity) =>
-      ref.read(banParticipantProvider(slug, identity, version).future);
+  Future<RoomState> ban(int version, String identity) => ref
+      .read(sessionRepositoryProvider)
+      .banParticipant(slug, identity, version);
   @override
-  Future<RoomState> unban(int version, String identity) =>
-      ref.read(unbanParticipantProvider(slug, identity, version).future);
+  Future<RoomState> unban(int version, String identity) => ref
+      .read(sessionRepositoryProvider)
+      .unbanParticipant(slug, identity, version);
   @override
   Future<void> mute(String identity) =>
-      ref.read(muteParticipantProvider(slug, identity).future);
+      ref.read(sessionRepositoryProvider).muteParticipant(slug, identity);
   @override
-  Future<void> disableCamera(String identity) =>
-      ref.read(disableParticipantCameraProvider(slug, identity).future);
+  Future<void> disableCamera(String identity) => ref
+      .read(sessionRepositoryProvider)
+      .disableParticipantCamera(slug, identity);
   @override
-  Future<void> muteEveryone() => ref.read(muteEveryoneProvider(slug).future);
+  Future<void> muteEveryone() =>
+      ref.read(sessionRepositoryProvider).muteEveryone(slug);
 }

@@ -12,30 +12,8 @@ import 'package:totem_core/features/sessions/controllers/core/session_state.dart
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 import '../../../setup.dart';
-import '../controllers/core/session_controller_mock.dart';
+
 import '../session_test_mocks.dart';
-
-class _FakePreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-  bool writesSucceed = true;
-
-  @override
-  String? getString(String key) => values[key];
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    if (!writesSucceed) return false;
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    if (!writesSucceed) return false;
-    values.remove(key);
-    return true;
-  }
-}
 
 Override _profiles() => userProfileProvider.overrideWith(
   (ref, slug) => Future.syncValue(
@@ -100,7 +78,7 @@ void main() {
     }
 
     testWidgets('lists declined participants and closes', (tester) async {
-      final preferences = _FakePreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final state = MockSessionRoomState();
       when(() => state.roomState).thenReturn(
         const RoomState(
@@ -154,7 +132,7 @@ void main() {
   testWidgets('allows a declined participant without joining them', (
     tester,
   ) async {
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = ProviderContainer(
       overrides: [
         sessionAdmissionPreferencesProvider.overrideWith(
@@ -214,7 +192,7 @@ void main() {
   testWidgets('keeps a participant visible and allows retry after failure', (
     tester,
   ) async {
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = ProviderContainer(
       overrides: [
         sessionAdmissionPreferencesProvider.overrideWith(

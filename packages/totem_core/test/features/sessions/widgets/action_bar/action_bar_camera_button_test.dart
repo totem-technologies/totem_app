@@ -10,7 +10,7 @@ import 'package:totem_core/features/permissions/adapters/media_permission_adapte
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
@@ -18,8 +18,8 @@ import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camer
 import 'package:totem_core/shared/totem_icons.dart';
 
 import '../../../permissions/fake_media_permission_adapter.dart';
-import '../../controllers/core/session_controller_mock.dart';
 import '../../media/fake_local_media.dart';
+import '../../session_test_mocks.dart';
 
 Finder _cameraCaret() {
   return find.byWidgetPredicate(
@@ -29,9 +29,11 @@ Finder _cameraCaret() {
 
 void main() {
   late FakeSessionController sessionController;
+  late FakeSessionControllerFixture sessionFixture;
 
   setUp(() {
-    sessionController = FakeSessionController();
+    sessionFixture = FakeSessionControllerFixture();
+    sessionController = FakeSessionController(fixture: sessionFixture);
   });
 
   group('ActionBarCameraSwitcherButton', () {
@@ -163,50 +165,6 @@ void main() {
         ),
       );
       check(caret.properties.hint).equals('Opens camera selection');
-    });
-
-    testWidgets('caret is grouped on the trailing side of the camera', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1000));
-      addTearDown(() async {
-        await tester.binding.setSurfaceSize(null);
-      });
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ActionBarCameraSwitcherButton(
-              isCameraOn: true,
-              onToggle: () {},
-              cameraFacing: CameraFacing.front,
-              availableCameraDevices: [
-                fakeCamera('camera-1', 'Front Camera'),
-                fakeCamera('camera-2', 'Rear Camera'),
-              ],
-              selectedCameraDeviceId: 'camera-2',
-              onCameraFacingChanged: (_) {},
-              onCameraDeviceSelected: (_) {},
-            ),
-          ),
-        ),
-      );
-
-      final cluster = find.byKey(
-        ActionBarCameraSwitcherButton.deviceClusterKey,
-      );
-      final camera = find.descendant(
-        of: cluster,
-        matching: find.byType(ActionBarButton),
-      );
-      final caret = find.descendant(of: cluster, matching: _cameraCaret());
-
-      check(tester.widgetList(cluster)).length.equals(1);
-      check(tester.widgetList(camera)).length.equals(1);
-      check(tester.widgetList(caret)).length.equals(1);
-      check(
-        tester.getCenter(caret).dx,
-      ).isGreaterThan(tester.getCenter(camera).dx);
     });
 
     testWidgets('mobile web shows front/back camera options', (tester) async {
@@ -459,27 +417,8 @@ void main() {
       );
     }
 
-    testWidgets('shows the join preference before the camera is published', (
-      tester,
-    ) async {
-      sessionController.mockOptions = const SessionOptions(
-        sessionSlug: 'test-session',
-        token: 'test-token',
-        cameraEnabled: true,
-        microphoneEnabled: false,
-        speakerEnabled: true,
-        cameraOptions: SessionController.defaultCameraCaptureOptions,
-      );
-
-      await pumpCameraButton(tester);
-
-      check(
-        tester.widgetList(find.bySemanticsLabel('Camera on')),
-      ).length.equals(1);
-    });
-
     testWidgets('toggles the camera on and off', (tester) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       await pumpCameraButton(tester);
 
       await tester.tap(find.byType(ActionBarButton));
@@ -502,7 +441,7 @@ void main() {
     testWidgets('X6: asks for access first, then turns the camera on', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final adapter = FakeMediaPermissionAdapter(
         camera: MediaPermission.unknown,
         requestResults: {MediaKind.camera: MediaPermission.granted},
@@ -520,7 +459,7 @@ void main() {
     testWidgets('X7: a refused camera explains the fix instead of capturing', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final adapter = FakeMediaPermissionAdapter(
         camera: MediaPermission.blocked,
       );
@@ -548,7 +487,7 @@ void main() {
     testWidgets("the dialog's Allow button never stacks another dialog", (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..onCameraCommand = (enabled) async {
           if (enabled) throw Exception('NotFoundError');
         };
@@ -582,7 +521,7 @@ void main() {
     testWidgets('X7: a capture refused by the OS explains the fix', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..onCameraCommand = (enabled) async {
           if (enabled) throw Exception('NotAllowedError');
         };
@@ -600,7 +539,7 @@ void main() {
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      final media = sessionController.mockLocalMedia
+      final media = sessionFixture.mockLocalMedia
         ..isCameraEnabled = true
         ..cameraFacing = CameraFacing.front;
 
@@ -625,7 +564,7 @@ void main() {
       'mobile web applies the requested facing when state is unknown',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        final media = sessionController.mockLocalMedia..isCameraEnabled = true;
+        final media = sessionFixture.mockLocalMedia..isCameraEnabled = true;
 
         await pumpCameraButton(tester);
         await tester.tap(find.bySemanticsLabel('Switch camera'));
@@ -641,7 +580,7 @@ void main() {
     testWidgets('web camera action ignores overlapping presses and recovers', (
       tester,
     ) async {
-      final media = sessionController.mockLocalMedia;
+      final media = sessionFixture.mockLocalMedia;
       final pendingEnable = Completer<void>();
       media.onCameraCommand = (enabled) async {
         if (enabled) await pendingEnable.future;

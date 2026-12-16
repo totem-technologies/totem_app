@@ -38,6 +38,42 @@ Widget _host({
 );
 
 void main() {
+  testWidgets('portrait queue stays compact and can admit the last guest', (
+    tester,
+  ) async {
+    const count = 8;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final requests = _requests(count);
+    String? admitted;
+    await tester.pumpWidget(
+      _host(
+        requests: requests,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: KeeperAdmissionPanel(
+            requests: requests,
+            onDecision: (request, approve) async {
+              if (approve) admitted = request.id;
+            },
+            onAdmitAll: () {},
+            onClose: () {},
+            busy: false,
+          ),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.text('Admit').last);
+    await tester.tap(find.text('Admit').last);
+    check(admitted).equals(requests.last.id);
+    check(tester.takeException()).isNull();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   for (final count in [1, 8]) {
     testWidgets(
       'phone sheet at large text stacks actions under guest $count and admits',

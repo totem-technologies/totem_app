@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show ValueGetter;
 import 'package:flutter/services.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/repositories/auth_repository.dart';
@@ -68,7 +69,7 @@ typedef MessagingErrorReporter =
       String incidentKey,
     );
 
-@Riverpod(keepAlive: true)
+@riverpod
 FirebaseMessagingService firebaseMessagingService(Ref ref) {
   final service = FirebaseMessagingService(
     authRepository: ref.read(authRepositoryProvider),
@@ -114,7 +115,7 @@ class FirebaseMessagingService implements NotificationPermissions {
   int _sessionGeneration = 0;
   bool _endingSession = false;
   bool _disposed = false;
-  bool Function()? _isAuthenticated;
+  ValueGetter<bool>? _isAuthenticated;
 
   void _handleFidError(
     Object error, {
@@ -181,7 +182,7 @@ class FirebaseMessagingService implements NotificationPermissions {
     }
   }
 
-  void start({required bool Function() isAuthenticated}) {
+  void start({required ValueGetter<bool> isAuthenticated}) {
     if (_disposed) return;
     _isAuthenticated = isAuthenticated;
     _connectivitySubscription ??= connectivity?.onConnectivityChanged.listen((

@@ -21,6 +21,21 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
   final _notificationController = NotificationController();
   NotificationRequest? _notification;
   SessionChatMessage? _announcedMessage;
+  List<SessionChatMessage> _pendingMessages = const [];
+
+  void _dismissNotification(
+    NotificationRequest? notification, {
+    bool immediately = false,
+  }) {
+    if (notification == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (immediately) {
+        notification.dismissImmediately();
+      } else {
+        notification.dismissActive();
+      }
+    });
+  }
 
   String _notificationTitle(SessionChatMessage message) {
     final participant = message.participant;
@@ -56,10 +71,11 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
 
   void _toggleChat({required bool fromUnread, String? thread}) {
     if (!mounted) return;
-    _notification?.dismissActive();
+    _pendingMessages = const [];
+    _dismissNotification(_notification);
 
     if (fromUnread) {
-      ref.read(sessionChatThreadTargetProvider.notifier).target = thread;
+      ref.read(sessionChatThreadTargetProvider.notifier).selectThread(thread);
     }
 
     final chat = ref.read(sessionPresentationProvider.notifier);
@@ -78,40 +94,80 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
       sessionChatUnreadThreadsProvider.select((threads) => threads.isNotEmpty),
     );
 
+    ref.listen(sessionScopeProvider, (previous, next) {
+      if (previous == next) return;
+      _pendingMessages = const [];
+      _dismissNotification(_notification, immediately: true);
+      _announcedMessage = null;
+    });
+
     ref.listen(sessionMessagesProvider, (previous, next) {
       if (!mounted) return;
-      final local = _localIdentity();
-      final unread = ref.read(sessionChatUnreadThreadsProvider.notifier);
+      final remaining = next.toSet();
+      if (_pendingMessages.any((message) => !remaining.contains(message))) {
+        _pendingMessages = _pendingMessages
+            .where(remaining.contains)
+            .toList(growable: false);
+      }
       if (previous != null) {
-        final remaining = next.toSet();
         for (final message in previous) {
-          if (remaining.contains(message)) continue;
-          unread.removeMessage(message.threadTargetFor(local), message);
-          if (identical(_announcedMessage, message)) {
-            _notification?.dismissActive();
+          if (!remaining.contains(message) &&
+              identical(_announcedMessage, message)) {
+            final notification = _notification;
+            _notification = null;
             _announcedMessage = null;
+            _pendingMessages = const [];
+            _dismissNotification(notification, immediately: true);
           }
         }
       }
-      if (next.isEmpty) return;
-      final message = next.last;
-      if (message.sender || (previous?.contains(message) ?? false)) return;
-      final thread = message.threadTargetFor(local);
-      // Only the thread on screen is already "read"; anything else still
-      // needs to be announced even while the panel is open.
-      if (isChatOpen && thread == visibleThread) return;
-      _notification?.dismissActive();
-      _announcedMessage = message;
-      _notification = _notificationController.showTimed(
-        context,
-        icon: TotemIcons.chat,
-        title: _notificationTitle(message),
-        message: message.message,
-        onTap: () {
-          _toggleChat(thread: thread, fromUnread: true);
-        },
-      );
-      unread.markUnread(thread, message: message);
+
+      final previousMessages =
+          previous?.toSet() ?? const <SessionChatMessage>{};
+      final localIdentity = _localIdentity();
+      final candidates = next
+          .where((message) {
+            if (message.sender || previousMessages.contains(message)) {
+              return false;
+            }
+            final thread = message.threadTargetFor(localIdentity);
+            return !isChatOpen || thread != visibleThread;
+          })
+          .toList(growable: false);
+      if (candidates.isEmpty) return;
+
+      _pendingMessages = candidates;
+      final session = ref.read(sessionScopeProvider);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(_pendingMessages, candidates)) return;
+        _pendingMessages = const [];
+        if (ref.read(sessionScopeProvider) != session) return;
+
+        final currentMessages = ref.read(sessionMessagesProvider).toSet();
+        final currentChatOpen = ref.read(sessionChatSelectedProvider);
+        final currentThread = ref.read(sessionChatThreadTargetProvider);
+        SessionChatMessage? message;
+        for (final candidate in candidates.reversed) {
+          final thread = candidate.threadTargetFor(_localIdentity());
+          if (currentMessages.contains(candidate) &&
+              (!currentChatOpen || thread != currentThread)) {
+            message = candidate;
+            break;
+          }
+        }
+        if (message == null) return;
+
+        _notification?.dismissImmediately();
+        final thread = message.threadTargetFor(_localIdentity());
+        _announcedMessage = message;
+        _notification = _notificationController.showTimed(
+          context,
+          icon: TotemIcons.chat,
+          title: _notificationTitle(message),
+          message: message.message,
+          onTap: () => _toggleChat(thread: thread, fromUnread: true),
+        );
+      });
     });
 
     return ActionBarTooltip(
@@ -120,9 +176,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
         semanticsLabel: 'Chat',
         role: ActionBarButtonRole.sheet(open: isChatOpen),
         onPressed: () {
-          final latestUnread = ref
-              .read(sessionChatUnreadThreadsProvider.notifier)
-              .latestUnreadThread;
+          final latestUnread = ref.read(latestUnreadSessionChatThreadProvider);
           _toggleChat(
             thread: latestUnread?.thread,
             fromUnread: latestUnread != null,

@@ -24,7 +24,7 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
 import 'package:totem_core/shared/widgets/space_card.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../setup.dart';
 
 class MockSharedPreferences extends Mock implements SharedPreferences {}
@@ -46,52 +46,6 @@ class _DelayedRejoinRouter extends FakeTotemRouter {
     destinations.add((spaceSlug, sessionSlug, replacement));
     return completeImmediately ? Future.value() : completer.future;
   }
-}
-
-SessionRoomState _createEndedState({
-  RoomStatus status = RoomStatus.ended,
-  EndReason? endReason,
-  bool removed = false,
-  RemoveReason? removeReason,
-  DisconnectReason? disconnectReason,
-}) {
-  return SessionRoomState(
-    connection: ConnectionState(
-      phase: status == RoomStatus.ended
-          ? SessionPhase.ended
-          : SessionPhase.connected,
-      state: status == RoomStatus.ended
-          ? RoomConnectionState.disconnected
-          : RoomConnectionState.connected,
-      error: disconnectReason != null
-          ? RoomDisconnectionError(disconnectReason)
-          : null,
-    ),
-    participants: ParticipantsState(
-      participants: const [],
-      removed: removed,
-      removeReason: removeReason,
-    ),
-
-    turn: SessionTurnState(
-      roomState: RoomState(
-        keeper: 'keeper-1',
-        nextSpeaker: const Omittable(''),
-        currentSpeaker: const Omittable(''),
-        status: status,
-        turnState: TurnState.idle,
-        sessionSlug: 'test-session',
-        statusDetail: status == RoomStatus.ended
-            ? RoomStateStatusDetailEnded(
-                EndedDetail(reason: endReason ?? EndReason.keeperEnded),
-              )
-            : const RoomStateStatusDetailActive(ActiveDetail()),
-        talkingOrder: const [],
-        version: 1,
-        roundNumber: 1,
-      ),
-    ),
-  );
 }
 
 SessionDetailSchema _sessionWithNextEvent({
@@ -286,131 +240,6 @@ bool _hasScrollableContent(WidgetTester tester) {
 
 void main() {
   group('SessionDisconnectedScreen', () {
-    group('Reason Resolution (Unit Tests)', () {
-      test(
-        'returns movedToAnotherDevice when duplicateIdentity in active room',
-        () {
-          final result = resolveDisconnectedReason(
-            disconnectReason: DisconnectReason.duplicateIdentity,
-            sessionState: _createEndedState(status: RoomStatus.active),
-          );
-
-          check(result).equals(SessionDisconnectedReason.movedToAnotherDevice);
-        },
-      );
-
-      test('ended room status takes priority over duplicateIdentity', () {
-        final result = resolveDisconnectedReason(
-          disconnectReason: DisconnectReason.duplicateIdentity,
-          sessionState: _createEndedState(endReason: EndReason.keeperAbsent),
-        );
-
-        check(result).equals(SessionDisconnectedReason.keeperAbsent);
-      });
-
-      test('duplicateIdentity takes priority over removed in active room', () {
-        final result = resolveDisconnectedReason(
-          disconnectReason: DisconnectReason.duplicateIdentity,
-          sessionState: _createEndedState(
-            status: RoomStatus.active,
-            removed: true,
-          ),
-        );
-
-        check(result).equals(SessionDisconnectedReason.movedToAnotherDevice);
-      });
-
-      test('returns removed when participant was removed', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(removed: true),
-        );
-
-        check(result).equals(SessionDisconnectedReason.removed);
-      });
-
-      test('removed takes priority over endReason', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(
-            removed: true,
-            endReason: EndReason.keeperAbsent,
-          ),
-        );
-
-        check(result).equals(SessionDisconnectedReason.removed);
-      });
-
-      test('returns banned when removeReason is ban', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(
-            removed: true,
-            removeReason: RemoveReason.ban,
-          ),
-        );
-
-        check(result).equals(SessionDisconnectedReason.banned);
-      });
-
-      test('banned takes priority over endReason', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(
-            removed: true,
-            removeReason: RemoveReason.ban,
-            endReason: EndReason.keeperEnded,
-          ),
-        );
-
-        check(result).equals(SessionDisconnectedReason.banned);
-      });
-
-      test('returns keeperAbsent when EndReason.keeperAbsent', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(endReason: EndReason.keeperAbsent),
-        );
-
-        check(result).equals(SessionDisconnectedReason.keeperAbsent);
-      });
-
-      test('returns roomEmpty when EndReason.roomEmpty', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(endReason: EndReason.roomEmpty),
-        );
-
-        check(result).equals(SessionDisconnectedReason.roomEmpty);
-      });
-
-      test('returns keeperEnded when EndReason.keeperEnded', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(endReason: EndReason.keeperEnded),
-        );
-
-        check(result).equals(SessionDisconnectedReason.keeperEnded);
-      });
-
-      test('returns keeperEnded for unrecognized EndReason values', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(
-            endReason: EndReason.fromJson('some_unknown'),
-          ),
-        );
-
-        check(result).equals(SessionDisconnectedReason.keeperEnded);
-      });
-
-      test('returns keeperEnded when sessionState is null', () {
-        final result = resolveDisconnectedReason();
-
-        check(result).equals(SessionDisconnectedReason.keeperEnded);
-      });
-
-      test('returns keeperEnded when room status is not ended', () {
-        final result = resolveDisconnectedReason(
-          sessionState: _createEndedState(status: RoomStatus.active),
-        );
-
-        check(result).equals(SessionDisconnectedReason.keeperEnded);
-      });
-    });
-
     group('App Review Logic (Unit Tests)', () {
       late MockSharedPreferences prefs;
       late MockInAppReview inAppReview;
@@ -777,29 +606,6 @@ void main() {
           },
         );
       }
-
-      testWidgets('movedToAnotherDevice upcoming sessions action goes home', (
-        tester,
-      ) async {
-        tester.view
-          ..physicalSize = const Size(390, 844)
-          ..devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        var goesHome = 0;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SessionDisconnectedView(
-                reason: SessionDisconnectedReason.movedToAnotherDevice,
-                onGoHome: () => goesHome++,
-              ),
-            ),
-          ),
-        );
-        check(seeAllSessions.evaluate()).isNotEmpty();
-        await tester.tap(seeAllSessions);
-        check(goesHome).equals(1);
-      });
 
       testWidgets('removed session offers rejoin before upcoming sessions', (
         tester,

@@ -231,19 +231,18 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
         });
       });
 
-    final session = ref.watch(currentSessionProvider);
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
     // Reevaluate the chat service's authorization on room lifecycle changes.
     ref.watch(roomStatusProvider);
     final threadTarget = ref.watch(sessionChatThreadTargetProvider);
     final participants = ref.watch(sessionParticipantsProvider);
     final user = ref.watch(authControllerProvider.select((auth) => auth.user));
-    final roomIdentity = ref.watch(
-      currentSessionStateProvider.select(
-        (_) => session?.transport?.localIdentity,
-      ),
-    );
-    final chat = session?.transport == null ? null : session?.chat;
+    ref.watch(currentSessionStateProvider);
+    final roomIdentity = ref
+        .watch(currentSessionRuntimeProvider)
+        ?.transport
+        ?.localIdentity;
+    final chat = ref.watch(currentSessionRuntimeProvider)?.chat;
     final localIdentity = sessionChatLocalIdentity(
       roomIdentity: roomIdentity,
       userSlug: user?.slug.value,
@@ -296,23 +295,22 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     );
 
     Future<bool> send(String text) async {
-      final messaging = ref.read(currentSessionProvider)?.messaging;
-      if (messaging == null) return false;
-      final accepted = await messaging.sendMessage(
-        text,
-        recipientIdentity: threadTarget,
-      );
+      final chat = ref.read(currentSessionRuntimeProvider)?.chat;
+      if (chat == null) return false;
+      final accepted =
+          await chat.send(text, recipientIdentity: threadTarget) ==
+          ChatSendOutcome.sent;
       if (accepted) unawaited(_scrollToBottom());
       return accepted;
     }
 
     Future<void> unsend(SessionChatMessage message) async {
-      final chat = ref.read(currentSessionProvider)?.chat;
+      final chat = ref.read(currentSessionRuntimeProvider)?.chat;
       if (chat == null) return;
       final outcome = await chat.unsend(message);
       if (!context.mounted ||
           outcome == ChatSendOutcome.sent ||
-          !identical(ref.read(currentSessionProvider)?.chat, chat)) {
+          !identical(ref.read(currentSessionRuntimeProvider)?.chat, chat)) {
         return;
       }
       ErrorHandler.showErrorSnackBar(context, 'Couldn’t unsend the message.');
@@ -472,18 +470,14 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                         ? null
                         : () {
                             ref
-                                    .read(
-                                      sessionChatThreadTargetProvider.notifier,
-                                    )
-                                    .target =
-                                null;
+                                .read(sessionChatThreadTargetProvider.notifier)
+                                .selectThread(null);
                             _setDropdownOpen(false);
                           },
                     onSelectParticipant: (identity) {
                       ref
-                              .read(sessionChatThreadTargetProvider.notifier)
-                              .target =
-                          identity;
+                          .read(sessionChatThreadTargetProvider.notifier)
+                          .selectThread(identity);
                       _setDropdownOpen(false);
                     },
                   ),
@@ -499,13 +493,15 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                   final keeper = keeperIdentity;
                   if (keeper == null || keeper.isEmpty) return;
                   _setDropdownOpen(false);
-                  ref.read(sessionChatThreadTargetProvider.notifier).target =
-                      keeper;
+                  ref
+                      .read(sessionChatThreadTargetProvider.notifier)
+                      .selectThread(keeper);
                 },
                 onViewEveryone: () {
                   _setDropdownOpen(false);
-                  ref.read(sessionChatThreadTargetProvider.notifier).target =
-                      null;
+                  ref
+                      .read(sessionChatThreadTargetProvider.notifier)
+                      .selectThread(null);
                 },
               ),
             if (canCompose)
@@ -586,7 +582,7 @@ class _MessageActions extends StatefulWidget {
   });
 
   final VoidCallback onUnsend;
-  final bool Function() onOpen;
+  final ValueGetter<bool> onOpen;
   final VoidCallback onClose;
   final VoidCallback onRemoved;
   final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)

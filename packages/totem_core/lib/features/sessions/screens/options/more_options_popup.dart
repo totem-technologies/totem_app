@@ -13,12 +13,14 @@ import 'package:totem_core/features/sessions/admission/declined_session_particip
 import 'package:totem_core/features/sessions/admission/session_admission_settings.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
+
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
-import 'package:totem_core/features/sessions/screens/options/end_session_confirmation_dialog.dart';
+
 import 'package:totem_core/features/sessions/screens/options/force_pass_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/session_start_confirmation_dialog.dart';
@@ -82,15 +84,19 @@ class MoreOptions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final currentSession = ref.watch(currentSessionProvider)!;
+    final activeSession = ref.watch(currentSessionProvider)!;
     final state = ref.watch(
       currentSessionStateProvider.select(
         (state) => state == null ? null : (roomState: state.roomState),
       ),
     )!;
     final participants = ref.watch(sessionParticipantsProvider);
+    final devices = ref.read(
+      sessionDeviceControllerProvider(activeSession).notifier,
+    );
+
     final deviceState = ref.watch(
-      sessionDeviceControllerProvider(currentSession),
+      sessionDeviceControllerProvider(activeSession),
     );
     final isSelfViewEnabled = ref.watch(
       selfViewSettingsProvider.select((s) => s.enabled),
@@ -112,7 +118,7 @@ class MoreOptions extends ConsumerWidget {
 
     Widget buildContent([ScrollController? scrollController]) {
       final cameraTile = MoreOptionsTile.camera(deviceState.cameraFacing, () {
-        currentSession.devices.switchCameraPosition();
+        devices.switchCameraPosition();
         Navigator.of(context).pop();
       });
 
@@ -121,10 +127,9 @@ class MoreOptions extends ConsumerWidget {
         selectedDeviceId: deviceState.selectedAudioOutputDeviceId,
         supportsSelection: deviceState.supportsAudioOutputSelection,
         supportsOutputChooser: deviceState.supportsAudioOutputChooser,
-        onSpeakerChanged: currentSession.devices.setSpeakerphone,
-        onDeviceSelect: currentSession.devices.selectAudioOutputDevice,
-        onOutputChooserRequested:
-            currentSession.devices.requestAudioOutputDevice,
+        onSpeakerChanged: devices.setSpeakerphone,
+        onDeviceSelect: devices.selectAudioOutputDevice,
+        onOutputChooserRequested: devices.requestAudioOutputDevice,
       );
 
       final content = SingleChildScrollView(
@@ -157,13 +162,13 @@ class MoreOptions extends ConsumerWidget {
               },
             ),
             MoreOptionsTile<void>(
-              title: 'Leave session',
+              title: isKeeper ? 'End session' : 'Leave session',
               icon: TotemIcons.leaveCall,
               type: MoreOptionsTileType.destructive,
               onTap: () async {
                 final navigator = Navigator.of(context)..pop();
                 final action = await showLeaveDialog(context);
-                if (action != null) await currentSession.leave();
+                if (action != null) await activeSession.leave();
                 if (action != null && navigator.mounted) {
                   TotemRouter.instance.popOrHome(navigator.context);
                 }
@@ -184,7 +189,7 @@ class MoreOptions extends ConsumerWidget {
                   type: MoreOptionsTileType.destructive,
                   onTap: () {
                     Navigator.of(context).pop();
-                    _onStartSession(context, currentSession);
+                    _onStartSession(context, activeSession, ref);
                   },
                 ),
               if (state.roomState.status != mobile_api.RoomStatus.ended)
@@ -219,39 +224,6 @@ class MoreOptions extends ConsumerWidget {
                       .setEnabled(!isAdmissionEnabled);
                 },
               ),
-              MoreOptionsTile<void>(
-                title: 'Mute everyone',
-                icon: TotemIcons.microphoneOff,
-                type: MoreOptionsTileType.destructive,
-                onTap: () {
-                  // The popup closes first, so capture the room-level reporter.
-                  final feedback = ref.read(
-                    sessionActionFeedbackProvider.notifier,
-                  );
-                  Navigator.of(context).pop();
-                  unawaited(_onMuteEveryone(currentSession, feedback));
-                },
-              ),
-              MoreOptionsTile<void>(
-                title:
-                    'Declined Participants'
-                    '${declinedParticipantsCount > 0 ? ' ($declinedParticipantsCount)' : ''}',
-                icon: TotemIcons.removePerson,
-                onTap: () {
-                  Navigator.of(context).pop();
-                  showDeclinedParticipantsModal(context);
-                },
-              ),
-              MoreOptionsTile<void>(
-                title:
-                    'Banned Participants'
-                    '${state.roomState.bannedParticipantsOrDefault.isNotEmpty ? ' (${state.roomState.bannedParticipantsOrDefault.length})' : ''}',
-                icon: TotemIcons.removePerson,
-                onTap: () {
-                  Navigator.of(context).pop();
-                  showBannedParticipantsModal(context);
-                },
-              ),
               if (state.roomState.status == mobile_api.RoomStatus.active)
                 Builder(
                   builder: (context) {
@@ -280,7 +252,7 @@ class MoreOptions extends ConsumerWidget {
                                 onForcePass(
                                   context,
                                   nextParticipantName,
-                                  currentSession,
+                                  activeSession,
                                   sessionState,
                                 );
                               }
@@ -289,19 +261,40 @@ class MoreOptions extends ConsumerWidget {
                     );
                   },
                 ),
-              if (state.roomState.status != mobile_api.RoomStatus.waitingRoom &&
-                  state.roomState.status != mobile_api.RoomStatus.ended)
-                MoreOptionsTile<void>(
-                  title: 'End session',
-                  icon: TotemIcons.cameraOff,
-                  type: MoreOptionsTileType.destructive,
-                  onTap: state.roomState.status == mobile_api.RoomStatus.active
-                      ? () {
-                          Navigator.of(context).pop();
-                          _onEndSession(context, currentSession);
-                        }
-                      : null,
-                ),
+              MoreOptionsTile<void>(
+                title: 'Mute everyone',
+                icon: TotemIcons.microphoneOff,
+                type: MoreOptionsTileType.destructive,
+                onTap: () {
+                  // The popup closes first, so capture the room-level reporter.
+                  final feedback = ref.read(
+                    sessionActionFeedbackProvider.notifier,
+                  );
+                  Navigator.of(context).pop();
+                  unawaited(_onMuteEveryone(activeSession, feedback, ref));
+                },
+              ),
+              MoreOptionsTile<void>(
+                title:
+                    'Declined Participants'
+                    '${declinedParticipantsCount > 0 ? ' ($declinedParticipantsCount)' : ''}',
+                icon: TotemIcons.removePerson,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showDeclinedParticipantsModal(context);
+                },
+              ),
+              MoreOptionsTile<void>(
+                title:
+                    'Banned Participants'
+                    '${state.roomState.bannedParticipantsOrDefault.isNotEmpty ? ' (${state.roomState.bannedParticipantsOrDefault.length})' : ''}',
+                icon: TotemIcons.removePerson,
+                onTap: () {
+                  Navigator.of(context).pop();
+                  showBannedParticipantsModal(context);
+                },
+              ),
+
               Text(
                 'Session State',
                 style: theme.textTheme.titleMedium?.copyWith(
@@ -389,9 +382,12 @@ class MoreOptions extends ConsumerWidget {
   Future<void> _onMuteEveryone(
     SessionController session,
     SessionActionFeedback feedback,
+    WidgetRef ref,
   ) async {
     try {
-      await session.keeper.muteEveryone();
+      await ref
+          .read(sessionKeeperControllerProvider(session).notifier)
+          .muteEveryone();
     } catch (error, stackTrace) {
       feedback.report(
         SessionAction.muteEveryone,
@@ -423,23 +419,14 @@ class MoreOptions extends ConsumerWidget {
   Future<void> _onStartSession(
     BuildContext context,
     SessionController session,
+    WidgetRef ref,
   ) async {
+    final keeper = ref.read(sessionKeeperControllerProvider(session).notifier);
     await showDialog<void>(
       context: sessionNavigatorContext(context),
       useRootNavigator: false,
       builder: (context) =>
-          SessionStartConfirmationDialog(onStart: session.keeper.startSession),
-    );
-  }
-
-  static Future<void> _onEndSession(
-    BuildContext context,
-    SessionController session,
-  ) {
-    return showDialog<void>(
-      context: sessionNavigatorContext(context),
-      useRootNavigator: false,
-      builder: (context) => EndSessionConfirmationDialog(session: session),
+          SessionStartConfirmationDialog(onStart: keeper.startSession),
     );
   }
 }

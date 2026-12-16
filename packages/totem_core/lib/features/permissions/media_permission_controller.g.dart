@@ -81,7 +81,7 @@ final class MediaPermissionControllerProvider
 }
 
 String _$mediaPermissionControllerHash() =>
-    r'00a4b72f6be99ce5b74d0a77c2e4a467c4fbb2b3';
+    r'e31081d571e84b923cd87ccfc50307177927a5b6';
 
 /// The single source of truth for camera and microphone permission. Holds
 /// [MediaPermissions], or null until the first query completes.

@@ -39,15 +39,18 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
     ref.listenManual(currentSessionProvider, (_, session) {
       final generation = ++_sourceGeneration;
       unawaited(_deviceNoticeSubscription?.cancel());
-      _deviceNoticeSubscription = session?.devices.deviceNeedsAttention.listen((
+      final devices = session == null
+          ? null
+          : ref.read(sessionDeviceControllerProvider(session).notifier);
+      _deviceNoticeSubscription = devices?.listenForDeviceNeedsAttention((
         kind,
       ) {
-        if (mounted && generation == _sourceGeneration) _showDeviceNotice(kind);
+        if (mounted && generation == _sourceGeneration) {
+          _showDeviceNotice(kind);
+        }
       });
       unawaited(_turnOnBlockedSubscription?.cancel());
-      _turnOnBlockedSubscription = session?.devices.turnOnBlocked.listen((
-        blocked,
-      ) {
+      _turnOnBlockedSubscription = devices?.listenForTurnOnBlocked((blocked) {
         if (mounted && generation == _sourceGeneration) {
           _showTurnOnBlocked(blocked);
         }
@@ -70,8 +73,15 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
       },
       title: notice.title,
       message: notice.message,
-      onTap: () =>
-          unawaited(turnOnMedia(context, ref, session.devices.control(kind))),
+      onTap: () => unawaited(
+        turnOnMedia(
+          context,
+          ref,
+          ref
+              .read(sessionDeviceControllerProvider(session).notifier)
+              .control(kind),
+        ),
+      ),
     );
   }
 
@@ -128,9 +138,6 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
   Widget build(BuildContext context) {
     final currentSession = ref.watch(currentSessionProvider);
     if (currentSession == null) return widget.child;
-    final audioRouteNotifier = ref.read(
-      sessionDeviceControllerProvider(currentSession).notifier,
-    );
 
     ref.listen(
       sessionDeviceControllerProvider(currentSession).select(
@@ -138,11 +145,12 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
           speakerphone: state.isSpeakerphoneEnabled,
           outputDeviceId: state.selectedAudioOutputDeviceId,
           routeRevision: state.audioRouteRevision,
+          notificationsEnabled: state.audioRouteNotificationsEnabled,
         ),
       ),
       (previous, next) {
         if (!mounted || previous == null || previous == next) return;
-        if (!audioRouteNotifier.audioRouteNotificationsEnabled) return;
+        if (!next.notificationsEnabled) return;
         if (ref.read(connectionStateProvider) !=
             RoomConnectionState.connected) {
           return;
@@ -158,7 +166,9 @@ class _SessionDeviceEffectsState extends ConsumerState<SessionDeviceEffects> {
     if (kIsWeb) {
       ref.listen(mediaDevicesProvider, (previous, next) {
         if (!mounted ||
-            !audioRouteNotifier.audioRouteNotificationsEnabled ||
+            !ref
+                .read(sessionDeviceControllerProvider(currentSession))
+                .audioRouteNotificationsEnabled ||
             ref.read(connectionStateProvider) !=
                 RoomConnectionState.connected) {
           return;

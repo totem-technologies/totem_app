@@ -12,13 +12,15 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_roster.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
+import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
+
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
-import '../controllers/core/session_controller_mock.dart';
 import '../media/test_participants.dart';
 import '../session_test_mocks.dart';
 
@@ -34,16 +36,30 @@ class _TestRoster extends KeeperAdmissionRoster {
   ) async => await result;
 }
 
+class _TestSessionKeeperController extends SessionKeeperController {
+  _TestSessionKeeperController(this.onReorder);
+
+  final AsyncValueSetter<List<String>> onReorder;
+
+  @override
+  void build(SessionController session) {}
+
+  @override
+  Future<void> reorder(List<String> order) => onReorder(order);
+}
+
 class _ReorderTestHarness {
   _ReorderTestHarness({
     required this.session,
-    required this.keeper,
+    required this.reorder,
+    required this.reorderedOrders,
     required this.sessionState,
     required this.participantIds,
   });
 
   final MockSessionController session;
-  final MockSessionKeeperController keeper;
+  final AsyncValueSetter<List<String>> reorder;
+  final List<List<String>> reorderedOrders;
   final MockSessionRoomState sessionState;
   final List<String> participantIds;
 }
@@ -55,7 +71,12 @@ _ReorderTestHarness _createHarness({
   AsyncValueSetter<List<String>>? reorderHandler,
 }) {
   final session = MockSessionController();
-  final keeper = MockSessionKeeperController();
+  final reorderedOrders = <List<String>>[];
+  Future<void> reorder(List<String> order) async {
+    reorderedOrders.add(order);
+    await reorderHandler?.call(order);
+  }
+
   final sessionState = MockSessionRoomState();
   final participantList = [
     for (final id in participantIds)
@@ -68,23 +89,17 @@ _ReorderTestHarness _createHarness({
       ),
   ];
 
-  when(() => session.keeper).thenReturn(keeper);
   when(() => sessionState.roomState).thenReturn(roomState);
   when(() => sessionState.speakingNow).thenReturn(speakingNow);
   when(() => sessionState.participantsList).thenReturn(participantList);
   when(
     () => sessionState.participants,
   ).thenReturn(ParticipantsState(participants: participantList));
-  when(() => keeper.reorder(any())).thenAnswer((invocation) async {
-    final order = invocation.positionalArguments.first as List<String>;
-    if (reorderHandler != null) {
-      await reorderHandler(order);
-    }
-  });
 
   return _ReorderTestHarness(
     session: session,
-    keeper: keeper,
+    reorder: reorder,
+    reorderedOrders: reorderedOrders,
     sessionState: sessionState,
     participantIds: participantIds,
   );
@@ -103,6 +118,9 @@ Future<void> _pumpReorderWidget(
         ...extraOverrides,
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
+        sessionKeeperControllerProvider(
+          harness.session,
+        ).overrideWith(() => _TestSessionKeeperController(harness.reorder)),
         keeperAdmissionRosterProvider('test-session', 'keeper-1').overrideWith(
           () => _TestRoster(
             KeeperAdmissionRosterStore()
@@ -127,15 +145,33 @@ Future<ProviderContainer> _pumpOpenReorderPanel(
   await _pumpReorderWidget(
     tester,
     harness,
-    child: const MaterialApp(home: Scaffold(body: ParticipantReorderWidget())),
+    child: MaterialApp(
+      home: Scaffold(
+        body: Consumer(
+          builder: (context, ref, _) =>
+              ref.watch(
+                    sessionPresentationProvider.select((state) => state.panel),
+                  ) ==
+                  SessionPanel.reorder
+              ? const ParticipantReorderWidget()
+              : const SizedBox.shrink(),
+        ),
+      ),
+    ),
   );
   final container = ProviderScope.containerOf(
-    tester.element(find.byType(ParticipantReorderWidget)),
+    tester.element(find.byType(Consumer)),
     listen: false,
   );
   container
       .read(sessionPresentationProvider.notifier)
       .openPanel(SessionPanel.reorder);
+  await tester.pumpAndSettle();
+  check(
+    tester
+        .widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Save'))
+        .onPressed,
+  ).isNotNull();
   return container;
 }
 
@@ -191,9 +227,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
-    final captured =
-        verify(() => harness.keeper.reorder(captureAny())).captured.single
-            as List<String>;
+    final captured = harness.reorderedOrders.single;
 
     check(captured.first).equals('keeper-1');
     check(
@@ -283,6 +317,9 @@ void main() {
         rosterOverride,
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
+        sessionKeeperControllerProvider(
+          harness.session,
+        ).overrideWith(() => _TestSessionKeeperController(harness.reorder)),
         admittedSessionParticipantIdentitiesProvider.overrideWithValue(
           <String>{},
         ),
@@ -305,6 +342,9 @@ void main() {
         rosterOverride,
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
+        sessionKeeperControllerProvider(
+          harness.session,
+        ).overrideWith(() => _TestSessionKeeperController(harness.reorder)),
         admittedSessionParticipantIdentitiesProvider.overrideWithValue(
           identities,
         ),
@@ -325,9 +365,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final captured =
-        verify(() => harness.keeper.reorder(captureAny())).captured.single
-            as List<String>;
+    final captured = harness.reorderedOrders.single;
     check(
       captured,
     ).deepEquals(['keeper-1', 'user-3', 'user-1', 'user-2', 'user-4']);
@@ -360,6 +398,9 @@ void main() {
       overrides: [
         currentSessionProvider.overrideWith((ref) => harness.session),
         currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
+        sessionKeeperControllerProvider(
+          harness.session,
+        ).overrideWith(() => _TestSessionKeeperController(harness.reorder)),
         rosterOverride,
         admittedSessionParticipantIdentitiesProvider.overrideWithValue({
           'keeper-1',
@@ -381,7 +422,7 @@ void main() {
             .onPressed !=
         null;
     check(saveEnabled()).isFalse();
-    verifyNever(() => harness.keeper.reorder(any()));
+    check(harness.reorderedOrders).isEmpty();
 
     completer.complete(
       KeeperAdmissionRosterStore()
@@ -392,6 +433,9 @@ void main() {
     container.updateOverrides([
       currentSessionProvider.overrideWith((ref) => harness.session),
       currentSessionStateProvider.overrideWith((ref) => harness.sessionState),
+      sessionKeeperControllerProvider(
+        harness.session,
+      ).overrideWith(() => _TestSessionKeeperController(harness.reorder)),
       rosterOverride,
       admittedSessionParticipantIdentitiesProvider.overrideWithValue({
         'keeper-1',
@@ -402,9 +446,7 @@ void main() {
     check(saveEnabled()).isTrue();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    final captured =
-        verify(() => harness.keeper.reorder(captureAny())).captured.single
-            as List<String>;
+    final captured = harness.reorderedOrders.single;
     check(captured).deepEquals(['keeper-1', 'user-1']);
   });
 
@@ -568,7 +610,7 @@ void main() {
     await tester.pumpAndSettle();
 
     check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(0);
-    verify(() => harness.keeper.reorder(any())).called(1);
+    check(harness.reorderedOrders).length.equals(1);
   });
 
   testWidgets('save closes the modal after reorder completes', (tester) async {
@@ -618,7 +660,10 @@ void main() {
     await tester.pumpAndSettle();
 
     check(_selectedPanel(container)).equals(SessionPanel.none);
-    verify(() => harness.keeper.reorder(any())).called(1);
+    check(
+      tester.widgetList(find.text('Reorder Participants')),
+    ).length.equals(0);
+    check(harness.reorderedOrders).length.equals(1);
   });
 
   testWidgets('cancel closes the modal without saving', (tester) async {
@@ -649,7 +694,10 @@ void main() {
     await tester.pumpAndSettle();
 
     check(_selectedPanel(container)).equals(SessionPanel.none);
-    verifyNever(() => harness.keeper.reorder(any()));
+    check(
+      tester.widgetList(find.text('Reorder Participants')),
+    ).length.equals(0);
+    check(harness.reorderedOrders).isEmpty();
   });
 
   testWidgets('save failure shows error dialog and keeps modal open', (
@@ -700,6 +748,9 @@ void main() {
       tester.widgetList(find.text('Error Reordering Participants')),
     ).length.equals(0);
     check(_selectedPanel(container)).equals(SessionPanel.reorder);
-    verify(() => harness.keeper.reorder(any())).called(1);
+    check(
+      tester.widgetList(find.text('Reorder Participants')),
+    ).length.equals(1);
+    check(harness.reorderedOrders).length.equals(1);
   });
 }

@@ -30,6 +30,8 @@ class SessionDeviceState {
     this.supportsAudioOutputSelection = true,
     this.supportsAudioOutputChooser = false,
     this.audioRouteRevision = 0,
+    this.microphoneIntentRevision = 0,
+    this.audioRouteNotificationsEnabled = false,
     this.isMicrophoneOn = false,
     this.isCameraOn = false,
     this.hasMicrophoneTrack = false,
@@ -46,6 +48,8 @@ class SessionDeviceState {
   final bool supportsAudioOutputSelection;
   final bool supportsAudioOutputChooser;
   final int audioRouteRevision;
+  final int microphoneIntentRevision;
+  final bool audioRouteNotificationsEnabled;
 
   /// What the microphone and camera controls show: the track's state, or what
   /// joining will do until the track is first published.
@@ -79,6 +83,9 @@ class SessionDeviceState {
         other.supportsAudioOutputSelection == supportsAudioOutputSelection &&
         other.supportsAudioOutputChooser == supportsAudioOutputChooser &&
         other.audioRouteRevision == audioRouteRevision &&
+        other.microphoneIntentRevision == microphoneIntentRevision &&
+        other.audioRouteNotificationsEnabled ==
+            audioRouteNotificationsEnabled &&
         other.isMicrophoneOn == isMicrophoneOn &&
         other.isCameraOn == isCameraOn &&
         other.hasMicrophoneTrack == hasMicrophoneTrack &&
@@ -97,6 +104,8 @@ class SessionDeviceState {
     supportsAudioOutputSelection,
     supportsAudioOutputChooser,
     audioRouteRevision,
+    microphoneIntentRevision,
+    audioRouteNotificationsEnabled,
     isMicrophoneOn,
     isCameraOn,
     hasMicrophoneTrack,
@@ -125,14 +134,16 @@ class SessionDeviceController extends _$SessionDeviceController {
   SessionDeviceState _currentState() {
     final media = _media;
     return SessionDeviceState(
-      selectedCameraDeviceId: selectedCameraDeviceId,
-      selectedAudioOutputDeviceId: selectedAudioOutputDeviceId,
-      isSpeakerphoneEnabled: isSpeakerphoneEnabled,
-      isMicrophoneEnabled: isMicrophoneEnabled,
-      isCameraEnabled: isCameraEnabled,
+      selectedCameraDeviceId: _selectedCameraDeviceId,
+      selectedAudioOutputDeviceId: _selectedAudioOutputDeviceId,
+      isSpeakerphoneEnabled: _isSpeakerphoneEnabled,
+      isMicrophoneEnabled: _isMicrophoneEnabled,
+      isCameraEnabled: _isCameraEnabled,
       supportsAudioOutputSelection: media.supportsAudioOutputSelection,
       supportsAudioOutputChooser: media.supportsAudioOutputChooser,
       audioRouteRevision: _audioRouteRevision,
+      microphoneIntentRevision: _requests[MediaKind.microphone]!,
+      audioRouteNotificationsEnabled: _audioRouteNotificationsEnabled,
       isMicrophoneOn: _microphoneWasPublished
           ? media.isMicrophoneEnabled
           : session.shouldEnableMicrophone(),
@@ -174,7 +185,8 @@ class SessionDeviceController extends _$SessionDeviceController {
     return _currentState();
   }
 
-  LocalMedia get _media => session.localMedia;
+  LocalMedia get _media =>
+      ref.read(sessionRuntimeProvider(session)).factory.localMedia;
 
   MediaPermissionController get _permissions =>
       ref.read(mediaPermissionControllerProvider.notifier);
@@ -195,9 +207,11 @@ class SessionDeviceController extends _$SessionDeviceController {
     for (final kind in MediaKind.values) kind: 0,
   };
 
-  int _request(MediaKind kind) => _requests[kind] = _requests[kind]! + 1;
-
-  int get microphoneIntentRevision => _requests[MediaKind.microphone]!;
+  int _request(MediaKind kind) {
+    final request = _requests[kind] = _requests[kind]! + 1;
+    if (!_disposed && kind == MediaKind.microphone) _emitState();
+    return request;
+  }
 
   bool _isLatest(MediaKind kind, int request) => request == _requests[kind];
 
@@ -247,7 +261,7 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   /// Turns [kind] on. A capture failure is recorded with the permission
   /// state, which explains its fix; anything the session itself stands in
-  /// the way of is announced through [turnOnBlocked].
+  /// the way of is announced through [listenForTurnOnBlocked].
   Future<TurnOnOutcome> turnOn(MediaKind kind) {
     final request = _request(kind);
     return _enqueue(kind, () => _turnOn(kind, request));
@@ -329,7 +343,9 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   /// Emits a device the user tried to turn on that can't be turned on right
   /// now, and why, so they can be told instead of the tap doing nothing.
-  Stream<(MediaKind, TurnOnBlocker)> get turnOnBlocked => _turnOnBlocked.stream;
+  StreamSubscription<(MediaKind, TurnOnBlocker)> listenForTurnOnBlocked(
+    void Function((MediaKind, TurnOnBlocker)) listener,
+  ) => _turnOnBlocked.stream.listen(listener);
 
   final _deviceNeedsAttention = StreamController<MediaKind>.broadcast();
 
@@ -337,7 +353,9 @@ class SessionDeviceController extends _$SessionDeviceController {
   /// be told: it stopped on its own while it was on, such as when its
   /// permission was revoked mid-call, or it was flagged with
   /// [flagNeedsAttention].
-  Stream<MediaKind> get deviceNeedsAttention => _deviceNeedsAttention.stream;
+  StreamSubscription<MediaKind> listenForDeviceNeedsAttention(
+    void Function(MediaKind) listener,
+  ) => _deviceNeedsAttention.stream.listen(listener);
 
   /// Tells the user [kind] isn't working when they need it, such as the
   /// microphone not coming on with the totem.
@@ -383,8 +401,6 @@ class SessionDeviceController extends _$SessionDeviceController {
     audio.AudioDeviceType.carAudio,
   };
 
-  bool get userSpeakerPreference => _userSpeakerPreference;
-
   /// Whether the controller has finished setting up listeners for audio route changes.
   ///
   /// This is useful for UI to not rely on the presence of external outputs until listeners
@@ -392,7 +408,6 @@ class SessionDeviceController extends _$SessionDeviceController {
   ///
   /// Effectively, the Audio Route Changed notification will not be emitted until this is
   /// true, even if there are external outputs present.
-  bool get audioRouteNotificationsEnabled => _audioRouteNotificationsEnabled;
 
   void resetSpeakerRoutingDefaults([bool preference = true]) {
     _speakerphoneRequest++;
@@ -484,11 +499,12 @@ class SessionDeviceController extends _$SessionDeviceController {
     } finally {
       if (_isDeviceListenerSetupCurrent(generation)) {
         _audioRouteNotificationsEnabled = true;
+        _emitState();
       }
     }
   }
 
-  String? get selectedCameraDeviceId => _media.cameraDeviceId;
+  String? get _selectedCameraDeviceId => _media.cameraDeviceId;
 
   Future<void> setCameraFacing(CameraFacing facing) =>
       _switchCamera(() => _media.setCameraFacing(facing));
@@ -501,8 +517,8 @@ class SessionDeviceController extends _$SessionDeviceController {
     // A single unplug can arrive through both native event streams.
     if (_disposed || _hasExternalOutput == hasExternalOutput) return;
     _hasExternalOutput = hasExternalOutput;
-    final previousSpeakerphone = isSpeakerphoneEnabled;
-    final previousOutput = selectedAudioOutputDeviceId;
+    final previousSpeakerphone = _isSpeakerphoneEnabled;
+    final previousOutput = _selectedAudioOutputDeviceId;
     final operation = _autoSetSpeakerphone(!hasExternalOutput);
     final request = _speakerphoneRequest;
     try {
@@ -512,15 +528,15 @@ class SessionDeviceController extends _$SessionDeviceController {
       // already reports the route change.
       if (!_disposed &&
           request == _speakerphoneRequest &&
-          previousSpeakerphone == isSpeakerphoneEnabled &&
-          previousOutput == selectedAudioOutputDeviceId) {
+          previousSpeakerphone == _isSpeakerphoneEnabled &&
+          previousOutput == _selectedAudioOutputDeviceId) {
         _audioRouteRevision++;
         _emitState();
       }
     }
   }
 
-  bool get isSpeakerphoneEnabled =>
+  bool get _isSpeakerphoneEnabled =>
       _systemSpeakerphoneEnabled ?? _media.isSpeakerOutputPreferred;
 
   Future<void> _refreshSpeakerphoneState({bool emit = true}) async {
@@ -580,7 +596,7 @@ class SessionDeviceController extends _$SessionDeviceController {
     return result;
   }
 
-  String? get selectedAudioOutputDeviceId => _media.audioOutputDeviceId;
+  String? get _selectedAudioOutputDeviceId => _media.audioOutputDeviceId;
 
   Future<void> selectAudioOutputDevice(MediaDeviceInfo device) async {
     try {
@@ -611,11 +627,11 @@ class SessionDeviceController extends _$SessionDeviceController {
     }
   }
 
-  bool get isMicrophoneEnabled => _media.isMicrophoneEnabled;
+  bool get _isMicrophoneEnabled => _media.isMicrophoneEnabled;
 
   Future<void> disableMicrophone() => _turnOff(MediaKind.microphone);
 
-  bool get isCameraEnabled => _media.isCameraEnabled;
+  bool get _isCameraEnabled => _media.isCameraEnabled;
 
   Future<void> disableCamera() => _turnOff(MediaKind.camera);
 
@@ -672,6 +688,7 @@ class SessionDeviceController extends _$SessionDeviceController {
     ++_deviceListenerGeneration;
     ++_speakerphoneRequest;
     _audioRouteNotificationsEnabled = false;
+    if (!_disposed) _emitState();
     final becomingNoisySubscription = _becomingNoisySubscription;
     final devicesChangedSubscription = _devicesChangedSubscription;
     _becomingNoisySubscription = null;

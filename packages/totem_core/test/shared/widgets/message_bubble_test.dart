@@ -3,30 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
-import 'package:url_launcher_platform_interface/link.dart';
+import 'package:totem_test_support/fake_url_launcher.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
-
-class _FakeUrlLauncher extends UrlLauncherPlatform {
-  final launches = <String>[];
-
-  @override
-  LinkDelegate? get linkDelegate => null;
-
-  @override
-  Future<bool> launch(
-    String url, {
-    required bool useSafariVC,
-    required bool useWebView,
-    required bool enableJavaScript,
-    required bool enableDomStorage,
-    required bool universalLinksOnly,
-    required Map<String, String> headers,
-    String? webOnlyWindowName,
-  }) async {
-    launches.add(url);
-    return true;
-  }
-}
 
 Iterable<TextSpan> _textSpans(InlineSpan span) sync* {
   if (span is! TextSpan) return;
@@ -72,7 +50,7 @@ void main() {
     'trailing punctuation remains outside links and taps launch their targets',
     (tester) async {
       final originalLauncher = UrlLauncherPlatform.instance;
-      final launcher = _FakeUrlLauncher();
+      final launcher = FakeUrlLauncher();
       UrlLauncherPlatform.instance = launcher;
       addTearDown(() => UrlLauncherPlatform.instance = originalLauncher);
 
@@ -121,7 +99,7 @@ void main() {
         await tester.tapAt(editable.localToGlobal(caret.center));
         await tester.pump();
       }
-      check(launcher.launches).deepEquals([
+      check(launcher.launches.map((launch) => launch.url).toList()).deepEquals([
         'https://example.com/path?q=one',
         'mailto:hello@example.com',
         'tel:+14155552671',
@@ -145,7 +123,7 @@ void main() {
   ]) {
     testWidgets('opens the intended URL in ${scenario.text}', (tester) async {
       final originalLauncher = UrlLauncherPlatform.instance;
-      final launcher = _FakeUrlLauncher();
+      final launcher = FakeUrlLauncher();
       UrlLauncherPlatform.instance = launcher;
       addTearDown(() => UrlLauncherPlatform.instance = originalLauncher);
 
@@ -173,7 +151,9 @@ void main() {
       final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
       await tester.tapAt(editable.localToGlobal(caret.center));
       await tester.pump();
-      check(launcher.launches).deepEquals([scenario.url]);
+      check(
+        launcher.launches.map((launch) => launch.url).toList(),
+      ).deepEquals([scenario.url]);
     });
   }
 

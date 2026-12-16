@@ -63,7 +63,7 @@ final class SessionKeeperControllerProvider
 }
 
 String _$sessionKeeperControllerHash() =>
-    r'645026eaefe2eae943f313440f6e3f666385e2b8';
+    r'47ddefee7cd91e24916f7332d95acc45f9cc3a35';
 
 /// Compatibility facade and composition boundary. Services own feature logic.
 

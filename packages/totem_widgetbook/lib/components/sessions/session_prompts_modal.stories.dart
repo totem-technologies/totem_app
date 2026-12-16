@@ -83,42 +83,51 @@ class _CatalogPrompts extends SessionPromptsController {
   Future<void> refresh() async {}
 
   @override
-  Future<void> addPrompt(String text) async => _replace([
-    ...state.prompts,
-    SessionPromptSchema(
-      id: _nextId++,
-      prompt: text,
-      position: state.prompts.length,
-      consumedRoundNumbers: const [],
-    ),
-  ]);
+  Future<bool> addPrompt(String text) async {
+    _replace([
+      ...state.prompts,
+      SessionPromptSchema(
+        id: _nextId++,
+        prompt: text,
+        position: state.prompts.length,
+        consumedRoundNumbers: const [],
+      ),
+    ]);
+    return true;
+  }
 
   @override
-  Future<void> editPrompt(int id, String text) async => _replace([
-    for (final prompt in state.prompts)
-      if (prompt.id == id)
-        SessionPromptSchema(
-          id: id,
-          prompt: text,
-          position: prompt.position,
-          consumedRoundNumbers: prompt.consumedRoundNumbers,
-        )
-      else
-        prompt,
-  ]);
+  Future<bool> editPrompt(int id, String text) async {
+    _replace([
+      for (final prompt in state.prompts)
+        if (prompt.id == id)
+          SessionPromptSchema(
+            id: id,
+            prompt: text,
+            position: prompt.position,
+            consumedRoundNumbers: prompt.consumedRoundNumbers,
+          )
+        else
+          prompt,
+    ]);
+    return true;
+  }
 
   @override
-  Future<void> deletePrompt(int id) async =>
-      _replace([...state.prompts.where((prompt) => prompt.id != id)]);
+  Future<bool> deletePrompt(int id) async {
+    _replace([...state.prompts.where((prompt) => prompt.id != id)]);
+    return true;
+  }
 
   @override
-  Future<void> reorderPrompt(int id, int newIndex) async {
+  Future<bool> reorderPrompt(int id, int newIndex) async {
     final prompts = state.prompts.toList();
     final prompt = prompts.firstWhere((prompt) => prompt.id == id);
     prompts
       ..remove(prompt)
       ..insert(newIndex.clamp(0, prompts.length), prompt);
     _replace(prompts);
+    return true;
   }
 }
 

@@ -8,57 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
+import '../../auth/screens/auth_screen_test_support.dart';
 import 'package:totem_app/features/profile/screens/profile_details_screen.dart';
+
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
-
-final class _FakeAuthController extends MobileAuthController {
-  _FakeAuthController(this.user);
-
-  @override
-  final UserSchema user;
-
-  @override
-  AuthState build() => AuthState.authenticated(user: user);
-
-  @override
-  bool get isAuthenticated => true;
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-}
-
-final class _FakeUserProfileController extends UserProfileController {
-  _FakeUserProfileController(this.onUpdate);
-
-  final Future<bool> Function({required String name, required String email})
-  onUpdate;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<bool> updateUserProfile({
-    String? name,
-    String? email,
-    Object? profileImage,
-    Object? profileAvatarType,
-    String? avatarSeed,
-  }) {
-    return onUpdate(name: name ?? '', email: email ?? '');
-  }
-}
 
 void main() {
   final user = UserSchema(
@@ -71,9 +27,11 @@ void main() {
 
   Future<void> pumpScreen(
     WidgetTester tester, {
-    required _FakeUserProfileController profile,
+    required TestUserProfileController profile,
   }) async {
-    final auth = _FakeAuthController(user);
+    final auth = TestMobileAuthController(
+      initialState: AuthState.authenticated(user: user),
+    );
     var scheduled = false;
     await tester.pumpWidget(
       ProviderScope(
@@ -109,15 +67,19 @@ void main() {
   testWidgets(
     'profile save exposes loading and prevents duplicate submission',
     (tester) async {
-      final update = Completer<bool>();
+      final update = Completer<void>();
       var calls = 0;
-      final profile = _FakeUserProfileController(({
-        required name,
-        required email,
-      }) {
-        calls++;
-        return update.future;
-      });
+      final profile = TestUserProfileController()
+        ..setUpdateUserProfileHandler(({
+          name,
+          email,
+          profileImage,
+          profileAvatarType,
+          avatarSeed,
+        }) {
+          calls++;
+          return update.future;
+        });
       await pumpScreen(tester, profile: profile);
 
       await tester.enterText(
@@ -138,7 +100,7 @@ void main() {
       await tester.tap(find.byType(mui.ElevatedButton));
       check(calls).equals(1);
 
-      update.complete(true);
+      update.complete();
       await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -149,13 +111,19 @@ void main() {
     tester,
   ) async {
     var calls = 0;
-    final profile = _FakeUserProfileController(({
-      required name,
-      required email,
-    }) {
-      calls++;
-      return Future.value(calls > 1);
-    });
+    final profile = TestUserProfileController()
+      ..setUpdateUserProfileHandler(({
+        name,
+        email,
+        profileImage,
+        profileAvatarType,
+        avatarSeed,
+      }) {
+        calls++;
+        return calls > 1
+            ? Future<void>.value()
+            : Future<void>.error(StateError('save failed'));
+      });
     await pumpScreen(tester, profile: profile);
 
     await tester.enterText(find.byType(mui.TextFormField).at(0), 'Retry name');

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
@@ -206,14 +207,18 @@ class _ParticipantControlButtonState
     BuildContext dialogContext,
     WidgetRef dialogRef,
     SessionAction action,
-    Future<void> Function(SessionKeeperController keeper) command,
+    AsyncValueSetter<SessionKeeperController> command,
   ) async {
     final feedback = dialogRef.read(sessionActionFeedbackProvider.notifier);
     final session = dialogRef.read(currentSessionProvider);
     // The tile can unmount while the command runs, e.g. after a removal.
     final name = widget.participant.name;
     try {
-      if (session != null) await command(session.keeper);
+      if (session != null) {
+        await command(
+          ref.read(sessionKeeperControllerProvider(session).notifier),
+        );
+      }
     } catch (error, stackTrace) {
       feedback.report(action, error, subject: name, stackTrace: stackTrace);
     } finally {

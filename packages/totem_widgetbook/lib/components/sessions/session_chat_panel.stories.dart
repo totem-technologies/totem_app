@@ -1,9 +1,8 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:material_ui/material_ui.dart' hide ConnectionState;
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
-import 'package:totem_core/features/sessions/models/session_chat_message.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/session_chat_panel.dart';
 import 'package:totem_widgetbook/utils/session_panel_frame.dart';
@@ -27,30 +26,6 @@ class SessionChatPanelInput {
   final bool sheet;
 }
 
-/// Messaging reads the signed-in user only to pick the local identity.
-class _SignedOutAuthController extends AuthController {
-  @override
-  AuthState build() => AuthState.unauthenticated();
-
-  @override
-  bool get isAuthenticated => false;
-
-  @override
-  UserSchema? get user => null;
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  Future<void> checkExistingAuth() async {}
-}
-
 final _participants = [
   for (var index = 0; index < 4; index++)
     ParticipantInfo(
@@ -60,29 +35,6 @@ final _participants = [
     ),
 ];
 
-List<SessionChatMessage> _messages({required bool keeper}) {
-  final start = DateTime.utc(2026, 11, 4, 18).millisecondsSinceEpoch;
-  final keeperParticipant = _participants.first;
-  return [
-    SessionChatMessage(
-      id: 'message-1',
-      message: 'Welcome, everyone. We will begin in a minute.',
-      timestamp: start,
-      sender: keeper,
-      senderIdentity: keeperParticipant.identity,
-      participant: keeperParticipant,
-    ),
-    SessionChatMessage(
-      id: 'message-2',
-      message: 'Tonight we are sharing moments when we felt at home.',
-      timestamp: start + const Duration(minutes: 1).inMilliseconds,
-      sender: keeper,
-      senderIdentity: keeperParticipant.identity,
-      participant: keeperParticipant,
-    ),
-  ];
-}
-
 final defaults = _Defaults(
   setup: (context, child, args) => Story.defaultSetup(
     context,
@@ -91,17 +43,36 @@ final defaults = _Defaults(
       sheet: args.sheet,
       overrides: [
         catalogUserProfiles(),
-        authControllerProvider.overrideWith(_SignedOutAuthController.new),
-        isCurrentUserKeeperProvider.overrideWithValue(args.keeper),
-        keeperIdentityProvider.overrideWithValue(_participants.first.identity),
-        localParticipantIdentityProvider.overrideWithValue(
-          args.keeper
-              ? _participants.first.identity
-              : _participants[1].identity,
-        ),
-        sessionParticipantsProvider.overrideWithValue(_participants),
-        sessionMessagesProvider.overrideWithValue(
-          _messages(keeper: args.keeper),
+        currentSessionStateProvider.overrideWithValue(
+          SessionRoomState(
+            connection: const ConnectionState(
+              phase: SessionPhase.connected,
+              state: RoomConnectionState.connected,
+            ),
+            participants: ParticipantsState(
+              participants: [
+                for (var index = 0; index < _participants.length; index++)
+                  ParticipantInfo(
+                    sid: _participants[index].sid,
+                    identity: _participants[index].identity,
+                    name: _participants[index].name,
+                    isLocal: args.keeper ? index == 0 : index == 1,
+                  ),
+              ],
+            ),
+            turn: SessionTurnState(
+              roomState: RoomState(
+                sessionSlug: 'catalog-session',
+                version: 1,
+                status: RoomStatus.active,
+                turnState: TurnState.speaking,
+                statusDetail: const RoomStateStatusDetailActive(ActiveDetail()),
+                talkingOrder: const [],
+                keeper: _participants.first.identity,
+                roundNumber: 1,
+              ),
+            ),
+          ),
         ),
       ],
       child: child,

@@ -7,25 +7,54 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
+import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
+import '../../controllers/core/session_controller_mock.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
+
+SessionChatService? _testChat;
+String? _testLocalIdentity;
+
+class _TestThreadTarget extends SessionChatThreadTarget {
+  @override
+  String? build() => null;
+
+  @override
+  void selectThread(String? identity) => state = identity;
+}
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
   List<SessionChatMessage> build() => const [];
 
-  void set(SessionChatMessage message) {
-    if (!state.contains(message)) state = [...state, message];
+  void set(SessionChatMessage message) => setAll([...state, message]);
+
+  void setAll(List<SessionChatMessage> messages) {
+    for (final message in messages) {
+      if (!state.contains(message)) {
+        if (_testLocalIdentity == null) {
+          _testChat?.add(message);
+        } else {
+          _testChat?.markUnread(
+            message.threadTargetFor(_testLocalIdentity),
+            message: message,
+          );
+        }
+      }
+    }
+    state = messages;
   }
 
-  void remove(SessionChatMessage message) =>
-      state = state.where((entry) => entry != message).toList();
+  void remove(SessionChatMessage message) {
+    _testChat?.removeUnreadMessage(message.threadTargetFor(null), message);
+    state = state.where((entry) => entry != message).toList();
+  }
 }
 
 final _testMessagesProvider =
@@ -45,6 +74,7 @@ Finder findPendingBadge() {
 
 void main() {
   setUp(() {
+    _testLocalIdentity = null;
     LeakTesting.settings = LeakTesting.settings.withIgnored(
       classes: <String>['TextPainter'],
     );
@@ -55,9 +85,27 @@ void main() {
     required Widget child,
     List<Object?> overrides = const [],
   }) async {
+    final fixture = FakeSessionControllerFixture();
+    final session = FakeSessionController(fixture: fixture);
+    _testChat = fixture.chat;
     await tester.pumpWidget(
       ProviderScope(
-        overrides: overrides.cast(),
+        overrides: [
+          sessionScopeProvider.overrideWithValue(
+            const SessionOptions(
+              sessionSlug: 'test-session',
+              token: 'test-token',
+              cameraEnabled: false,
+              microphoneEnabled: false,
+              speakerEnabled: true,
+              cameraOptions: SessionController.defaultCameraCaptureOptions,
+            ),
+          ),
+          localParticipantIdentityProvider.overrideWithValue(null),
+          currentSessionProvider.overrideWith((ref) => session),
+          currentSessionStateProvider.overrideWith((ref) => null),
+          ...overrides.cast(),
+        ],
         child: MaterialApp(
           home: Scaffold(
             body: Align(
@@ -71,6 +119,58 @@ void main() {
       ),
     );
   }
+
+  testWidgets(
+    'session unread owner processes multiple arrivals without button',
+    (tester) async {
+      await pumpWidget(
+        tester,
+        child: Consumer(
+          builder: (context, ref, child) {
+            ref.watch(sessionChatUnreadThreadsProvider);
+            return const SizedBox.shrink();
+          },
+        ),
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.unauthenticated()),
+          ),
+          sessionMessagesProvider.overrideWith(
+            (ref) => ref.watch(_testMessagesProvider),
+          ),
+        ],
+      );
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(Consumer)),
+      );
+      container.read(_testMessagesProvider.notifier).setAll([
+        SessionChatMessage(
+          id: 'one',
+          sender: false,
+          message: 'one',
+          timestamp: 1,
+          recipientIdentity: 'local',
+          participant: testParticipant('peer-one'),
+        ),
+        SessionChatMessage(
+          id: 'two',
+          sender: false,
+          message: 'two',
+          timestamp: 2,
+          recipientIdentity: 'local',
+          participant: testParticipant('peer-two'),
+        ),
+      ]);
+      await tester.pump();
+      await tester.pump();
+
+      check(container.read(sessionChatUnreadThreadsProvider))
+        ..contains('peer-one')
+        ..contains('peer-two');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'unsending unread messages clears only the matching notification and unread state',
@@ -110,6 +210,7 @@ void main() {
       messages.set(second);
       await tester.pump();
       messages.remove(second);
+      await tester.pump();
       await tester.pumpAndSettle();
       check(find.text('Unsent message').evaluate()).isEmpty();
       check(find.text('Earlier message').evaluate()).isEmpty();
@@ -120,6 +221,147 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('announces the newest batch message outside the open thread', (
+    tester,
+  ) async {
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.unauthenticated()),
+        ),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
+        ),
+        sessionParticipantsProvider.overrideWith(
+          (ref) => [testParticipant('peer-one'), testParticipant('peer-two')],
+        ),
+      ],
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ActionBarChatButton)),
+      listen: false,
+    );
+    container
+        .read(sessionPresentationProvider.notifier)
+        .openPanel(SessionPanel.chat);
+    container
+        .read(sessionChatThreadTargetProvider.notifier)
+        .selectThread('peer-two');
+    await tester.pump();
+
+    container.read(_testMessagesProvider.notifier).setAll([
+      SessionChatMessage(
+        id: 'peer-one-message',
+        sender: false,
+        message: 'Peer one needs help',
+        timestamp: 1,
+        recipientIdentity: 'local',
+        participant: testParticipant('peer-one'),
+      ),
+      SessionChatMessage(
+        id: 'peer-two-message',
+        sender: false,
+        message: 'Peer two needs help',
+        timestamp: 2,
+        recipientIdentity: 'local',
+        participant: testParticipant('peer-two'),
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    check(tester.widgetList(find.text('Peer one needs help'))).length.equals(1);
+    check(tester.widgetList(find.text('Peer two needs help'))).isEmpty();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('skips a pending notification when its thread becomes visible', (
+    tester,
+  ) async {
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.unauthenticated()),
+        ),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
+        ),
+      ],
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ActionBarChatButton)),
+      listen: false,
+    );
+    container
+        .read(_testMessagesProvider.notifier)
+        .set(
+          SessionChatMessage(
+            id: 'visible-before-frame',
+            sender: false,
+            message: 'Already visible',
+            timestamp: 1,
+            recipientIdentity: 'local',
+            participant: testParticipant('peer'),
+          ),
+        );
+    container
+        .read(sessionPresentationProvider.notifier)
+        .openPanel(SessionPanel.chat);
+    container
+        .read(sessionChatThreadTargetProvider.notifier)
+        .selectThread('peer');
+    await tester.pump();
+    await tester.pump();
+
+    check(find.text('Already visible').evaluate()).isEmpty();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('drops a pending notification when its message is unsent', (
+    tester,
+  ) async {
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.unauthenticated()),
+        ),
+        sessionMessagesProvider.overrideWith(
+          (ref) => ref.watch(_testMessagesProvider),
+        ),
+      ],
+    );
+
+    final messages = ProviderScope.containerOf(
+      tester.element(find.byType(ActionBarChatButton)),
+      listen: false,
+    ).read(_testMessagesProvider.notifier);
+    const message = SessionChatMessage(
+      id: 'unsent-before-frame',
+      sender: false,
+      message: 'This was unsent',
+      timestamp: 1,
+    );
+    messages
+      ..set(message)
+      ..remove(message);
+    await tester.pump();
+    await tester.pump();
+
+    check(find.text('This was unsent').evaluate()).isEmpty();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 
   testWidgets('shows pending badge and opens chat via the shared flag', (
     tester,
@@ -153,6 +395,7 @@ void main() {
         );
 
     await tester.pump();
+    await tester.pump();
 
     check(tester.widgetList(findPendingBadge())).length.equals(1);
     check(
@@ -161,6 +404,7 @@ void main() {
     check(tester.widgetList(find.text('hello from chat'))).length.equals(1);
 
     await tester.tap(find.bySemanticsLabel('Chat'));
+    await tester.pump();
     await tester.pump();
 
     // Button only toggles the shared flag; the room screen presents chat.
@@ -228,6 +472,7 @@ void main() {
           container.read(sessionChatThreadTargetProvider),
         ).equals('keeper-1');
         container.read(_testMessagesProvider.notifier).set(message);
+        await tester.pump();
         await tester.pump();
         check(
           container.read(sessionChatUnreadThreadsProvider).contains(null),
@@ -310,6 +555,8 @@ void main() {
         ),
         isCurrentUserKeeperProvider.overrideWith((ref) => false),
         currentSessionEventProvider.overrideWith((ref) => null),
+        sessionParticipantsProvider.overrideWith((ref) => const []),
+        keeperIdentityProvider.overrideWith((ref) => null),
       ],
     );
 
@@ -376,10 +623,12 @@ void main() {
           ),
         );
     await tester.pump();
+    await tester.pump();
 
     check(
       tester.widgetList(find.text('New message from Lucas')),
     ).length.equals(1);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -433,13 +682,16 @@ void main() {
             ),
           );
       await tester.pump();
+      await tester.pump();
 
       check(tester.widgetList(findPendingBadge())).length.equals(1);
       check(
         tester.widgetList(find.textContaining('New message')),
       ).length.equals(1);
 
-      container.read(sessionChatThreadTargetProvider.notifier).target = 'lucas';
+      container
+          .read(sessionChatThreadTargetProvider.notifier)
+          .selectThread('lucas');
       await tester.pump();
       await tester.pump();
 
@@ -450,6 +702,7 @@ void main() {
   testWidgets('Chat opens the private thread that sent the notification', (
     tester,
   ) async {
+    _testLocalIdentity = 'keeper-1';
     await pumpWidget(
       tester,
       child: const ActionBarChatButton(),
@@ -473,6 +726,9 @@ void main() {
         ),
         isCurrentUserKeeperProvider.overrideWith((ref) => true),
         currentSessionEventProvider.overrideWith((ref) => null),
+        sessionParticipantsProvider.overrideWith((ref) => const []),
+        keeperIdentityProvider.overrideWith((ref) => null),
+        sessionChatThreadTargetProvider.overrideWith(_TestThreadTarget.new),
       ],
     );
 
@@ -490,6 +746,7 @@ void main() {
             participant: testParticipant('keeper-1', name: 'Bruno Keeper'),
           ),
         );
+    await tester.pump();
     await tester.pump();
 
     check(

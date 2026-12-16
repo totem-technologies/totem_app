@@ -53,9 +53,10 @@ class SessionCommandGate {
   SessionCommandGate(this.captureValidity);
   final bool Function() Function() captureValidity;
   final _busy = <Object>{};
-  int _sequence = 0;
+  final _failures = <Object, SessionCommandFailure>{};
   bool _disposed = false;
-  SessionCommandFailure? lastFailure;
+  SessionCommandFailure? get lastFailure =>
+      _failures.isEmpty ? null : _failures.values.last;
 
   Future<T> run<T>(
     Future<T> Function(bool Function() current) action, {
@@ -68,7 +69,6 @@ class SessionCommandGate {
       );
     }
     _busy.add(key);
-    final sequence = ++_sequence;
     final valid = captureValidity();
     bool current() => !_disposed && valid();
     try {
@@ -79,11 +79,14 @@ class SessionCommandGate {
         );
       }
       final result = await action(current);
-      if (sequence == _sequence) lastFailure = null;
+      if (!_disposed) _failures.remove(key);
       return result;
     } catch (error) {
-      if (sequence == _sequence) {
-        lastFailure = SessionCommandFailure.from(error);
+      if (!_disposed ||
+          (error is SessionCommandException &&
+              error.kind == SessionCommandFailureKind.superseded)) {
+        _failures.remove(key);
+        _failures[key] = SessionCommandFailure.from(error);
       }
       rethrow;
     } finally {

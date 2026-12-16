@@ -38,7 +38,14 @@ Future<void> sharedMain(
         overrides: providerOverrides,
         retry: _retryPolicy,
       );
-      await container.read(authControllerProvider.notifier).checkExistingAuth();
+      try {
+        await container
+            .read(authControllerProvider.notifier)
+            .checkExistingAuth();
+      } catch (_) {
+        container.dispose();
+        rethrow;
+      }
       runApp(UncontrolledProviderScope(container: container, child: rootChild));
     }
 
@@ -58,10 +65,12 @@ Future<void> sharedMain(
       message: 'App startup failed',
     );
     runApp(
-      MaterialApp(
-        theme: AppTheme.lightTheme,
-        debugShowCheckedModeBanner: false,
-        home: const ErrorScreen(hideAppBar: true),
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          debugShowCheckedModeBanner: false,
+          home: const ErrorScreen(hideAppBar: true),
+        ),
       ),
     );
   }

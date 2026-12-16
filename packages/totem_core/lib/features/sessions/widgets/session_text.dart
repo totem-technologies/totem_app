@@ -11,8 +11,8 @@ class SessionTitle extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final session = ref.watch(currentSessionProvider);
-    final title = session?.session?.title ?? session?.room?.name;
+    final runtime = ref.watch(currentSessionRuntimeProvider);
+    final title = runtime?.session?.title ?? runtime?.legacyRoom?.name;
     if (title == null) return const SizedBox.shrink();
 
     return Align(

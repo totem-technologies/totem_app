@@ -10,8 +10,6 @@ import 'package:totem_core/shared/logger.dart';
 
 part 'space_repository.g.dart';
 
-Duration? _noRetry(int retryCount, Object error) => null;
-
 bool _isRecoverableNetworkFailure(Object error) =>
     error is AppNetworkException ||
     (error is ApiError && error.statusCode >= 500);
@@ -98,34 +96,87 @@ Future<List<SpaceSchema>> listSubscribedSpaces(Ref ref) async {
   }
 }
 
-@riverpod
-Future<bool> subscribeToSpace(Ref ref, String spaceSlug) {
-  final mobileApiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<bool>(
-    apiCall: () => mobileApiService.spaces.totemSpacesMobileApiSubscribeToSpace(
-      spaceSlug: spaceSlug,
-    ),
-    operationName: 'subscribe to space',
-    diagnostics: {'space_slug': spaceSlug},
-  );
-}
+@Riverpod(keepAlive: true)
+class SpaceRepository extends _$SpaceRepository {
+  @override
+  void build() {}
 
-@riverpod
-Future<bool> unsubscribeFromSpace(Ref ref, String spaceSlug) async {
-  final mobileApiService = ref.read(apiServiceProvider);
-  final success = await RepositoryUtils.handleApiCall<bool>(
-    apiCall: () => mobileApiService.spaces
-        .totemSpacesMobileApiUnsubscribeToSpace(spaceSlug: spaceSlug),
-    operationName: 'unsubscribe from space',
-    diagnostics: {'space_slug': spaceSlug},
-  );
-
-  if (ref.mounted) {
-    final refreshable = ref.refresh(listSubscribedSpacesProvider.future);
-    await refreshable;
+  Future<bool> subscribe(String spaceSlug) async {
+    final api = ref.read(apiServiceProvider);
+    final success = await RepositoryUtils.handleApiCall<bool>(
+      apiCall: () =>
+          api.spaces.totemSpacesMobileApiSubscribeToSpace(spaceSlug: spaceSlug),
+      operationName: 'subscribe to space',
+      diagnostics: {'space_slug': spaceSlug},
+    );
+    if (success) ref.invalidate(listSubscribedSpacesProvider);
+    return success;
   }
 
-  return success;
+  Future<bool> unsubscribe(String spaceSlug) async {
+    final api = ref.read(apiServiceProvider);
+    final success = await RepositoryUtils.handleApiCall<bool>(
+      apiCall: () => api.spaces.totemSpacesMobileApiUnsubscribeToSpace(
+        spaceSlug: spaceSlug,
+      ),
+      operationName: 'unsubscribe from space',
+      diagnostics: {'space_slug': spaceSlug},
+    );
+    if (success) ref.invalidate(listSubscribedSpacesProvider);
+    return success;
+  }
+
+  Future<bool> confirmRsvp(String sessionSlug) async {
+    final api = ref.read(apiServiceProvider);
+    try {
+      final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
+        apiCall: () =>
+            api.spaces.totemSpacesMobileApiRsvpConfirm(eventSlug: sessionSlug),
+        operationName: 'confirm RSVP for $sessionSlug',
+        diagnostics: {'event_slug': sessionSlug},
+        shouldReport: (error) => !_isExpectedRsvpConfirmConflict(error),
+      );
+      return session.attending;
+    } on ApiError<SessionDetailSchema, SessionConflictSchema> catch (error) {
+      final conflict = error.error;
+      if (error.statusCode == 409 && conflict != null) {
+        throw RsvpConflictException(conflict, cause: error);
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> cancelRsvp(String sessionSlug) async {
+    final api = ref.read(apiServiceProvider);
+    final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
+      apiCall: () =>
+          api.spaces.totemSpacesMobileApiRsvpCancel(eventSlug: sessionSlug),
+      operationName: 'cancel RSVP for $sessionSlug',
+      diagnostics: {'event_slug': sessionSlug},
+    );
+    return session.attending;
+  }
+
+  Future<bool> forceConfirmRsvp(
+    String sessionSlug,
+    List<String> conflictingSessionSlugs,
+  ) async {
+    final api = ref.read(apiServiceProvider);
+    final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
+      apiCall: () => api.spaces.totemSpacesMobileApiRsvpResolveConflicts(
+        eventSlug: sessionSlug,
+        body: ResolveConflictsSchema(
+          conflictingSessionSlugs: conflictingSessionSlugs,
+        ),
+      ),
+      operationName: 'switch RSVP to $sessionSlug',
+      diagnostics: {
+        'event_slug': sessionSlug,
+        'conflicting_session_slugs': conflictingSessionSlugs,
+      },
+    );
+    return session.attending;
+  }
 }
 
 @riverpod
@@ -235,34 +286,6 @@ Future<SummarySpacesSchema> spacesSummary(Ref ref) async {
   }
 }
 
-@Riverpod(retry: _noRetry)
-Future<bool> rsvpConfirm(Ref ref, String sessionSlug) async {
-  final mobileApiService = ref.read(apiServiceProvider);
-
-  try {
-    final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
-      apiCall: () => mobileApiService.spaces.totemSpacesMobileApiRsvpConfirm(
-        eventSlug: sessionSlug,
-      ),
-      operationName: 'confirm RSVP for $sessionSlug',
-      diagnostics: {'event_slug': sessionSlug},
-      // A conflict is an expected response only for the initial RSVP request.
-      // Resolve-conflicts and all other calls retain the default reporting.
-      shouldReport: (error) => !_isExpectedRsvpConfirmConflict(error),
-    );
-    return session.attending;
-  } on ApiError<SessionDetailSchema, SessionConflictSchema> catch (error) {
-    final conflictingSession = error.error;
-    if (error.statusCode == 409 && conflictingSession != null) {
-      throw RsvpConflictException(conflictingSession, cause: error);
-    }
-
-    return false;
-  } catch (_) {
-    return false;
-  }
-}
-
 /// Indicates that an RSVP could not be confirmed because the user is already
 /// attending another session at the same time.
 final class RsvpConflictException implements Exception {
@@ -270,51 +293,4 @@ final class RsvpConflictException implements Exception {
 
   final SessionConflictSchema conflict;
   final Object? cause;
-}
-
-@riverpod
-Future<bool> rsvpCancel(Ref ref, String sessionSlug) async {
-  final mobileApiService = ref.read(apiServiceProvider);
-
-  try {
-    final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
-      apiCall: () => mobileApiService.spaces.totemSpacesMobileApiRsvpCancel(
-        eventSlug: sessionSlug,
-      ),
-      operationName: 'cancel RSVP for $sessionSlug',
-      diagnostics: {'event_slug': sessionSlug},
-    );
-    return session.attending;
-  } catch (_) {
-    return false;
-  }
-}
-
-@riverpod
-Future<bool> rsvpForceConfirm(
-  Ref ref,
-  String sessionSlug,
-  List<String> conflictingSessionSlugs,
-) async {
-  final mobileApiService = ref.read(apiServiceProvider);
-
-  try {
-    final session = await RepositoryUtils.handleApiCall<SessionDetailSchema>(
-      apiCall: () =>
-          mobileApiService.spaces.totemSpacesMobileApiRsvpResolveConflicts(
-            eventSlug: sessionSlug,
-            body: ResolveConflictsSchema(
-              conflictingSessionSlugs: conflictingSessionSlugs,
-            ),
-          ),
-      operationName: 'switch RSVP to $sessionSlug',
-      diagnostics: {
-        'event_slug': sessionSlug,
-        'conflicting_session_slugs': conflictingSessionSlugs,
-      },
-    );
-    return session.attending;
-  } catch (_) {
-    return false;
-  }
 }

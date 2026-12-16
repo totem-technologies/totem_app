@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/ui/recovery.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
@@ -33,7 +34,7 @@ class SessionKeyboardShortcuts extends ConsumerStatefulWidget {
   /// Handles Escape when nothing in the room has focus; returns whether it
   /// did. A focused widget, popup or dialog gets Escape through the focus
   /// tree instead, so it closes first.
-  final bool Function()? onEscape;
+  final ValueGetter<bool>? onEscape;
 
   @override
   ConsumerState<SessionKeyboardShortcuts> createState() =>
@@ -126,7 +127,10 @@ class _SessionKeyboardShortcutsState
 
     final reaction = _reactionForKey(event.logicalKey);
     if (reaction != null) {
-      unawaited(session.messaging.sendReaction(reaction));
+      unawaited(
+        ref.read(currentSessionRuntimeProvider)?.reactions?.send(reaction) ??
+            Future.value(),
+      );
       return true;
     }
 
@@ -193,8 +197,10 @@ class _SessionKeyboardShortcutsState
     if (_isTogglingCamera) return;
     _isTogglingCamera = true;
     try {
-      final devices = session.devices;
-      if (devices.isCameraEnabled) {
+      final devices = ref.read(
+        sessionDeviceControllerProvider(session).notifier,
+      );
+      if (ref.read(sessionDeviceControllerProvider(session)).isCameraEnabled) {
         await devices.disableCamera();
       } else {
         await turnOnMedia(context, ref, devices.control(MediaKind.camera));
@@ -210,8 +216,12 @@ class _SessionKeyboardShortcutsState
     if (_isTogglingMicrophone) return;
     _isTogglingMicrophone = true;
     try {
-      final devices = session.devices;
-      if (devices.isMicrophoneEnabled) {
+      final devices = ref.read(
+        sessionDeviceControllerProvider(session).notifier,
+      );
+      if (ref
+          .read(sessionDeviceControllerProvider(session))
+          .isMicrophoneEnabled) {
         await devices.disableMicrophone();
       } else {
         await turnOnMedia(context, ref, devices.control(MediaKind.microphone));

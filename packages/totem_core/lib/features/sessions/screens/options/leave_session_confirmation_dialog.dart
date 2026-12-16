@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart'
     as mobile_api
     show RoomStatus;
+
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/options/session_actions.dart';
 import 'package:totem_core/shared/router.dart';
@@ -29,17 +30,14 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
       content: canEnd
           ? 'Would you like to end the session for everyone or leave without ending it?'
           : 'Are you sure you want to leave this session?',
-      confirmButtonText: canEnd ? 'End for everyone' : 'Leave session',
+      confirmButtonText: canEnd ? 'End session for everyone' : 'Leave session',
       // Ending owns its backend deadline; a dialog timeout would race it.
       actionTimeout: null,
       onConfirm: () async {
         if (canEnd) {
           final currentSession = ref.read(currentSessionProvider);
           if (currentSession == null) return;
-          final ended = await endSessionWithErrorHandling(
-            context,
-            currentSession,
-          );
+          final ended = await endSessionWithErrorHandling(ref, currentSession);
           if (!ended) return;
           TotemRouter.instance.setTabCloseConfirmationEnabled(false);
           if (context.mounted) {
@@ -58,7 +56,7 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
               Navigator.of(context).pop(SessionExitAction.leave);
             },
             type: ConfirmationDialogType.destructive,
-            child: const Text('Leave without ending'),
+            child: const Text('Leave session'),
           ),
       ],
     );

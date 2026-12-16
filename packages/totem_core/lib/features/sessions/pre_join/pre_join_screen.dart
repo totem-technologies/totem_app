@@ -232,9 +232,9 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     if (_signingUpForOffer || !mounted) return;
     setState(() => _signingUpForOffer = true);
     try {
-      final attending = await ref.refresh(
-        rsvpConfirmProvider(sessionSlug).future,
-      );
+      final attending = await ref
+          .read(spaceRepositoryProvider.notifier)
+          .confirmRsvp(sessionSlug);
       if (!mounted) return;
       setState(() {
         _signingUpForOffer = false;

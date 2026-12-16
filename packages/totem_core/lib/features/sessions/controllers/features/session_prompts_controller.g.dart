@@ -72,7 +72,7 @@ final class SessionPromptsControllerProvider
 }
 
 String _$sessionPromptsControllerHash() =>
-    r'f51254e8ea3a245dabcc8dae6f148f0ebd2b80f6';
+    r'f06731750b18081c76baa8142452faaaa51344de';
 
 /// The sole client-side owner of a session's prepared-prompt collection.
 ///

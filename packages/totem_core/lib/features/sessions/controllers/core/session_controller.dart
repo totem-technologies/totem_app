@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderFamily;
+
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -21,9 +23,8 @@ import 'package:totem_core/features/sessions/controllers/features/session_infra_
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
 import 'package:totem_core/features/sessions/controllers/utils.dart';
-import 'package:totem_core/features/sessions/media/local_media.dart';
+
 import 'package:totem_core/features/sessions/media/participant_info.dart';
-import 'package:totem_core/features/sessions/media/room_media.dart';
 import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
     as compatibility;
 import 'package:totem_core/features/sessions/media/session_transport_factory_provider.dart';
@@ -65,79 +66,40 @@ enum RoomScreen {
   listening,
 }
 
-/// The reason the session was diconnected.
-///
-/// See also:
-///
-///  * [SessionTransportDisconnectReason], the transport disconnection reason.
-enum SessionDisconnectedReason {
-  /// The same account joined from another device and replaced this device.
-  movedToAnotherDevice,
-
-  /// The session has ended normally, usually by the keeper.
-  keeperEnded,
-
-  /// The keeper left the session and didn't come back within the timeout period.
-  keeperAbsent,
-
-  /// The keeper never joined the session and it ended after the timeout period.
-  roomEmpty,
-
-  /// The user was kicked out of the session by the keeper.
-  removed,
-
-  /// The user was banned from the session by the keeper.
-  banned,
-
-  /// The user was disconnected for an unknown reason.
-  other,
-}
-
 @riverpod
 class SessionController extends _$SessionController {
-  SessionRoomState get admissionState => state;
   SessionRuntime? _runtime;
-  SessionRuntime get runtime =>
+  SessionRuntime _requireRuntime() =>
       _runtime ?? (throw StateError('Session runtime is not initialized'));
-  SessionAdmissionService get admission =>
-      runtime.admission ??= SessionAdmissionService(ref, this);
+
   SessionTransport? get _transport => _runtime?.transport;
   set _transport(SessionTransport? value) {
-    if (value != null) runtime.installCompatibilityTransport(value);
+    if (value != null) _requireRuntime().installCompatibilityTransport(value);
   }
 
-  SessionTransport? get transport => _transport;
-  SessionAttempt? get activeAttempt => _runtime?.activeAttempt;
-  // B2/C2 compatibility only: this getter never owns the SDK room.
-  compatibility.LegacySessionRoom? get room =>
-      compatibility.legacyRoom(_transport);
+  // B2/C2 compatibility only: this method never owns the SDK room.
   @visibleForTesting
-  set room(compatibility.LegacySessionRoom? value) {
-    if (identical(room, value)) return;
+  void installLegacyRoom(compatibility.LegacySessionRoom? value) {
+    if (identical(compatibility.legacyRoom(_transport), value)) return;
     if (value == null) return;
     _transport = compatibility.wrapLegacyRoom(
       value,
       options.cameraOptions,
-      localMedia: localMedia,
-      roomMedia: roomMedia,
+      localMedia: _requireRuntime().factory.localMedia,
+      roomMedia: _requireRuntime().factory.roomMedia,
     );
   }
 
-  late SessionTransportFactory _transportFactory;
-  LocalMedia get localMedia => _transportFactory.localMedia;
-  RoomMedia get roomMedia => _transportFactory.roomMedia;
   Set<String>? _admittedMediaRecipients;
   Set<String>? _appliedMediaRecipients;
   bool? _appliedAllParticipantsAllowed;
 
-  JoinMediaOwner get _joinMediaOwner => runtime.media;
+  JoinMediaOwner get _joinMediaOwner => _requireRuntime().media;
 
   /// What made the latest join or activation fail, if it failed with an
   /// error. Cleared when a new attempt starts, so the pre-join screen can
   /// explain a failure that [join] only reports as a [SessionJoinResult].
   /// Falls back to what the runtime caught outside the join operation.
-  Object? get lastJoinFailure => _lastJoinFailure ?? _runtime?.lastFailure;
-  Object? _lastJoinFailure;
 
   /// The sync timer periodically checks for changes in the room state
   /// and participants list, to keep the UI up to date.
@@ -147,7 +109,6 @@ class SessionController extends _$SessionController {
   static const _statePollInterval = Duration(seconds: 15);
 
   String? _lastMetadata;
-  SessionDetailSchema? session;
   static const SessionStateReducer _stateReducer = SessionStateReducer();
 
   /// The capture framerate caps both the local self-view and the published
@@ -173,26 +134,6 @@ class SessionController extends _$SessionController {
     speakerEnabled: speakerEnabled,
   );
 
-  SessionDeviceController get devices {
-    return ref.read(sessionDeviceControllerProvider(this).notifier);
-  }
-
-  SessionMessagingController? _messaging;
-
-  SessionMessagingController get messaging {
-    final existing = _messaging;
-    if (existing != null) return existing;
-    final controller = ref.read(
-      sessionMessagingControllerProvider(this).notifier,
-    );
-    _messaging = controller;
-    return controller;
-  }
-
-  SessionKeeperController get keeper {
-    return ref.read(sessionKeeperControllerProvider(this).notifier);
-  }
-
   bool isCurrentUserKeeper() {
     final currentUserSlug = ref.read(
       authControllerProvider.select((auth) => auth.user?.slug.value),
@@ -202,13 +143,11 @@ class SessionController extends _$SessionController {
   }
 
   late SessionChatService _chat;
-  SessionChatService get chat => _chat;
   late SessionReactionsService _reactions;
-  SessionReactionsService get reactions => _reactions;
   SessionReactionBuffer? _reactionBuffer;
-  SessionReactionBuffer? get reactionBuffer => _reactionBuffer;
+
   late SessionPacketRouter _packets;
-  void addSessionChatMessage(SessionChatMessage message) => chat.add(message);
+  void addSessionChatMessage(SessionChatMessage message) => _chat.add(message);
 
   void markParticipantRemoved(RemoveReason reason) {
     _dispatch(ParticipantRemoved(reason));
@@ -246,22 +185,30 @@ class SessionController extends _$SessionController {
 
   @override
   SessionRoomState build(SessionOptions options) {
-    _transportFactory = ref.read(sessionTransportFactoryProvider(options));
+    final transportFactory = ref.read(sessionTransportFactoryProvider(options));
     _chat = SessionChatService(
       sessionSlug: options.sessionSlug,
-      transport: () => transport,
+      transport: () => _requireRuntime().transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
+      localIdentity: () {
+        final roomIdentity = _transport?.localIdentity;
+        if (roomIdentity != null && roomIdentity.isNotEmpty) {
+          return roomIdentity;
+        }
+        final user = ref.read(authControllerProvider).user;
+        return user?.slug.value ?? user?.email;
+      },
       isChatOpen: () =>
           ref.mounted &&
-          !runtime.isLeaving &&
+          !_requireRuntime().isLeaving &&
           state.roomState.status != RoomStatus.ended,
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),
     );
     _reactions = SessionReactionsService(
-      transport: () => transport,
+      transport: () => _requireRuntime().transport,
       hasKeeper: () => state.hasKeeper,
       emit: ownedReactionBuffer.emitIncomingReaction,
       onError: (error, stack) => ErrorHandler.logError(
@@ -270,18 +217,21 @@ class SessionController extends _$SessionController {
         message: 'Session reaction failed',
       ),
     );
-    final ownedChat = chat;
-    final ownedReactions = reactions;
+    final ownedChat = _chat;
+    final ownedReactions = _reactions;
     ref.onDispose(() {
       ownedChat.dispose();
       ownedReactions.dispose();
       ownedReactionBuffer.dispose();
     });
     _packets = SessionPacketRouter(
-      chat: chat.receive,
-      reaction: reactions.receive,
-      removal: (packet) => keeper.moderation.receive(packet),
-      admission: (event) => admission.handleTransportEvent(event),
+      chat: _chat.receive,
+      reaction: _reactions.receive,
+      removal: (packet) => ref
+          .read(sessionKeeperControllerProvider(this).notifier)
+          .handleModerationPacket(packet),
+      admission: (event) =>
+          _requireRuntime().admission!.handleTransportEvent(event),
     );
     final infrastructure = ref.read(sessionInfraControllerProvider.notifier);
     // A provider rebuild must release the old media facades before reusing them.
@@ -296,20 +246,25 @@ class SessionController extends _$SessionController {
       );
     });
     late final SessionRuntime ownedRuntime;
+    late final SessionKeeperController keeperController;
+    late final SessionDeviceController deviceController;
     _runtime = ownedRuntime = SessionRuntime(
-      factory: _transportFactory,
+      factory: transportFactory,
       previousEntryCleanup: previousEntryCleanup,
       onEvent: _onTransportEvent,
       onCancel: () {
-        if (!ref.mounted || !identical(_runtime, ownedRuntime)) return;
-        keeper.disposePresenceTracking();
-        devices.cancelPendingOperations();
-        chat.cancelPending();
-        reactions.cancelPending();
+        scheduleMicrotask(() {
+          keeperController.disposePresenceTracking();
+          deviceController.cancelPendingOperations();
+          ownedChat.cancelPending();
+          ownedReactions.cancelPending();
+        });
       },
       onCleanup: () => _performCleanup(ownedRuntime),
-      activateInfrastructure: (owner) =>
-          infrastructure.activate(event: session, owner: owner),
+      activateInfrastructure: (owner) => infrastructure.activate(
+        event: _requireRuntime().session,
+        owner: owner,
+      ),
       deactivateInfrastructure: (owner) =>
           infrastructure.deactivate(owner: owner),
       onError: (error, stackTrace) => ErrorHandler.logError(
@@ -318,7 +273,7 @@ class SessionController extends _$SessionController {
         message: 'Session runtime operation failed',
       ),
       onJoined: () {
-        if (!ref.mounted || !identical(runtime, ownedRuntime)) return;
+        if (!ref.mounted || !identical(_requireRuntime(), ownedRuntime)) return;
         _dispatch(
           const ConnectionChanged(
             RoomConnectionState.connected,
@@ -332,6 +287,22 @@ class SessionController extends _$SessionController {
         return link.close;
       },
     );
+    ref.invalidate(sessionRuntimeProvider(this));
+    keeperController = ref.read(sessionKeeperControllerProvider(this).notifier);
+    deviceController = ref.read(sessionDeviceControllerProvider(this).notifier);
+    ownedRuntime
+      ..chat = _chat
+      ..reactions = _reactions
+      ..reactionBuffer = ownedReactionBuffer
+      ..admission = SessionAdmissionService(ref, this, state: () => state)
+      ..onNewEntry = () {
+        ownedChat.resetUnread();
+        ownedRuntime.admission = SessionAdmissionService(
+          ref,
+          this,
+          state: () => state,
+        );
+      };
     ref
       ..listen(sessionDeviceControllerProvider(this), (_, _) {})
       ..listen(sessionInfraControllerProvider, (_, _) {})
@@ -342,15 +313,17 @@ class SessionController extends _$SessionController {
     (RoomConnectionState, RoomStatus, String, bool?, String?, bool)?
     admissionInputs;
     listenSelf((_, next) {
-      devices.syncWithSession();
-      final connection = transport;
+      ref
+          .read(sessionDeviceControllerProvider(this).notifier)
+          .syncWithSession();
+      final connection = _requireRuntime().transport;
       final inputs = (
         next.connection.state,
         next.roomState.status,
         next.roomState.keeper,
-        session?.ended,
+        _requireRuntime().session?.ended,
         connection?.localIdentity,
-        runtime.acceptsEvents,
+        _requireRuntime().acceptsEvents,
       );
       if (inputs == admissionInputs &&
           identical(connection, observedAdmissionTransport)) {
@@ -358,15 +331,15 @@ class SessionController extends _$SessionController {
       }
       admissionInputs = inputs;
       observedAdmissionTransport = connection;
-      if (runtime.acceptsEvents) {
-        admission.sync();
+      if (_requireRuntime().acceptsEvents) {
+        _requireRuntime().admission!.sync();
       } else {
-        runtime.admission?.sync();
+        _requireRuntime().admission?.sync();
       }
     });
 
     ref.listen(sessionProvider(options.sessionSlug), (_, next) {
-      next.whenData((event) => session = event);
+      next.whenData((event) => _requireRuntime().session = event);
     }, fireImmediately: true);
 
     ref.onDispose(() {
@@ -385,7 +358,7 @@ class SessionController extends _$SessionController {
     });
 
     final initialRoomState = RoomState(
-      keeper: session?.space.author.slug.value ?? '',
+      keeper: _requireRuntime().session?.space.author.slug.value ?? '',
       nextSpeaker: const Omittable(''),
       currentSpeaker: const Omittable(''),
       status: RoomStatus.waitingRoom,
@@ -424,9 +397,13 @@ class SessionController extends _$SessionController {
       );
 
       if (!hadKeeper && hasKeeper) {
-        keeper.onKeeperConnected();
+        ref
+            .read(sessionKeeperControllerProvider(this).notifier)
+            .onKeeperConnected();
       } else if (hadKeeper && !hasKeeper) {
-        keeper.onKeeperDisconnected(state.roomState.status);
+        ref
+            .read(sessionKeeperControllerProvider(this).notifier)
+            .onKeeperDisconnected(state.roomState.status);
       }
 
       _dispatch(ParticipantsChanged(participantsSorted));
@@ -454,16 +431,27 @@ class SessionController extends _$SessionController {
     _applyMediaSubscriptionPermissions();
 
     final speakerPref = options.speakerEnabled;
-    devices.resetSpeakerRoutingDefaults(speakerPref);
-    runtime.scheduleDeviceSetup(const Duration(milliseconds: 500), () {
-      if (ref.mounted) unawaited(devices.setupDeviceChangeListener());
-    });
+    ref
+        .read(sessionDeviceControllerProvider(this).notifier)
+        .resetSpeakerRoutingDefaults(speakerPref);
+    _requireRuntime().scheduleDeviceSetup(
+      const Duration(milliseconds: 500),
+      () {
+        if (ref.mounted) {
+          unawaited(
+            ref
+                .read(sessionDeviceControllerProvider(this).notifier)
+                .setupDeviceChangeListener(),
+          );
+        }
+      },
+    );
 
     _updateParticipantsList();
   }
 
   void _onDisconnected() {
-    if (runtime.isLeaving) return;
+    if (_requireRuntime().isLeaving) return;
 
     _dispatch(
       const ConnectionChanged(
@@ -482,7 +470,7 @@ class SessionController extends _$SessionController {
   /// tell the user while the connection recovers. A disconnect clears it
   /// through [ConnectionChanged].
   void _setReconnecting({required bool isReconnecting}) {
-    if (!ref.mounted || runtime.isLeaving) return;
+    if (!ref.mounted || _requireRuntime().isLeaving) return;
     if (state.connection.isReconnecting == isReconnecting) return;
     if (isReconnecting &&
         state.connectionState != RoomConnectionState.connected) {
@@ -536,12 +524,11 @@ class SessionController extends _$SessionController {
     if (state.connectionState != RoomConnectionState.connected) return;
 
     try {
-      final roomState = await ref.read(
-        roomStateProvider(
-          options.sessionSlug,
-          attemptReconcile: attemptReconcile,
-        ).future,
-      );
+      final roomState = attemptReconcile
+          ? await ref
+                .read(sessionRepositoryProvider)
+                .reconcileRoom(options.sessionSlug)
+          : await ref.read(roomStateProvider(options.sessionSlug).future);
       if (!ref.mounted ||
           !identical(_runtime, owner) ||
           connectionGeneration != owner.generation) {
@@ -554,8 +541,9 @@ class SessionController extends _$SessionController {
         );
         _consecutivePollFailures = 0;
       }
-      if (roomState.version > state.roomState.version) {
-        applyRoomState(roomState);
+      final previousState = state;
+      applyRoomState(roomState);
+      if (!identical(state, previousState)) {
         logger.d('Polled server state: version ${roomState.version}');
       }
     } catch (error, stackTrace) {
@@ -594,7 +582,7 @@ class SessionController extends _$SessionController {
   }
 
   Future<void> _scheduleServerStatePoll({bool attemptReconcile = false}) =>
-      runtime.polling.request(reconcile: attemptReconcile);
+      _requireRuntime().polling.request(reconcile: attemptReconcile);
 
   /// Attempts to reconcile the local state with the server state.
   void _attemptReconcile() {
@@ -640,17 +628,17 @@ class SessionController extends _$SessionController {
       };
 
   Future<bool> _initializeSessionInfrastructure() async {
-    final owner = runtime;
+    final owner = _requireRuntime();
     final generation = owner.generation;
     await owner.activate();
     if (!ref.mounted ||
-        !identical(runtime, owner) ||
+        !identical(_requireRuntime(), owner) ||
         generation != owner.generation ||
         !owner.acceptsEvents) {
       return false;
     }
 
-    runtime.polling.start(
+    _requireRuntime().polling.start(
       syncInterval: syncTimerDuration,
       pollInterval: _statePollInterval,
       synchronize: () {
@@ -724,7 +712,7 @@ class SessionController extends _$SessionController {
 
       return SessionJoinResult.success;
     } catch (error, stackTrace) {
-      _lastJoinFailure = error;
+      _requireRuntime().lastFailure = error;
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -735,8 +723,8 @@ class SessionController extends _$SessionController {
   }
 
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) {
-    _lastJoinFailure = null;
-    return runtime.join(
+    _requireRuntime().lastFailure = null;
+    return _requireRuntime().join(
       media: joinMedia,
       operation: (attempt) => _join(attempt, joinMedia),
     );
@@ -775,13 +763,13 @@ class SessionController extends _$SessionController {
         return SessionJoinResult.retryableFailure;
       }
 
-      if (!localMedia.isAvailable) {
+      if (!_requireRuntime().factory.localMedia.isAvailable) {
         throw StateError('Room connected without a local participant');
       }
 
       return await _publishInitialMedia(joinMedia, attempt);
     } on SessionTransportFailure catch (error, stackTrace) {
-      _lastJoinFailure = error;
+      _requireRuntime().lastFailure = error;
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -798,7 +786,7 @@ class SessionController extends _$SessionController {
       if (attempt.isCurrent) _onError(error);
       return SessionJoinResult.fatalFailure;
     } catch (error, stackTrace) {
-      _lastJoinFailure = error;
+      _requireRuntime().lastFailure = error;
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -814,7 +802,7 @@ class SessionController extends _$SessionController {
   /// Returns whether the reset applied: false when the controller was
   /// disposed or another attempt started meanwhile.
   Future<bool> resetAfterFailedJoin() async {
-    final owner = runtime;
+    final owner = _requireRuntime();
     final resetting = owner.reset();
     final cancelledGeneration = owner.generation;
     await resetting;
@@ -841,29 +829,29 @@ class SessionController extends _$SessionController {
   /// renders as an endless loading screen. A failed rejoin is torn down and
   /// reported instead, so the error screen comes back with its cause.
   Future<void> rejoin() async {
-    if (runtime.isLeaving) return;
+    if (_requireRuntime().isLeaving) return;
     // A fatal failure parks the runtime until it is reset.
-    if (runtime.phase == SessionRuntimePhase.terminalFailure ||
+    if (_requireRuntime().phase == SessionRuntimePhase.terminalFailure ||
         state.connectionState == RoomConnectionState.error) {
       await resetAfterFailedJoin();
-      if (!ref.mounted || runtime.isLeaving) return;
+      if (!ref.mounted || _requireRuntime().isLeaving) return;
     }
     final result = await join();
     if (result == SessionJoinResult.success ||
         !ref.mounted ||
-        runtime.isLeaving) {
+        _requireRuntime().isLeaving) {
       return;
     }
     // Fatal failures already moved the session into its error state.
     if (state.connectionState == RoomConnectionState.error) return;
     // Only a failure of this attempt is reported; a leave or a newer join
     // superseded it otherwise.
-    if (runtime.phase != SessionRuntimePhase.recoverableFailure &&
-        runtime.phase != SessionRuntimePhase.terminalFailure) {
+    if (_requireRuntime().phase != SessionRuntimePhase.recoverableFailure &&
+        _requireRuntime().phase != SessionRuntimePhase.terminalFailure) {
       return;
     }
 
-    final cause = lastJoinFailure;
+    final cause = _requireRuntime().lastFailure;
     if (!await resetAfterFailedJoin()) return;
     _dispatch(
       const ConnectionChanged(
@@ -883,7 +871,7 @@ class SessionController extends _$SessionController {
   }
 
   Future<void> leave() {
-    final owner = runtime;
+    final owner = _requireRuntime();
     if (owner.leaving case final pending?) return pending;
     final entry = owner.entryIdentity;
     final leaving = owner.leave(disconnect: _disconnect);
@@ -891,7 +879,7 @@ class SessionController extends _$SessionController {
       leaving
           .whenComplete(() {
             if (ref.mounted &&
-                identical(runtime, owner) &&
+                identical(_requireRuntime(), owner) &&
                 identical(owner.entryIdentity, entry) &&
                 !owner.isJoining) {
               _dispatch(
@@ -913,40 +901,47 @@ class SessionController extends _$SessionController {
     return leaving;
   }
 
-  void leaveOnPageExit() => runtime.leaveOnPageExit();
+  void leaveOnPageExit() => _requireRuntime().leaveOnPageExit();
   void _cleanUpInBackground(String message) {
     unawaited(
-      runtime.cleanup().catchError((Object error, StackTrace stackTrace) {
+      _requireRuntime().cleanup().catchError((
+        Object error,
+        StackTrace stackTrace,
+      ) {
         ErrorHandler.logError(error, stackTrace: stackTrace, message: message);
       }),
     );
   }
 
   Future<void> _performCleanup(SessionRuntime owner) async {
-    if (!identical(runtime, owner)) return;
+    if (!identical(_requireRuntime(), owner)) return;
     logger.d('Disposing SessionService and closing connections.');
 
     _admittedMediaRecipients = null;
     _appliedMediaRecipients = null;
     _appliedAllParticipantsAllowed = null;
 
-    if (ref.mounted && identical(runtime, owner)) {
+    if (ref.mounted && identical(_requireRuntime(), owner)) {
       try {
-        reactionBuffer?.clear();
+        _reactionBuffer?.clear();
       } catch (_) {}
-      if (session != null) {
+      if (_requireRuntime().session != null) {
         try {
-          ref.invalidate(spaceProvider(session!.space.slug));
+          ref.invalidate(spaceProvider(_requireRuntime().session!.space.slug));
         } catch (_) {}
       }
       try {
         ref.invalidate(spacesSummaryProvider);
       } catch (_) {}
       try {
-        keeper.disposePresenceTracking();
+        ref
+            .read(sessionKeeperControllerProvider(this).notifier)
+            .disposePresenceTracking();
       } catch (_) {}
       try {
-        await devices.stopDeviceChangeListener();
+        await ref
+            .read(sessionDeviceControllerProvider(this).notifier)
+            .stopDeviceChangeListener();
       } catch (_) {}
     }
   }
@@ -955,31 +950,32 @@ class SessionController extends _$SessionController {
     required compatibility.LegacySessionRoom room,
     SessionJoinMedia? joinMedia,
   }) {
-    _lastJoinFailure = null;
-    if (identical(this.room, room) && runtime.isJoining) {
+    _requireRuntime().lastFailure = null;
+    if (identical(compatibility.legacyRoom(_transport), room) &&
+        _requireRuntime().isJoining) {
       return join(joinMedia: joinMedia);
     }
     // A reconnecting room is still this session's live room; offering it
     // again would disconnect it.
-    if (identical(this.room, room) &&
-        (runtime.phase == SessionRuntimePhase.connected ||
-            runtime.phase == SessionRuntimePhase.reconnecting)) {
+    if (identical(compatibility.legacyRoom(_transport), room) &&
+        (_requireRuntime().phase == SessionRuntimePhase.connected ||
+            _requireRuntime().phase == SessionRuntimePhase.reconnecting)) {
       return join(joinMedia: joinMedia);
     }
     // The offer checks connectivity before ownership can be accepted.
     try {
       final lease = compatibility.offerConnectedRoom(
         room,
-        localMedia: localMedia,
-        roomMedia: roomMedia,
+        localMedia: _requireRuntime().factory.localMedia,
+        roomMedia: _requireRuntime().factory.roomMedia,
         cameraOptions: options.cameraOptions,
       );
       return adoptConnectedSession(lease, joinMedia: joinMedia);
     } catch (error, stack) {
-      _lastJoinFailure = error;
+      _requireRuntime().lastFailure = error;
       return () async {
         await compatibility.releaseRejectedLegacyRoom(room);
-        await runtime.media.retain(joinMedia).dispose();
+        await _requireRuntime().media.retain(joinMedia).dispose();
         ErrorHandler.logError(
           error,
           stackTrace: stack,
@@ -993,7 +989,7 @@ class SessionController extends _$SessionController {
   Future<SessionJoinResult> adoptConnectedSession(
     ConnectedSessionLease lease, {
     SessionJoinMedia? joinMedia,
-  }) => runtime.join(
+  }) => _requireRuntime().join(
     media: joinMedia,
     offer: lease,
     operation: (attempt) async {
@@ -1008,7 +1004,7 @@ class SessionController extends _$SessionController {
       }
       if (_transport?.connectionState !=
               SessionTransportConnectionState.connected ||
-          !localMedia.isAvailable) {
+          !_requireRuntime().factory.localMedia.isAvailable) {
         return SessionJoinResult.retryableFailure;
       }
       _onConnected();
@@ -1032,9 +1028,11 @@ class SessionController extends _$SessionController {
     required String token,
     SessionAttempt? attempt,
   }) async {
-    if (attempt != null) return await runtime.prepare(attempt, url, token);
-    _transport ??= _transportFactory.create();
-    runtime.observeCompatibilityTransport();
+    if (attempt != null) {
+      return await _requireRuntime().prepare(attempt, url, token);
+    }
+    _transport ??= _requireRuntime().factory.create();
+    _requireRuntime().observeCompatibilityTransport();
     await _transport!.prepare(url, token);
     return _transport!;
   }
@@ -1068,7 +1066,7 @@ class SessionController extends _$SessionController {
                 ),
               );
             }
-            if (runtime.isLeaving) return;
+            if (_requireRuntime().isLeaving) return;
             if (this.state.connectionState == RoomConnectionState.connecting &&
                 {
                   null,
@@ -1164,7 +1162,7 @@ class SessionController extends _$SessionController {
 
   Future<void> _disableLocalMediaTracks() async {
     try {
-      await localMedia.release();
+      await _requireRuntime().factory.localMedia.release();
     } catch (error, stackTrace) {
       ErrorHandler.logError(
         error,
@@ -1175,7 +1173,7 @@ class SessionController extends _$SessionController {
   }
 
   @visibleForTesting
-  Future<void> disposeConnection() => runtime.cleanup();
+  Future<void> disposeConnection() => _requireRuntime().cleanup();
 
   /// Whether the microphone should be on when joining: the user's preference,
   /// limited by the room's turn rules.
@@ -1197,7 +1195,9 @@ class SessionController extends _$SessionController {
 
     if (!shouldEnableMicrophone()) {
       try {
-        await devices.disableMicrophone();
+        await ref
+            .read(sessionDeviceControllerProvider(this).notifier)
+            .disableMicrophone();
       } catch (error, stackTrace) {
         ErrorHandler.logError(
           error,
@@ -1265,3 +1265,20 @@ class SessionController extends _$SessionController {
     );
   }
 }
+
+final _sessionRuntimes = Expando<SessionRuntime>();
+
+void registerSessionRuntime(
+  SessionController controller,
+  SessionRuntime runtime,
+) {
+  _sessionRuntimes[controller] = runtime;
+}
+
+final ProviderFamily<SessionRuntime, SessionController> sessionRuntimeProvider =
+    Provider.autoDispose.family<SessionRuntime, SessionController>((
+      ref,
+      controller,
+    ) {
+      return _sessionRuntimes[controller] ?? controller._requireRuntime();
+    });

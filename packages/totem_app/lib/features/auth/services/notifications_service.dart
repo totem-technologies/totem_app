@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show AsyncValueGetter;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,7 +105,7 @@ class NotificationsService with WidgetsBindingObserver {
 
   @visibleForTesting
   NotificationsService.forTesting({
-    required Future<AuthorizationStatus> Function() permissionReader,
+    required AsyncValueGetter<AuthorizationStatus> permissionReader,
     required void Function(Object error, StackTrace stackTrace, String message)
     errorReporter,
   }) : _readNotificationPermission = permissionReader,
@@ -123,7 +124,7 @@ class NotificationsService with WidgetsBindingObserver {
   bool _localNotificationsReady = false;
   bool _localInitializationAttempted = false;
   bool _notificationPermissionGranted = false;
-  final Future<AuthorizationStatus> Function() _readNotificationPermission;
+  final AsyncValueGetter<AuthorizationStatus> _readNotificationPermission;
   final _NotificationErrorReporter _reportUnexpectedError;
   Future<void>? _localInitialization;
   Future<void>? _permissionRefresh;

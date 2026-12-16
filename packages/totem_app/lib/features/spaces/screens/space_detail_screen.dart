@@ -15,6 +15,7 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/features/keeper/screens/meet_user_card.dart';
+
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/shared/date.dart';
 import 'package:totem_core/shared/extensions.dart';
@@ -793,9 +794,9 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
     }
     setState(() => _loading = true);
     try {
-      final attending = await ref.read(
-        rsvpConfirmProvider(session.slug).future,
-      );
+      final attending = await ref
+          .read(spaceRepositoryProvider.notifier)
+          .confirmRsvp(session.slug);
       if (attending) {
         await _onAttendSuccess(session);
       } else {
@@ -837,22 +838,34 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
     SessionDetailSchema newSession,
     SessionConflictSchema conflict,
   ) async {
-    final attending = await ref.read(
-      rsvpForceConfirmProvider(
-        newSession.slug,
-        conflict.conflictingSessions.map((e) => e.slug).toList(),
-      ).future,
-    );
-    _refresh(newSession);
-    if (!attending && mounted) {
-      _notificationController.showError(
-        context,
-        icon: TotemIcons.spaces,
-        title: 'Failed to switch sessions',
-        message: 'Please try again later',
-      );
+    try {
+      final attending = await ref
+          .read(spaceRepositoryProvider.notifier)
+          .forceConfirmRsvp(
+            newSession.slug,
+            conflict.conflictingSessions.map((e) => e.slug).toList(),
+          );
+      _refresh(newSession);
+      if (!attending && mounted) {
+        _notificationController.showError(
+          context,
+          icon: TotemIcons.spaces,
+          title: 'Failed to switch sessions',
+          message: 'Please try again later',
+        );
+      }
+      return attending;
+    } catch (_) {
+      if (mounted) {
+        _notificationController.showError(
+          context,
+          icon: TotemIcons.spaces,
+          title: 'Failed to switch sessions',
+          message: 'Please try again later',
+        );
+      }
+      return false;
     }
-    return attending;
   }
 
   Future<void> _onAttendSuccess(SessionDetailSchema session) async {
@@ -874,9 +887,9 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
     if (giveUp == null || !giveUp || !mounted) return;
     setState(() => _loading = true);
     try {
-      final attending = await ref.read(rsvpCancelProvider(session.slug).future);
-      if (mounted) setState(() => _loading = false);
-
+      final attending = await ref
+          .read(spaceRepositoryProvider.notifier)
+          .cancelRsvp(session.slug);
       if (!attending) {
         if (mounted) setState(() => _attending = false);
 
@@ -908,6 +921,8 @@ class _SessionInfoCardState extends ConsumerState<_SessionInfoCard> {
           message: 'Please try again later',
         );
       }
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 

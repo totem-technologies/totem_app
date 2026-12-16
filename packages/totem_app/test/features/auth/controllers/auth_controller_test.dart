@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:checks/checks.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_app/features/auth/services/firebase_messaging_service.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
@@ -24,6 +24,7 @@ import 'package:totem_core/core/services/local_storage_service.dart';
 import 'package:totem_core/core/services/cache_service.dart';
 
 import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_test_support/mock_auth.dart';
 
 import 'auth_test_support.dart';
 
@@ -67,12 +68,6 @@ void setupFirebaseMocks() {
 }
 
 // --- Mocks ---
-class MockAuthRepository extends Mock implements AuthRepository {}
-
-class MockSecureStorage extends Mock implements SecureStorage {}
-
-class MockFirebaseMessaging extends Mock implements FirebaseMessaging {}
-
 class MockCacheService extends Mock implements CacheService {}
 
 void main() {
@@ -202,9 +197,9 @@ void main() {
       ),
     );
     when(
-      () => mockSecureStorage.write(
-        key: any(named: 'key'),
-        value: any(named: 'value'),
+      () => mockSecureStorage.writeCredentials(
+        accessToken: any(named: 'accessToken'),
+        refreshToken: any(named: 'refreshToken'),
       ),
     ).thenAnswer((_) async {});
     when(() => mockUserRepository.currentUser).thenAnswer((_) async => user);
@@ -292,7 +287,7 @@ void main() {
         () => mockUserRepository.currentUser,
       ).thenThrow(Exception('unauthorized'));
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
@@ -300,45 +295,33 @@ void main() {
       await getController().checkExistingAuth();
 
       check(getState().status).equals(AuthStatus.unauthenticated);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
-      ).called(1);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.refreshTokenKey),
-      ).called(1);
+      verify(() => mockSecureStorage.deleteCredentials()).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);
       verify(() => mockCacheService.clearCache()).called(1);
     });
   });
 
-  group('MobileAuthController - requestPin', () {
-    test('successfully requests PIN and updates state', () async {
-      final email = 'test@example.com';
-      when(
-        () => mockAuthRepository.requestPin(email, false),
-      ).thenAnswer((_) async => MessageResponse(message: 'Success'));
-      when(
-        () => mockAnalyticsService.logEvent(
-          any(),
-          parameters: any(named: 'parameters'),
-        ),
-      ).thenReturn(null);
-
-      await getController().requestPin(email);
-
-      check(getState().status).equals(AuthStatus.awaitingVerification);
-      check(getState().email).equals(email);
-      verify(() => mockAuthRepository.requestPin(email, false)).called(1);
-      verify(
-        () => mockAnalyticsService.logEvent(
-          'pin_requested',
-          parameters: {'email': email},
-        ),
-      ).called(1);
-    });
-  });
-
   group('MobileAuthController - verifyPin', () {
+    test(
+      'replaces the authenticated account after signing in as another user',
+      () async {
+        final firstUser = testUserSchema(slug: 'first', name: 'First User');
+        final secondUser = testUserSchema(slug: 'second', name: 'Second User');
+
+        await stubAuthenticatedUser(
+          user: firstUser,
+          email: 'first@example.com',
+        );
+        await stubAuthenticatedUser(
+          user: secondUser,
+          email: 'second@example.com',
+        );
+
+        check(getState().status).equals(AuthStatus.authenticated);
+        check(getState().user).equals(secondUser);
+      },
+    );
+
     test('aborts if no email is in current state', () async {
       await getController().verifyPin('123456');
       check(getState().status).equals(AuthStatus.error);
@@ -365,15 +348,34 @@ void main() {
             parameters: any(named: 'parameters'),
           ),
         ).thenReturn(null);
+        final authEventsFuture = container
+            .read(authStateChangeSourceProvider)
+            .stream
+            .take(2)
+            .toList();
         await getController().requestPin(email);
+        final authEvents = await authEventsFuture;
+
+        check(authEvents).length.equals(2);
+        check(authEvents[0].status).equals(AuthStatus.loading);
+        check(authEvents[1].status).equals(AuthStatus.awaitingVerification);
+        check(getState().status).equals(AuthStatus.awaitingVerification);
+        check(getState().email).equals(email);
+        verify(() => mockAuthRepository.requestPin(email, false)).called(1);
+        verify(
+          () => mockAnalyticsService.logEvent(
+            'pin_requested',
+            parameters: {'email': email},
+          ),
+        ).called(1);
 
         when(
           () => mockAuthRepository.verifyPin(email, pin),
         ).thenAnswer((_) async => mockTokenResponse);
         when(
-          () => mockSecureStorage.write(
-            key: any(named: 'key'),
-            value: any(named: 'value'),
+          () => mockSecureStorage.writeCredentials(
+            accessToken: any(named: 'accessToken'),
+            refreshToken: any(named: 'refreshToken'),
           ),
         ).thenAnswer((_) async {});
         when(
@@ -390,19 +392,12 @@ void main() {
 
         check(getState().status).equals(AuthStatus.authenticated);
         check(getState().user).equals(mockUser);
-        check(getController().isAuthenticated).equals(true);
 
         verify(() => mockAuthRepository.verifyPin(email, pin)).called(1);
         verify(
-          () => mockSecureStorage.write(
-            key: AppConsts.accessTokenKey,
-            value: 'access',
-          ),
-        ).called(1);
-        verify(
-          () => mockSecureStorage.write(
-            key: AppConsts.refreshTokenKey,
-            value: 'refresh',
+          () => mockSecureStorage.writeCredentials(
+            accessToken: 'access',
+            refreshToken: 'refresh',
           ),
         ).called(1);
         verify(() => mockUserRepository.currentUser).called(1);
@@ -414,6 +409,18 @@ void main() {
     Future<void> authenticateUser() => stubAuthenticatedUser(
       user: testUserSchema(slug: '1', name: 'John'),
     );
+
+    void stubLogoutCleanup({String? refreshToken}) {
+      when(
+        () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
+      ).thenAnswer((_) async => refreshToken);
+      when(
+        () => mockSecureStorage.deleteCredentials(),
+      ).thenAnswer((_) async {});
+      when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
+      when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
+      when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+    }
 
     test('logout invalidates an in-flight cached session validation', () async {
       final user = testUserSchema(slug: '1', name: 'John');
@@ -429,15 +436,7 @@ void main() {
         validationStarted.complete();
         return validation.future;
       });
-      when(
-        () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-      ).thenAnswer((_) async => null);
-      when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
-      ).thenAnswer((_) async {});
-      when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
-      when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
-      when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+      stubLogoutCleanup();
 
       final checkAuth = getController().checkExistingAuth();
       await validationStarted.future;
@@ -459,15 +458,7 @@ void main() {
         registrationStarted.complete();
         return registration.future;
       });
-      when(
-        () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-      ).thenAnswer((_) async => null);
-      when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
-      ).thenAnswer((_) async {});
-      when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
-      when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
-      when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+      stubLogoutCleanup();
 
       await authenticateUser();
       await registrationStarted.future;
@@ -529,17 +520,7 @@ void main() {
         registrations.add('fid');
         await updateStarted.future;
         verifyNever(() => mockFirebaseMessaging.register(vapidKey: null));
-        when(
-          () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-        ).thenAnswer((_) async => null);
-        when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
-        ).thenAnswer((_) async {});
-        when(
-          () => mockLocalStorageService.clearUser(),
-        ).thenAnswer((_) async {});
-        when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
-        when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+        stubLogoutCleanup();
         final logout = getController().logout();
         registrations.add('late-fid');
         verifyNever(() => mockAuthRepository.unregisterFid(any()));
@@ -548,7 +529,7 @@ void main() {
         verifyInOrder([
           () => mockAuthRepository.unregisterFid('fid'),
           () => mockFirebaseMessaging.unregister(),
-          () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
+          () => mockSecureStorage.deleteCredentials(),
         ]);
         verifyNever(() => mockAuthRepository.registerFid('late-fid'));
         verifyNever(() => mockFirebaseMessaging.register(vapidKey: null));
@@ -564,17 +545,7 @@ void main() {
           registrationStarted.complete();
           return Future<void>.error(StateError('registration failed'));
         });
-        when(
-          () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-        ).thenAnswer((_) async => null);
-        when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
-        ).thenAnswer((_) async {});
-        when(
-          () => mockLocalStorageService.clearUser(),
-        ).thenAnswer((_) async {});
-        when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
-        when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+        stubLogoutCleanup();
 
         await authenticateUser();
         registrations.add('fid');
@@ -598,47 +569,48 @@ void main() {
         ).thenThrow(UnsupportedError('unsupported'));
         await authenticateUser();
         check(getState().status).equals(AuthStatus.authenticated);
-        when(
-          () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-        ).thenAnswer((_) async => null);
-        when(
-          () => mockSecureStorage.delete(key: any(named: 'key')),
-        ).thenAnswer((_) async {});
-        when(
-          () => mockLocalStorageService.clearUser(),
-        ).thenAnswer((_) async {});
-        when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
-        when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+        stubLogoutCleanup();
         await getController().logout();
         check(getState().status).equals(AuthStatus.unauthenticated);
       },
     );
 
+    test('logout waits for the remote mutation before completing', () async {
+      await authenticateUser();
+
+      final logoutResponse = Completer<MessageResponse>();
+      final logoutStarted = Completer<void>();
+      stubLogoutCleanup(refreshToken: 'refresh_token');
+      when(() => mockAuthRepository.logout('refresh_token')).thenAnswer((_) {
+        logoutStarted.complete();
+        return logoutResponse.future;
+      });
+      when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
+
+      var completed = false;
+      final logout = getController().logout().then((_) => completed = true);
+      await logoutStarted.future;
+
+      check(completed).equals(false);
+      logoutResponse.complete(MessageResponse(message: 'OK'));
+      await logout;
+      check(completed).equals(true);
+    });
+
     test('logout successfully clears tokens and resets state', () async {
       await authenticateUser();
 
-      when(
-        () => mockSecureStorage.read(key: AppConsts.refreshTokenKey),
-      ).thenAnswer((_) async => 'refresh_token');
-      when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
-      ).thenAnswer((_) async {});
-      when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
-      when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
+      stubLogoutCleanup(refreshToken: 'refresh_token');
       when(
         () => mockAuthRepository.logout('refresh_token'),
       ).thenAnswer((_) async => MessageResponse(message: 'OK'));
-
       when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
 
       await getController().logout();
 
       check(getState().status).equals(AuthStatus.unauthenticated);
-      check(getController().isAuthenticated).equals(false);
       verify(() => mockAuthRepository.logout('refresh_token')).called(1);
-      verify(
-        () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
-      ).called(1);
+      verify(() => mockSecureStorage.deleteCredentials()).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);
     });
 
@@ -651,7 +623,7 @@ void main() {
         () => mockAnalyticsService.logAccountDeleted(),
       ).thenAnswer((_) async {});
       when(
-        () => mockSecureStorage.delete(key: any(named: 'key')),
+        () => mockSecureStorage.deleteCredentials(),
       ).thenAnswer((_) async {});
       when(() => mockSecureStorage.deleteAll()).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});

@@ -26,7 +26,7 @@ final class MobileAuthControllerProvider
         argument: null,
         retry: null,
         name: r'mobileAuthControllerProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -55,4 +55,4 @@ final class MobileAuthControllerProvider
 }
 
 String _$mobileAuthControllerHash() =>
-    r'ea4a35a5de339dc0391c7c808148a68d58c657ad';
+    r'4f4d7147889cf7e2590d224d2dcfcd3ccf3e1af6';

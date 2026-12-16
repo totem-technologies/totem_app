@@ -37,6 +37,8 @@ dev_dependencies:
   sentry_dart_plugin: ^3.4.0
 
   url_launcher_platform_interface: any
+  totem_test_support:
+    path: ../totem_test_support
 
 sentry:
   upload_source_maps: true

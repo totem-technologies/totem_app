@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
+
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
@@ -41,7 +43,9 @@ class BannedParticipantsPanel extends ConsumerWidget {
       onUnban: (slug) async {
         final session = ref.read(currentSessionProvider);
         if (session == null) throw StateError('No active session');
-        await session.keeper.unbanParticipant(slug);
+        await ref
+            .read(sessionKeeperControllerProvider(session).notifier)
+            .unbanParticipant(slug);
       },
       onClose: () => closeSessionPanel(context, ref, SessionPanel.banned),
     );

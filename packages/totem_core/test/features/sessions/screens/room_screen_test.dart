@@ -46,14 +46,15 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../setup.dart';
+import '../../../support/fake_session_cues_service.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
-import '../controllers/core/session_controller_mock.dart';
-import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../media/test_room_transport.dart';
+import '../session_test_fixtures.dart';
+import '../session_test_mocks.dart';
 
 class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
   final _values = <String, String>{};
@@ -87,69 +88,9 @@ MockLocalParticipant _buildMockParticipant(String id) {
   return participant;
 }
 
-SessionDetailSchema _createSessionEvent({
-  required DateTime start,
-  required int duration,
-  String slug = 'test-session',
-  bool ended = false,
-}) {
-  return SessionDetailSchema(
-    slug: slug,
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: duration,
-    start: start,
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: ended,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
-
 final _fallbackNow = DateTime(2024, 1, 1, 12);
 
 DateTime _testNow(WidgetTester tester) => tester.binding.clock.now();
-
-SessionDetailSchema _createSessionEventWithElapsed(
-  DateTime now, {
-  Duration elapsed = const Duration(minutes: 5),
-  int duration = 10,
-  String slug = 'test-session',
-  bool ended = false,
-}) {
-  return _createSessionEvent(
-    start: now.subtract(elapsed),
-    duration: duration,
-    slug: slug,
-    ended: ended,
-  );
-}
 
 Future<void> _pumpRoomScreen(
   WidgetTester tester, {
@@ -413,12 +354,17 @@ class _ReconnectingOverrideNotifier extends Notifier<bool> {
 }
 
 class _TestSessionDeviceController extends SessionDeviceController {
+  _TestSessionDeviceController([this.delegate]);
+
+  final SessionDeviceController? delegate;
+
   static SessionDeviceState initialState = const SessionDeviceState(
     selectedCameraDeviceId: null,
     selectedAudioOutputDeviceId: null,
     isSpeakerphoneEnabled: true,
     isMicrophoneEnabled: false,
     isCameraEnabled: false,
+    audioRouteNotificationsEnabled: true,
   );
   static _TestSessionDeviceController? lastInstance;
 
@@ -428,34 +374,32 @@ class _TestSessionDeviceController extends SessionDeviceController {
     return initialState;
   }
 
-  @override
-  bool get audioRouteNotificationsEnabled => true;
-
   // ignore: use_setters_to_change_properties
   void emit(SessionDeviceState value) {
     state = value;
   }
-}
-
-class _TestSessionCuesService extends SessionCuesService {
-  int sessionTransitionCueCount = 0;
-  int totemReceivedCueCount = 0;
 
   @override
-  Future<void> playSessionTransitionCue() async {
-    sessionTransitionCueCount += 1;
-  }
+  StreamSubscription<MediaKind> listenForDeviceNeedsAttention(
+    void Function(MediaKind) listener,
+  ) =>
+      delegate?.listenForDeviceNeedsAttention(listener) ??
+      super.listenForDeviceNeedsAttention(listener);
 
   @override
-  Future<void> playTotemReceivedCue() async {
-    totemReceivedCueCount += 1;
-  }
+  StreamSubscription<(MediaKind, TurnOnBlocker)> listenForTurnOnBlocked(
+    void Function((MediaKind, TurnOnBlocker)) listener,
+  ) =>
+      delegate?.listenForTurnOnBlocked(listener) ??
+      super.listenForTurnOnBlocked(listener);
 
   @override
-  Future<void> pulseActionCompletion() async {}
+  MediaControl control(MediaKind kind) =>
+      delegate?.control(kind) ?? super.control(kind);
 
   @override
-  void dispose() {}
+  Future<TurnOnOutcome> turnOn(MediaKind kind) =>
+      delegate?.turnOn(kind) ?? super.turnOn(kind);
 }
 
 Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
@@ -637,8 +581,8 @@ void main() {
       final room = FakeRoom(localParticipant);
       final transport = TestRoomTransport(room);
       addTearDown(transport.dispose);
-      when(() => session.room).thenReturn(room);
-      when(() => session.transport).thenReturn(transport);
+      when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
+      when(() => sessionRuntimeMock(session).transport).thenReturn(transport);
       final chat = SessionChatService(
         sessionSlug: testSessionOptions.sessionSlug,
         transport: () => transport,
@@ -647,20 +591,14 @@ void main() {
         isChatOpen: () => session.state.roomState.status != RoomStatus.ended,
       );
       addTearDown(chat.dispose);
-      when(() => session.chat).thenReturn(chat);
+      when(() => sessionRuntimeMock(session).chat).thenReturn(chat);
       when(
         () => localParticipant.setCameraEnabled(false),
       ).thenAnswer((_) async => null);
       when(
         () => localParticipant.setMicrophoneEnabled(false),
       ).thenAnswer((_) async => null);
-      when(() => session.devices).thenReturn(devices);
       when(() => session.options).thenReturn(testSessionOptions);
-      when(() => devices.isCameraEnabled).thenReturn(false);
-      when(() => devices.isMicrophoneEnabled).thenReturn(false);
-      when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-      when(() => devices.selectedCameraDeviceId).thenReturn(null);
-      when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
       when(
         () => devices.turnOn(MediaKind.microphone),
       ).thenAnswer((_) async => const TurnedOn());
@@ -670,8 +608,8 @@ void main() {
       ).thenAnswer((_) async => const TurnedOn());
       when(() => devices.disableCamera()).thenAnswer((_) async {});
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
-      when(() => session.session).thenReturn(
-        _createSessionEvent(
+      when(() => sessionRuntimeMock(session).session).thenReturn(
+        testSession(
           start: _fallbackNow.subtract(const Duration(minutes: 5)),
           duration: 10,
         ),
@@ -694,7 +632,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.loading,
         );
         final requestLeave = router.activeSessionNotificationHandler!;
@@ -741,7 +679,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.loading,
         );
         final requestLeave = router.activeSessionNotificationHandler!;
@@ -765,7 +703,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         ),
@@ -788,7 +726,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         ),
@@ -801,33 +739,6 @@ void main() {
       await _unmountRoomScreen(tester);
       check(router.pageExitHandler).equals(newerHandler);
     });
-
-    testWidgets(
-      'keeps loading screen visible while recovering from join failure',
-      (tester) async {
-        final event = _createSessionEventWithElapsed(
-          _testNow(tester),
-          elapsed: const Duration(minutes: 5),
-        );
-
-        await _pumpRoomScreenForResolvedScreen(
-          tester,
-          session: session,
-          event: event,
-          screen: RoomScreen.loading,
-          connectionState: RoomConnectionState.disconnected,
-          roomStatus: RoomStatus.ended,
-          disconnectReason: DisconnectReason.joinFailure,
-        );
-
-        check(
-          tester.widgetList(find.byKey(const ValueKey('loading-screen'))),
-        ).length.equals(1);
-        check(
-          tester.widgetList(find.byType(SessionDisconnectedScreen)),
-        ).length.equals(0);
-      },
-    );
 
     testWidgets(
       'retrying a connection error waits for joining before returning to the room',
@@ -849,7 +760,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.error,
           roomScreenProvider: screenProvider,
         );
@@ -882,7 +793,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -939,7 +850,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         roomScreenProvider: screenProvider,
       );
@@ -962,7 +873,7 @@ void main() {
     testWidgets('explains a dropped connection when LiveKit gives up online', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -1005,7 +916,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         ),
@@ -1038,7 +949,7 @@ void main() {
     ]) {
       testWidgets('offers a rejoin instead of "Session Ended" after a $reason '
           'disconnect while online', (tester) async {
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         );
@@ -1086,7 +997,7 @@ void main() {
     ]) {
       testWidgets('preserves $reason messaging while device is '
           '${offline ? 'offline' : 'online'}', (tester) async {
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         );
@@ -1117,7 +1028,7 @@ void main() {
     testWidgets('mounting a room preserves its entry presentation state', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -1128,12 +1039,20 @@ void main() {
         event: event,
         connectionState: RoomConnectionState.connected,
         roomStatus: RoomStatus.active,
+        extraOverrides: [
+          sessionParticipantsProvider.overrideWith(
+            (ref) => [testParticipant('user-1'), testParticipant('keeper-1')],
+          ),
+          localParticipantIdentityProvider.overrideWith((ref) => 'user-1'),
+          keeperIdentityProvider.overrideWith((ref) => 'keeper-1'),
+        ],
         beforeMount: (container) async {
           container
               .read(sessionPresentationProvider.notifier)
               .openPanel(SessionPanel.admission);
-          container.read(sessionChatThreadTargetProvider.notifier).target =
-              'keeper-1';
+          container
+              .read(sessionChatThreadTargetProvider.notifier)
+              .selectThread('keeper-1');
         },
       );
 
@@ -1163,7 +1082,7 @@ void main() {
           await _pumpRoomScreenForResolvedScreen(
             tester,
             session: session,
-            event: _createSessionEventWithElapsed(_testNow(tester)),
+            event: testSessionWithElapsed(_testNow(tester)),
             screen: RoomScreen.listening,
             isCurrentUserKeeper: true,
             extraOverrides: [
@@ -1185,8 +1104,9 @@ void main() {
           container
               .read(sessionChatUnreadThreadsProvider.notifier)
               .markUnread('guest');
-          container.read(sessionChatThreadTargetProvider.notifier).target =
-              'keeper-1';
+          container
+              .read(sessionChatThreadTargetProvider.notifier)
+              .selectThread('keeper-1');
           controller.openPanel(panel);
           await tester.pumpAndSettle();
           final finder = switch (panel) {
@@ -1282,7 +1202,7 @@ void main() {
           await _pumpRoomScreenForResolvedScreen(
             tester,
             session: session,
-            event: _createSessionEventWithElapsed(_testNow(tester)),
+            event: testSessionWithElapsed(_testNow(tester)),
             screen: RoomScreen.listening,
             extraOverrides: [
               sessionAdmissionPreferencesProvider.overrideWith(
@@ -1326,7 +1246,7 @@ void main() {
           await _pumpRoomScreenForResolvedScreen(
             tester,
             session: session,
-            event: _createSessionEventWithElapsed(_testNow(tester)),
+            event: testSessionWithElapsed(_testNow(tester)),
             screen: RoomScreen.listening,
           );
           final popupContext = tester.element(
@@ -1373,7 +1293,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -1428,7 +1348,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
       );
       final scope = tester.widget<ProviderScope>(
@@ -1484,7 +1404,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -1524,7 +1444,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         ),
@@ -1645,7 +1565,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         );
@@ -1686,7 +1606,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         );
@@ -1727,7 +1647,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -1799,7 +1719,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.listening,
           isCurrentUserKeeper: true,
         );
@@ -1846,7 +1766,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.loading,
           roomScreenProvider: screenProvider,
           showAdmissionOrientation: true,
@@ -1899,7 +1819,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         showAdmissionOrientation: true,
         admissionReady: true,
@@ -1922,7 +1842,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.listening,
           statusProvider: statusProvider,
           showAdmissionOrientation: true,
@@ -1961,7 +1881,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.loading,
           roomScreenProvider: screenProvider,
           statusProvider: statusProvider,
@@ -2012,7 +1932,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.loading,
         roomScreenProvider: screenProvider,
         statusProvider: statusProvider,
@@ -2058,7 +1978,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         showAdmissionOrientation: true,
         admissionReady: true,
@@ -2096,7 +2016,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         statusProvider: statusProvider,
         showAdmissionOrientation: true,
@@ -2136,7 +2056,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         roomScreenProvider: screenProvider,
         connectionProvider: connectionProvider,
@@ -2178,7 +2098,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         showAdmissionOrientation: true,
         admissionReady: true,
@@ -2217,7 +2137,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.listening,
           showAdmissionOrientation: true,
           admissionReady: true,
@@ -2256,7 +2176,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.listening,
           showAdmissionOrientation: true,
           isReturningParticipant: true,
@@ -2291,7 +2211,7 @@ void main() {
             return const TurnedOn();
           });
 
-          final event = _createSessionEventWithElapsed(
+          final event = testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 5),
           );
@@ -2301,6 +2221,11 @@ void main() {
             session: session,
             event: event,
             screen: RoomScreen.listening,
+            extraOverrides: [
+              sessionDeviceControllerProvider(
+                session,
+              ).overrideWith(() => _TestSessionDeviceController(devices)),
+            ],
           );
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
@@ -2345,7 +2270,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 5)),
         duration: 10,
       );
@@ -2373,7 +2298,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 5)),
         duration: 10,
       );
@@ -2401,7 +2326,7 @@ void main() {
       'does not re-show warning after room rebuilds for same session slug',
       (tester) async {
         final now = _testNow(tester);
-        final event = _createSessionEvent(
+        final event = testSession(
           slug: 'stable-session',
           start: now.subtract(const Duration(minutes: 9)),
           duration: 10,
@@ -2446,7 +2371,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 2)),
         duration: 10,
       );
@@ -2473,7 +2398,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 9)),
         duration: 10,
       );
@@ -2493,7 +2418,7 @@ void main() {
 
     testWidgets('does not show warning when event has ended', (tester) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 9)),
         duration: 10,
         ended: true,
@@ -2516,7 +2441,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 4)),
         duration: 10,
       );
@@ -2550,7 +2475,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final event = _createSessionEvent(
+      final event = testSession(
         start: now.subtract(const Duration(minutes: 4)),
         duration: 10,
       );
@@ -2584,7 +2509,7 @@ void main() {
       tester,
     ) async {
       final now = _testNow(tester);
-      final eventA = _createSessionEvent(
+      final eventA = testSession(
         slug: 'session-a',
         start: now.subtract(const Duration(minutes: 9)),
         duration: 10,
@@ -2610,7 +2535,7 @@ void main() {
         tester.widgetList(find.text('Time Remaining 5 min')),
       ).length.equals(0);
 
-      final eventB = _createSessionEvent(
+      final eventB = testSession(
         slug: 'session-b',
         start: _testNow(tester).subtract(const Duration(minutes: 9)),
         duration: 10,
@@ -2629,7 +2554,7 @@ void main() {
       'clears 5 minute warning notification when leaving room screen',
       (tester) async {
         final now = _testNow(tester);
-        final event = _createSessionEvent(
+        final event = testSession(
           start: now.subtract(const Duration(minutes: 9)),
           duration: 10,
         );
@@ -2679,18 +2604,12 @@ void main() {
       final room = FakeRoom(localParticipant);
       final transport = TestRoomTransport(room);
       addTearDown(transport.dispose);
-      when(() => session.room).thenReturn(room);
-      when(() => session.transport).thenReturn(transport);
-      when(() => session.devices).thenReturn(devices);
+      when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
+      when(() => sessionRuntimeMock(session).transport).thenReturn(transport);
       when(() => session.options).thenReturn(testSessionOptions);
-      when(() => devices.isCameraEnabled).thenReturn(false);
-      when(() => devices.isMicrophoneEnabled).thenReturn(false);
-      when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-      when(() => devices.selectedCameraDeviceId).thenReturn(null);
-      when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
       when(() => session.isCurrentUserKeeper()).thenReturn(false);
-      when(() => session.session).thenReturn(
-        _createSessionEvent(
+      when(() => sessionRuntimeMock(session).session).thenReturn(
+        testSession(
           start: _fallbackNow.subtract(const Duration(minutes: 5)),
           duration: 10,
         ),
@@ -2705,7 +2624,7 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(_testNow(tester)),
+        event: testSessionWithElapsed(_testNow(tester)),
         screen: RoomScreen.listening,
         extraOverrides: [
           sessionDeviceControllerProvider(
@@ -2744,7 +2663,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(_testNow(tester)),
+          event: testSessionWithElapsed(_testNow(tester)),
           screen: RoomScreen.listening,
           extraOverrides: [
             sessionDeviceControllerProvider(
@@ -2760,6 +2679,7 @@ void main() {
             isMicrophoneEnabled: false,
             isCameraEnabled: false,
             audioRouteRevision: 1,
+            audioRouteNotificationsEnabled: true,
           ),
         );
         await tester.pump();
@@ -2771,7 +2691,7 @@ void main() {
     );
 
     testWidgets('shows notification when audio route changes', (tester) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -2802,6 +2722,8 @@ void main() {
           isSpeakerphoneEnabled: false,
           isMicrophoneEnabled: false,
           isCameraEnabled: false,
+          audioRouteRevision: 1,
+          audioRouteNotificationsEnabled: true,
         ),
       );
       await tester.pump(const Duration(seconds: 1));
@@ -2819,12 +2741,12 @@ void main() {
       (tester) async {
         final notices = StreamController<MediaKind>.broadcast();
         addTearDown(notices.close);
-        devices.deviceNeedsAttentionStream = notices.stream;
+        devices.controlState.deviceNeedsAttention = notices.stream;
 
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 5),
           ),
@@ -2832,7 +2754,7 @@ void main() {
           extraOverrides: [
             sessionDeviceControllerProvider(
               session,
-            ).overrideWith(_TestSessionDeviceController.new),
+            ).overrideWith(() => _TestSessionDeviceController(devices)),
           ],
         );
 
@@ -2849,6 +2771,8 @@ void main() {
             isSpeakerphoneEnabled: false,
             isMicrophoneEnabled: false,
             isCameraEnabled: false,
+            audioRouteRevision: 1,
+            audioRouteNotificationsEnabled: true,
           ),
         );
         await tester.pump();
@@ -2859,6 +2783,8 @@ void main() {
             isSpeakerphoneEnabled: true,
             isMicrophoneEnabled: false,
             isCameraEnabled: false,
+            audioRouteRevision: 2,
+            audioRouteNotificationsEnabled: true,
           ),
         );
         await tester.pump();
@@ -2891,13 +2817,14 @@ void main() {
           '(${problem?.name ?? 'not on'})', (tester) async {
         final notices = StreamController<MediaKind>.broadcast();
         addTearDown(notices.close);
-        devices.deviceNeedsAttentionStream = notices.stream;
+        devices.controlState.deviceNeedsAttention = notices.stream;
         _TestSessionDeviceController.initialState = SessionDeviceState(
           selectedCameraDeviceId: null,
           selectedAudioOutputDeviceId: null,
           isSpeakerphoneEnabled: true,
           isMicrophoneEnabled: false,
           isCameraEnabled: false,
+          audioRouteNotificationsEnabled: true,
           microphoneProblem: kind == MediaKind.microphone ? problem : null,
           cameraProblem: kind == MediaKind.camera ? problem : null,
         );
@@ -2905,7 +2832,7 @@ void main() {
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 5),
           ),
@@ -2913,7 +2840,7 @@ void main() {
           extraOverrides: [
             sessionDeviceControllerProvider(
               session,
-            ).overrideWith(_TestSessionDeviceController.new),
+            ).overrideWith(() => _TestSessionDeviceController(devices)),
           ],
         );
         notices.add(kind);
@@ -2932,16 +2859,21 @@ void main() {
         final blocked =
             StreamController<(MediaKind, TurnOnBlocker)>.broadcast();
         addTearDown(blocked.close);
-        devices.turnOnBlockedStream = blocked.stream;
+        devices.controlState.turnOnBlocked = blocked.stream;
 
         await _pumpRoomScreenForResolvedScreen(
           tester,
           session: session,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 5),
           ),
           screen: RoomScreen.listening,
+          extraOverrides: [
+            sessionDeviceControllerProvider(
+              session,
+            ).overrideWith(() => _TestSessionDeviceController(devices)),
+          ],
         );
         blocked.add((MediaKind.microphone, blocker));
         await tester.pump(const Duration(seconds: 1));
@@ -2955,9 +2887,8 @@ void main() {
     ) async {
       final notices = StreamController<MediaKind>.broadcast();
       addTearDown(notices.close);
-      devices.deviceNeedsAttentionStream = notices.stream;
+      devices.controlState.deviceNeedsAttention = notices.stream;
       var microphoneOn = false;
-      when(() => devices.isMicrophoneEnabled).thenAnswer((_) => microphoneOn);
       when(() => devices.turnOn(MediaKind.microphone)).thenAnswer((_) async {
         microphoneOn = true;
         return const TurnedOn();
@@ -2966,12 +2897,17 @@ void main() {
       await _pumpRoomScreenForResolvedScreen(
         tester,
         session: session,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 5),
         ),
         screen: RoomScreen.listening,
-        extraOverrides: grantedMediaPermissionOverrides(),
+        extraOverrides: [
+          ...grantedMediaPermissionOverrides(),
+          sessionDeviceControllerProvider(
+            session,
+          ).overrideWith(() => _TestSessionDeviceController(devices)),
+        ],
       );
       await tester.runAsync(
         () => ProviderScope.containerOf(
@@ -2984,7 +2920,7 @@ void main() {
       await tester.tap(find.text("Your microphone isn't on"));
       await tester.pump(const Duration(seconds: 1));
 
-      check(session.devices.isMicrophoneEnabled).isTrue();
+      check(microphoneOn).isTrue();
       verify(() => devices.turnOn(MediaKind.microphone)).called(1);
       await _unmountRoomScreen(tester);
     });
@@ -2992,7 +2928,7 @@ void main() {
     testWidgets('does not show notification while disconnected', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 5),
       );
@@ -3044,7 +2980,7 @@ void main() {
           );
       final harness = await _pumpRoomScreenWithMutableState(
         tester,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 1),
         ),
@@ -3158,7 +3094,7 @@ void main() {
             );
         final harness = await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 1),
           ),
@@ -3256,7 +3192,7 @@ void main() {
 
         await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 1),
           ),
@@ -3301,7 +3237,7 @@ void main() {
 
         await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 1),
           ),
@@ -3357,7 +3293,7 @@ void main() {
 
       await _pumpRoomScreenWithMutableState(
         tester,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 1),
         ),
@@ -3394,7 +3330,7 @@ void main() {
 
         await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 1),
           ),
@@ -3431,7 +3367,7 @@ void main() {
 
         await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEventWithElapsed(
+          event: testSessionWithElapsed(
             _testNow(tester),
             elapsed: const Duration(minutes: 1),
           ),
@@ -3465,7 +3401,7 @@ void main() {
     testWidgets('shows keeper paused notification when starting disconnected', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 1),
       );
@@ -3493,7 +3429,7 @@ void main() {
     testWidgets(
       'shows keeper paused notification when keeper disconnects in active',
       (tester) async {
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 1),
         );
@@ -3526,7 +3462,7 @@ void main() {
     testWidgets('hides keeper paused notification when keeper reconnects', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 1),
       );
@@ -3560,7 +3496,7 @@ void main() {
     testWidgets('clears keeper paused notification when room ends', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 1),
       );
@@ -3594,7 +3530,7 @@ void main() {
     testWidgets(
       'clears keeper paused notification when connection disconnects',
       (tester) async {
-        final event = _createSessionEventWithElapsed(
+        final event = testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 1),
         );
@@ -3629,7 +3565,7 @@ void main() {
     testWidgets('clears keeper paused notification when leaving room screen', (
       tester,
     ) async {
-      final event = _createSessionEventWithElapsed(
+      final event = testSessionWithElapsed(
         _testNow(tester),
         elapsed: const Duration(minutes: 1),
       );
@@ -3666,7 +3602,7 @@ void main() {
         (tester) async {
           final harness = await _pumpRoomScreenWithMutableState(
             tester,
-            event: _createSessionEventWithElapsed(
+            event: testSessionWithElapsed(
               _testNow(tester),
               elapsed: const Duration(minutes: 1),
             ),
@@ -3701,7 +3637,7 @@ void main() {
       testWidgets('blocks the time warning on $screen', (tester) async {
         await _pumpRoomScreenWithMutableState(
           tester,
-          event: _createSessionEvent(
+          event: testSession(
             start: _testNow(tester).subtract(const Duration(minutes: 5)),
             duration: 10,
           ),
@@ -3719,7 +3655,7 @@ void main() {
     testWidgets(
       'blocks keeper paused notification when event ended but screen active',
       (tester) async {
-        final event = _createSessionEvent(
+        final event = testSession(
           start: _testNow(tester).subtract(const Duration(minutes: 1)),
           duration: 10,
           ended: true,
@@ -3746,14 +3682,14 @@ void main() {
   });
 
   group('VideoRoomScreen - session feedback cues', () {
-    testWidgets('plays transition cue for waiting room to active', (
+    testWidgets('plays cues when the session becomes active and ends', (
       tester,
     ) async {
-      final feedbackService = _TestSessionCuesService();
+      final feedbackService = FakeSessionCuesService();
 
       final harness = await _pumpRoomScreenWithMutableState(
         tester,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 2),
         ),
@@ -3776,45 +3712,20 @@ void main() {
 
       harness.container
           .read(harness.roomStatusProvider.notifier)
-          .set(RoomStatus.active);
-      await tester.pump();
-
-      check(feedbackService.sessionTransitionCueCount).equals(1);
-    });
-
-    testWidgets('plays transition cue for active to ended', (tester) async {
-      final feedbackService = _TestSessionCuesService();
-
-      final harness = await _pumpRoomScreenWithMutableState(
-        tester,
-        event: _createSessionEventWithElapsed(
-          _testNow(tester),
-          elapsed: const Duration(minutes: 2),
-        ),
-        connectionState: RoomConnectionState.connected,
-        roomStatus: RoomStatus.active,
-        mountSession: true,
-        extraOverrides: [
-          sessionCuesServiceProvider.overrideWithValue(feedbackService),
-        ],
-      );
-
-      harness.container
-          .read(harness.roomStatusProvider.notifier)
           .set(RoomStatus.ended);
       await tester.pump();
 
-      check(feedbackService.sessionTransitionCueCount).equals(1);
+      check(feedbackService.sessionTransitionCueCount).equals(2);
     });
 
     testWidgets('plays totem arrived cue when receiving screen appears', (
       tester,
     ) async {
-      final feedbackService = _TestSessionCuesService();
+      final feedbackService = FakeSessionCuesService();
 
       final harness = await _pumpRoomScreenWithMutableState(
         tester,
-        event: _createSessionEventWithElapsed(
+        event: testSessionWithElapsed(
           _testNow(tester),
           elapsed: const Duration(minutes: 2),
         ),

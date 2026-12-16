@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,80 +9,82 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:go_router/go_router.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 
-import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/router.dart';
 
-class TestMobileAuthController extends MobileAuthController {
-  TestMobileAuthController({AuthState? initialState})
-    : _initialState = initialState ?? AuthState.unauthenticated();
+import '../../../support/fake_mobile_auth_controller.dart';
 
-  final AuthState _initialState;
-  final _authChanges = StreamController<AuthState>.broadcast();
-  AsyncValueSetter<String>? onRequestPin;
-  AsyncValueSetter<String>? onVerifyPin;
-  int requestPinCalls = 0;
-  int verifyPinCalls = 0;
+export '../../../support/fake_mobile_auth_controller.dart'
+    show FakeMobileAuthController;
 
-  @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _initialState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _initialState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_initialState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _initialState.user;
-
-  @override
-  Future<void> requestPin(String email) async {
-    requestPinCalls++;
-    await onRequestPin?.call(email);
-  }
-
-  @override
-  Future<void> verifyPin(String pin) async {
-    verifyPinCalls++;
-    await onVerifyPin?.call(pin);
-  }
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  Future<void> logout() async {}
-}
+typedef TestMobileAuthController = FakeMobileAuthController;
 
 class TestUserProfileController extends UserProfileController {
-  int markWelcomeCalls = 0;
-  int completeOnboardingCalls = 0;
-  AsyncCallback? onMarkWelcome;
-  AsyncCallback? onCompleteOnboarding;
+  int _markWelcomeCalls = 0;
+  int _completeOnboardingCalls = 0;
+  AsyncCallback? _onMarkWelcome;
+  AsyncCallback? _onCompleteOnboarding;
+  Future<void> Function({
+    String? name,
+    String? email,
+    File? profileImage,
+    ProfileAvatarTypeEnum? profileAvatarType,
+    String? avatarSeed,
+  })?
+  _onUpdateUserProfile;
+  int _updateUserProfileCalls = 0;
+
+  void setMarkWelcomeHandler(AsyncCallback handler) => _onMarkWelcome = handler;
+
+  void setCompleteOnboardingHandler(AsyncCallback handler) =>
+      _onCompleteOnboarding = handler;
+
+  void setUpdateUserProfileHandler(
+    Future<void> Function({
+      String? name,
+      String? email,
+      File? profileImage,
+      ProfileAvatarTypeEnum? profileAvatarType,
+      String? avatarSeed,
+    })
+    handler,
+  ) => _onUpdateUserProfile = handler;
+
+  int updateUserProfileCallCount() => _updateUserProfileCalls;
+  int markWelcomeCallCount() => _markWelcomeCalls;
+  int completeOnboardingCallCount() => _completeOnboardingCalls;
 
   @override
   FutureOr<void> build() {}
 
   @override
+  Future<void> updateUserProfile({
+    String? name,
+    String? email,
+    File? profileImage,
+    ProfileAvatarTypeEnum? profileAvatarType,
+    String? avatarSeed,
+  }) {
+    _updateUserProfileCalls++;
+    return _onUpdateUserProfile?.call(
+          name: name,
+          email: email,
+          profileImage: profileImage,
+          profileAvatarType: profileAvatarType,
+          avatarSeed: avatarSeed,
+        ) ??
+        Future<void>.value();
+  }
+
+  @override
   Future<void> markWelcomeOnboardingCompleted() async {
-    markWelcomeCalls++;
-    await onMarkWelcome?.call();
+    _markWelcomeCalls++;
+    await _onMarkWelcome?.call();
   }
 
   @override
@@ -93,8 +96,8 @@ class TestUserProfileController extends UserProfileController {
     required bool newsletterConsent,
     String? referralOther,
   }) async {
-    completeOnboardingCalls++;
-    await onCompleteOnboarding?.call();
+    _completeOnboardingCalls++;
+    await _onCompleteOnboarding?.call();
   }
 }
 

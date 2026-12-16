@@ -15,32 +15,10 @@ import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
+
 import 'package:totem_core/shared/router.dart';
-import 'package:totem_core/testing/fake_totem_router.dart';
-
-final class _FakeAuthController extends AuthController {
-  @override
-  AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  bool get isAuthenticated => false;
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  UserSchema? get user => null;
-}
+import '../../../../totem_core/test/support/fake_totem_router.dart';
 
 final class _TestRouter extends FakeTotemRouter {
   @override
@@ -170,7 +148,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            authControllerProvider.overrideWith(_FakeAuthController.new),
+            authControllerProvider.overrideWith(() => FakeAuthController()),
             listBlogPostsProvider.overrideWith(
               (_) async => PagedBlogPostListSchema(
                 items: [_post('post-slug', 'A blog post')],

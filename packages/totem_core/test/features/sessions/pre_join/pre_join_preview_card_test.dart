@@ -10,7 +10,7 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../livekit_mocks.dart';
 
 void main() {

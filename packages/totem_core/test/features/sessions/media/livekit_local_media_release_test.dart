@@ -13,7 +13,7 @@ import 'package:livekit_client/src/proto/livekit_rtc.pb.dart' as rtc_proto;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 
-class _Room extends Mock implements Room {}
+import '../livekit_mocks.dart';
 
 class _Engine extends Mock implements Engine {}
 
@@ -41,7 +41,7 @@ void main() {
   test(
     'release stops a microphone whose publication is still in flight',
     () async {
-      final room = _Room();
+      final room = MockRoom();
       final engine = _Engine();
       final signal = SignalClient((
         uri, {

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/auth/repositories/user_profile_repository.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
@@ -12,6 +14,10 @@ import 'package:totem_core/core/services/local_storage_service.dart';
 import 'package:totem_core/shared/logger.dart';
 
 part 'user_profile_controller.g.dart';
+
+@riverpod
+Future<bool> hasSeenWelcomeOnboarding(Ref ref) =>
+    ref.watch(localStorageServiceProvider).hasSeenWelcomeOnboarding();
 
 @Riverpod(keepAlive: true)
 class UserProfileController extends _$UserProfileController {
@@ -23,10 +29,7 @@ class UserProfileController extends _$UserProfileController {
   MobileAuthController get _authController =>
       ref.read(mobileAuthControllerProvider);
 
-  /// Check if the user has seen the welcome onboarding screens before
-  Future<bool> get hasSeenWelcomeOnboarding async {
-    return ref.read(localStorageServiceProvider).hasSeenWelcomeOnboarding();
-  }
+  AuthState get _authState => ref.read(authControllerProvider);
 
   /// Mark that the user has completed the welcome onboarding screens
   Future<void> markWelcomeOnboardingCompleted() async {
@@ -44,26 +47,39 @@ class UserProfileController extends _$UserProfileController {
     required bool newsletterConsent,
     String? referralOther,
   }) async {
-    if (!_authController.isAuthenticated || _authController.user == null) {
+    final authState = _authState;
+    final user = authState.user;
+    if (authState.status != AuthStatus.authenticated || user == null) {
       throw Exception('User not authenticated for onboarding.');
     }
 
+    final userSlug = user.slug.value;
+    if (userSlug == null) {
+      throw StateError('Authenticated user has no account identifier.');
+    }
     state = const AsyncLoading();
 
+    var mutationSucceeded = false;
+    var reconciliationAttempted = false;
     try {
-      final updatedUser = await _userRepository.updateCurrentUserProfile(
+      _ensureAccount(userSlug);
+      await _userRepository.updateCurrentUserProfile(
         name: firstName,
         newsletterConsent: newsletterConsent,
       );
+      mutationSucceeded = true;
 
-      _authController.syncUser(updatedUser);
-
+      _ensureAccount(userSlug);
       await _userRepository.completeOnboarding(
         interestTopics: interestTopics.map((e) => e.slug).toSet(),
         referralSource: referralSource,
         referralOther: referralOther,
         yearBorn: age == null ? null : (DateTime.now().year - age),
       );
+      mutationSucceeded = true;
+
+      reconciliationAttempted = true;
+      await _reconcileUser(userSlug);
 
       logger.i('🔑 Onboard completed!');
 
@@ -81,6 +97,9 @@ class UserProfileController extends _$UserProfileController {
       _analyticsService.logEvent('onboarding_completed');
       state = const AsyncData(null);
     } catch (error, stackTrace) {
+      if (mutationSucceeded && !reconciliationAttempted) {
+        await _reconcileAfterFailure(userSlug);
+      }
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -91,14 +110,16 @@ class UserProfileController extends _$UserProfileController {
     }
   }
 
-  Future<bool> updateUserProfile({
+  Future<void> updateUserProfile({
     String? name,
     String? email,
     File? profileImage,
     ProfileAvatarTypeEnum? profileAvatarType,
     String? avatarSeed,
   }) async {
-    if (!_authController.isAuthenticated || _authController.user == null) {
+    final authState = _authState;
+    final currentUser = authState.user;
+    if (authState.status != AuthStatus.authenticated || currentUser == null) {
       throw Exception('Cannot update profile when user is not authenticated.');
     }
 
@@ -112,93 +133,102 @@ class UserProfileController extends _$UserProfileController {
       );
     }
 
+    final userSlug = currentUser.slug.value;
+    if (userSlug == null) {
+      throw StateError('Authenticated user has no account identifier.');
+    }
     state = const AsyncLoading();
 
-    var overallSuccess = true;
-    var finalUpdatedUser = _authController.user;
-
-    if (profileImage != null) {
-      try {
-        final bool imageUpdateSuccess = await _userRepository
+    var mutationSucceeded = false;
+    var reconciliationAttempted = false;
+    try {
+      if (profileImage != null) {
+        _ensureAccount(userSlug);
+        final imageUpdateSuccess = await _userRepository
             .updateCurrentUserProfilePicture(profileImage);
         if (!imageUpdateSuccess) {
-          overallSuccess = false;
+          throw StateError('Failed to update profile image.');
         }
-      } catch (error, stackTrace) {
-        ErrorHandler.logError(
-          error,
-          stackTrace: stackTrace,
-          message: 'Failed to update profile image',
-        );
-        overallSuccess = false;
+        mutationSucceeded = true;
       }
-    }
 
-    var shouldUpdateMetaProfile = false;
-    final newName = (name != null && _authController.user?.name.value != name)
-        ? name
-        : null;
-    final newEmail = (email != null && _authController.user?.email != email)
-        ? email
-        : null;
-    final newProfileAvatarType =
-        (profileAvatarType != null &&
-            _authController.user?.profileAvatarType != profileAvatarType)
-        ? profileAvatarType
-        : null;
-    final newAvatarSeed =
-        (avatarSeed != null &&
-            _authController.user?.profileAvatarSeed != avatarSeed)
-        ? avatarSeed
-        : null;
+      final latestUser = _authState.user!;
+      final newName = name != null && latestUser.name.value != name
+          ? name
+          : null;
+      final newEmail = email != null && latestUser.email != email
+          ? email
+          : null;
+      final newProfileAvatarType =
+          profileAvatarType != null &&
+              latestUser.profileAvatarType != profileAvatarType
+          ? profileAvatarType
+          : null;
+      final newAvatarSeed =
+          avatarSeed != null && latestUser.profileAvatarSeed != avatarSeed
+          ? avatarSeed
+          : null;
 
-    if (newName != null ||
-        newEmail != null ||
-        newProfileAvatarType != null ||
-        newAvatarSeed != null) {
-      shouldUpdateMetaProfile = true;
-    }
-
-    if (shouldUpdateMetaProfile) {
-      try {
-        final backendUpdatedUser = await _userRepository
-            .updateCurrentUserProfile(
-              name: newName,
-              email: newEmail,
-              profileAvatarType: newProfileAvatarType,
-              avatarSeed: newAvatarSeed,
-            );
-        finalUpdatedUser = backendUpdatedUser;
-      } catch (error, stackTrace) {
-        ErrorHandler.logError(
-          error,
-          stackTrace: stackTrace,
-          message: 'Failed to update name/email',
+      if (newName != null ||
+          newEmail != null ||
+          newProfileAvatarType != null ||
+          newAvatarSeed != null) {
+        _ensureAccount(userSlug);
+        await _userRepository.updateCurrentUserProfile(
+          name: newName,
+          email: newEmail,
+          profileAvatarType: newProfileAvatarType,
+          avatarSeed: newAvatarSeed,
         );
-        overallSuccess = false;
+        mutationSucceeded = true;
       }
-    }
 
-    if (overallSuccess &&
-        finalUpdatedUser != null &&
-        finalUpdatedUser != _authController.user) {
-      _authController.syncUser(finalUpdatedUser);
-    } else if (overallSuccess &&
-        (profileImage != null || shouldUpdateMetaProfile)) {
-      try {
-        final refreshedUser = await _userRepository.currentUser;
-        _authController.syncUser(refreshedUser);
-      } catch (error, stackTrace) {
-        overallSuccess = false;
-        ErrorHandler.logError(
-          error,
-          stackTrace: stackTrace,
-          message: 'Failed to refresh user after profile update',
-        );
+      reconciliationAttempted = true;
+      await _reconcileUser(userSlug);
+      state = const AsyncData(null);
+    } catch (error, stackTrace) {
+      if (mutationSucceeded && !reconciliationAttempted) {
+        await _reconcileAfterFailure(userSlug);
       }
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Failed to update profile',
+      );
+      state = AsyncError(error, stackTrace);
+      rethrow;
     }
+  }
 
-    state = const AsyncData(null);
-    return overallSuccess;
+  void _ensureAccount(String userSlug) {
+    final authState = _authState;
+    if (authState.status != AuthStatus.authenticated ||
+        authState.user?.slug.value != userSlug) {
+      throw StateError('Authenticated user changed during profile mutation.');
+    }
+  }
+
+  Future<void> _reconcileUser(String userSlug) async {
+    _ensureAccount(userSlug);
+    final refreshedUser = await _userRepository.currentUser;
+    _ensureAccount(userSlug);
+    if (refreshedUser.slug.value != userSlug) {
+      throw StateError(
+        'Server returned a different user during profile mutation.',
+      );
+    }
+    _authController.syncUser(refreshedUser);
+  }
+
+  Future<void> _reconcileAfterFailure(String userSlug) async {
+    try {
+      await _reconcileUser(userSlug);
+    } catch (reconciliationError, reconciliationStackTrace) {
+      ErrorHandler.logError(
+        reconciliationError,
+        stackTrace: reconciliationStackTrace,
+        message: 'Failed to reconcile profile after mutation failure',
+      );
+    }
   }
 }

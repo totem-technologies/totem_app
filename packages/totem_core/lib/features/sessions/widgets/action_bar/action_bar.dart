@@ -681,7 +681,7 @@ class SessionActionBar extends ConsumerWidget {
       shortcut: ActionBarShortcut.reactions,
       child: ActionBarEmojiButton(
         onEmojiSelected: (emoji) {
-          session.messaging.sendReaction(emoji);
+          ref.read(currentSessionRuntimeProvider)?.reactions?.send(emoji);
         },
       ),
     );

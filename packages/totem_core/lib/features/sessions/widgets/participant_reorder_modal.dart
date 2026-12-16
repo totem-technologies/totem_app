@@ -8,6 +8,7 @@ import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/admission/admission_controllers.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_roster.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
@@ -308,7 +309,9 @@ class _ParticipantReorderWidgetState
     List<String> newOrder,
   ) async {
     try {
-      await session.keeper.reorder(newOrder);
+      await ref
+          .read(sessionKeeperControllerProvider(session).notifier)
+          .reorder(newOrder);
       return true;
     } catch (error) {
       if (mounted) {

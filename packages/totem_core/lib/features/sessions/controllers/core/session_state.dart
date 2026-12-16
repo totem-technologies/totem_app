@@ -13,6 +13,30 @@ enum RoomConnectionState { connecting, connected, disconnected, error }
 
 enum SessionPhase { idle, connecting, connected, disconnected, error, ended }
 
+/// The application-level outcome of a session disconnection.
+enum SessionDisconnectedReason {
+  /// The same account joined from another device and replaced this device.
+  movedToAnotherDevice,
+
+  /// The session has ended normally, usually by the keeper.
+  keeperEnded,
+
+  /// The keeper left the session and didn't come back within the timeout period.
+  keeperAbsent,
+
+  /// The keeper never joined the session and it ended after the timeout period.
+  roomEmpty,
+
+  /// The user was kicked out of the session by the keeper.
+  removed,
+
+  /// The user was banned from the session by the keeper.
+  banned,
+
+  /// The user was disconnected for a technical or unknown reason.
+  other,
+}
+
 sealed class RoomError {
   const RoomError();
 }
@@ -340,6 +364,50 @@ class SessionRoomState {
       participants.hashCode ^
       turn.hashCode ^
       turnStartedAt.hashCode;
+}
+
+/// Resolves the session outcome, preferring authoritative moderation and room
+/// state over ambiguous transport reasons.
+SessionDisconnectedReason resolveDisconnectedReason({
+  DisconnectReason? disconnectReason,
+  SessionRoomState? sessionState,
+  SessionDisconnectedReason? explicitReason,
+  bool sessionEnded = false,
+}) {
+  if (explicitReason != null) {
+    return sessionEnded &&
+            explicitReason == SessionDisconnectedReason.movedToAnotherDevice
+        ? SessionDisconnectedReason.keeperEnded
+        : explicitReason;
+  }
+  if (sessionState?.removed ?? false) {
+    return sessionState?.participants.removeReason == RemoveReason.ban
+        ? SessionDisconnectedReason.banned
+        : SessionDisconnectedReason.removed;
+  }
+  if (sessionState?.roomState.status == RoomStatus.ended) {
+    final detail = sessionState?.roomState.statusDetail;
+    if (detail is RoomStateStatusDetailEnded) {
+      return switch (detail.endedDetail.reason) {
+        EndReason.keeperAbsent => SessionDisconnectedReason.keeperAbsent,
+        EndReason.roomEmpty => SessionDisconnectedReason.roomEmpty,
+        _ => SessionDisconnectedReason.keeperEnded,
+      };
+    }
+    return SessionDisconnectedReason.keeperEnded;
+  }
+  if (sessionEnded) return SessionDisconnectedReason.keeperEnded;
+  final reason = disconnectReason ?? sessionState?.disconnectReason;
+  if (reason == DisconnectReason.duplicateIdentity) {
+    return SessionDisconnectedReason.movedToAnotherDevice;
+  }
+  if (reason == DisconnectReason.participantRemoved) {
+    return SessionDisconnectedReason.removed;
+  }
+  if (isTechnicalDisconnectReason(reason)) {
+    return SessionDisconnectedReason.other;
+  }
+  return SessionDisconnectedReason.keeperEnded;
 }
 
 /// Returns true if the given [reason] represents a transient disconnect that

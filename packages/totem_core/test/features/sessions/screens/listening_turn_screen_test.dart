@@ -27,57 +27,14 @@ import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/participant_card.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
-import '../controllers/core/session_controller_mock.dart';
-import '../controllers/features/session_device_controller_mock.dart';
 import '../livekit_mocks.dart';
 import '../media/test_participants.dart';
 import '../media/test_room_transport.dart';
 import '../session_test_fixtures.dart';
 import '../session_test_mocks.dart';
-
-/// A minimal [SessionDetailSchema] for testing.
-SessionDetailSchema _createTestSession() {
-  return SessionDetailSchema(
-    slug: 'test-session',
-    title: 'Test session',
-    space: MobileSpaceDetailSchema(
-      slug: 'test-space',
-      title: 'Test Space',
-      imageLink: null,
-      shortDescription: 'A test space.',
-      content: '',
-      author: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime(2024),
-      ),
-      category: null,
-      subscribers: 0,
-      recurring: null,
-      price: 0,
-      nextEvents: const [],
-    ),
-    content: '',
-    seatsLeft: 10,
-    duration: 60,
-    start: DateTime(2024, 6, 1),
-    attending: true,
-    open: true,
-    started: true,
-    cancelled: false,
-    joinable: true,
-    ended: false,
-    rsvpUrl: '',
-    joinUrl: null,
-    subscribeUrl: '',
-    calLink: '',
-    subscribed: false,
-    userTimezone: null,
-    meetingProvider: MeetingProviderEnum.livekit,
-  );
-}
 
 /// Creates a [MockRemoteParticipant] with [createListener] stubbed.
 ParticipantInfo _mockRemote(String id, String name) =>
@@ -161,15 +118,12 @@ class _MutableSessionState extends Notifier<SessionRoomState> {
 
   @override
   SessionRoomState build() => initial;
-
-  SessionRoomState get value => state;
-  set value(SessionRoomState value) => state = value;
 }
 
 void main() {
   late MockSessionController session;
   late MockSessionDeviceController devices;
-  late MockSessionMessagingController messaging;
+  late MockSessionReactionsService reactions;
   late MockLocalParticipant localParticipant;
   late FakeRoom room;
 
@@ -180,23 +134,19 @@ void main() {
   setUp(() {
     session = MockSessionController();
     devices = MockSessionDeviceController();
-    messaging = MockSessionMessagingController();
+    reactions = MockSessionReactionsService();
     localParticipant = MockLocalParticipant('user-1');
     room = FakeRoom(localParticipant);
 
-    when(() => session.room).thenReturn(room);
+    when(() => sessionRuntimeMock(session).legacyRoom).thenReturn(room);
     final transport = TestRoomTransport(room);
     addTearDown(transport.dispose);
-    when(() => session.transport).thenReturn(transport);
-    when(() => session.devices).thenReturn(devices);
+    when(() => sessionRuntimeMock(session).transport).thenReturn(transport);
+
     when(() => session.options).thenReturn(testSessionOptions);
-    when(() => session.messaging).thenReturn(messaging);
+    when(() => session.shouldEnableMicrophone()).thenReturn(false);
+    when(() => sessionRuntimeMock(session).reactions).thenReturn(reactions);
     when(() => session.isCurrentUserKeeper()).thenReturn(false);
-    when(() => devices.isCameraEnabled).thenReturn(false);
-    when(() => devices.isMicrophoneEnabled).thenReturn(false);
-    when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-    when(() => devices.selectedCameraDeviceId).thenReturn(null);
-    when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
     when(
       () => devices.turnOn(MediaKind.microphone),
     ).thenAnswer((_) async => const TurnedOn());
@@ -205,7 +155,7 @@ void main() {
       () => devices.turnOn(MediaKind.camera),
     ).thenAnswer((_) async => const TurnedOn());
     when(() => devices.disableCamera()).thenAnswer((_) async {});
-    when(() => messaging.sendReaction(any())).thenAnswer((_) async {});
+    when(() => reactions.send(any())).thenAnswer((_) async {});
 
     when(
       () =>
@@ -267,6 +217,7 @@ void main() {
             }),
           ),
           currentSessionProvider.overrideWith((ref) => session),
+          localParticipantIdentityProvider.overrideWithValue(currentUserSlug),
           isCurrentUserKeeperProvider.overrideWith((ref) => isKeeper),
           amNextSpeakerProvider.overrideWith((ref) {
             final state = ref.watch(currentSessionStateProvider);
@@ -303,15 +254,13 @@ void main() {
           home: SessionKeyboardShortcuts(
             child: Scaffold(
               body: mutableState == null
-                  ? ListeningTurnScreen(session: _createTestSession())
+                  ? ListeningTurnScreen(session: testSession())
                   : Consumer(
                       builder: (context, ref, child) {
                         return ref.watch(resolveCurrentScreenProvider) ==
                                 RoomScreen.speaking
-                            ? SpeakingTurnScreen(session: _createTestSession())
-                            : ListeningTurnScreen(
-                                session: _createTestSession(),
-                              );
+                            ? SpeakingTurnScreen(session: testSession())
+                            : ListeningTurnScreen(session: testSession());
                       },
                     ),
             ),
@@ -417,14 +366,14 @@ void main() {
 
           checkGeometry(everyone.difference({'user-6'}));
 
-          container.read(mutable.notifier).value = state(
+          container.read(mutable.notifier).state = state(
             RoomStatus.active,
             'keeper-1',
           );
           await tester.pump();
           checkGeometry(everyone);
 
-          container.read(mutable.notifier).value = state(
+          container.read(mutable.notifier).state = state(
             RoomStatus.active,
             'user-1',
           );
@@ -444,7 +393,7 @@ void main() {
             check(rect.overlaps(pass)).isFalse();
           }
 
-          container.read(mutable.notifier).value = state(
+          container.read(mutable.notifier).state = state(
             RoomStatus.active,
             'keeper-1',
           );
@@ -457,6 +406,52 @@ void main() {
         experimentalLeakTesting: LeakTesting.settings.withIgnored(
           classes: <String>['TextPainter'],
         ),
+      );
+
+      testWidgets(
+        'preserves participant video elements across viewport changes',
+        (tester) async {
+          final state = _buildState(
+            status: RoomStatus.active,
+            keeper: 'keeper-1',
+            currentSpeaker: 'keeper-1',
+            participants: [
+              _mockRemote('user-1', 'User One'),
+              _mockRemote('user-2', 'User Two'),
+              _mockRemote('keeper-1', 'Keeper'),
+            ],
+          );
+          await pumpListeningTurn(
+            tester,
+            sessionState: state,
+            viewportSize: const Size(1600, 900),
+          );
+
+          Element videoElement(String identity) => find
+              .byType(ParticipantVideo)
+              .evaluate()
+              .singleWhere(
+                (element) =>
+                    (element.widget as ParticipantVideo).participant.identity ==
+                    identity,
+              );
+
+          final initial = {
+            for (final identity in ['user-1', 'user-2'])
+              identity: videoElement(identity),
+          };
+
+          for (final size in [const Size(390, 844), const Size(1600, 900)]) {
+            tester.view.physicalSize = size;
+            await tester.pump();
+            for (final entry in initial.entries) {
+              check(videoElement(entry.key)).identicalTo(entry.value);
+            }
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+        },
       );
 
       testWidgets('waiting applicants stay out of the Keeper grid', (
@@ -706,11 +701,13 @@ void main() {
         check(tester.widgetList(find.text('Unmute Anyway'))).length.equals(1);
         await tester.tap(find.text('Unmute Anyway'));
         await tester.pumpAndSettle();
-        check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+        check(
+          mockSessionLocalMedia(session).microphoneCommands,
+        ).deepEquals([true]);
 
         await tester.tap(find.bySemanticsLabel('Camera off'));
         await tester.pump();
-        check(session.mockLocalMedia.cameraCommands).deepEquals([true]);
+        check(mockSessionLocalMedia(session).cameraCommands).deepEquals([true]);
       });
 
       testWidgets('unmute confirmation returns when the keeper returns', (
@@ -740,27 +737,29 @@ void main() {
           await tester.tap(find.bySemanticsLabel('Microphone off'));
           await tester.pump();
           check(tester.widgetList(find.text('Unmute Anyway'))).isEmpty();
-          check(session.mockLocalMedia.microphoneCommands).deepEquals([true]);
+          check(
+            mockSessionLocalMedia(session).microphoneCommands,
+          ).deepEquals([true]);
 
           await tester.tap(find.bySemanticsLabel('Microphone on'));
           await tester.pump();
           check(
-            session.mockLocalMedia.microphoneCommands,
+            mockSessionLocalMedia(session).microphoneCommands,
           ).deepEquals([true, false]);
 
           when(() => session.state).thenReturn(returned);
-          container.read(mutable.notifier).value = returned;
+          container.read(mutable.notifier).state = returned;
           await tester.pump();
           await tester.tap(find.bySemanticsLabel('Microphone off'));
           await tester.pumpAndSettle();
           check(tester.widgetList(find.text('Unmute Anyway'))).length.equals(1);
           check(
-            session.mockLocalMedia.microphoneCommands,
+            mockSessionLocalMedia(session).microphoneCommands,
           ).deepEquals([true, false]);
           await tester.tap(find.text('Unmute Anyway'));
           await tester.pumpAndSettle();
           check(
-            session.mockLocalMedia.microphoneCommands,
+            mockSessionLocalMedia(session).microphoneCommands,
           ).deepEquals([true, false, true]);
         } finally {
           if (find.text('Stay Muted').evaluate().isNotEmpty) {
@@ -774,7 +773,7 @@ void main() {
 
       testWidgets('X13: a refused unmute explains the fix', (tester) async {
         final state = _buildState(status: RoomStatus.active);
-        session.mockLocalMedia.onMicrophoneCommand = (enabled) async {
+        mockSessionLocalMedia(session).onMicrophoneCommand = (enabled) async {
           if (enabled) throw Exception('NotAllowedError');
         };
 
@@ -810,7 +809,7 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
           await tester.pumpAndSettle();
 
-          verifyNever(() => devices.turnOn(MediaKind.camera));
+          check(mockSessionLocalMedia(session).cameraCommands).isEmpty();
           check(find.byType(MediaRecoveryDialog).evaluate()).length.equals(1);
         });
       });
@@ -823,35 +822,31 @@ void main() {
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
           await tester.pump();
-          verify(() => devices.turnOn(MediaKind.microphone)).called(1);
+          check(
+            mockSessionLocalMedia(session).microphoneCommands,
+          ).deepEquals([true]);
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
           await tester.pump();
-          verify(() => devices.turnOn(MediaKind.camera)).called(1);
+          check(
+            mockSessionLocalMedia(session).cameraCommands,
+          ).deepEquals([true]);
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
           await tester.pump();
-          verify(
-            () => messaging.sendReaction(EmojiBar.defaultEmojis[0]),
-          ).called(1);
+          verify(() => reactions.send(EmojiBar.defaultEmojis[0])).called(1);
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
           await tester.pump();
-          verify(
-            () => messaging.sendReaction(EmojiBar.defaultEmojis[1]),
-          ).called(1);
+          verify(() => reactions.send(EmojiBar.defaultEmojis[1])).called(1);
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
           await tester.pump();
-          verify(
-            () => messaging.sendReaction(EmojiBar.defaultEmojis[2]),
-          ).called(1);
+          verify(() => reactions.send(EmojiBar.defaultEmojis[2])).called(1);
 
           await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
           await tester.pump();
-          verify(
-            () => messaging.sendReaction(EmojiBar.defaultEmojis[3]),
-          ).called(1);
+          verify(() => reactions.send(EmojiBar.defaultEmojis[3])).called(1);
         });
       });
 
@@ -882,9 +877,9 @@ void main() {
           await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
           await tester.pump();
 
-          verifyNever(() => devices.turnOn(MediaKind.microphone));
-          verifyNever(() => devices.turnOn(MediaKind.camera));
-          verifyNever(() => messaging.sendReaction(any()));
+          check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
+          check(mockSessionLocalMedia(session).cameraCommands).isEmpty();
+          verifyNever(() => reactions.send(any()));
         });
       });
 
@@ -905,8 +900,8 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
           await tester.pump();
 
-          verifyNever(() => devices.turnOn(MediaKind.microphone));
-          verifyNever(() => messaging.sendReaction(any()));
+          check(mockSessionLocalMedia(session).microphoneCommands).isEmpty();
+          verifyNever(() => reactions.send(any()));
         });
       });
     });

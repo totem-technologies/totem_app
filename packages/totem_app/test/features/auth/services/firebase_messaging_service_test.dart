@@ -5,25 +5,20 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 // ignore: depend_on_referenced_packages
 import 'package:fake_async/fake_async.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:totem_test_support/mock_auth.dart';
 import 'package:totem_app/features/auth/services/firebase_messaging_service.dart';
-import 'package:totem_core/auth/repositories/auth_repository.dart';
+import '../../../../../totem_core/test/core/services/test_support.dart';
+import '../controllers/auth_test_support.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
-class _MockFirebaseMessaging extends Mock implements FirebaseMessaging {}
-
-class _MockAuthRepository extends Mock implements AuthRepository {}
-
-class _MockConnectivity extends Mock implements Connectivity {}
-
 void main() {
-  late _MockFirebaseMessaging messaging;
-  late _MockAuthRepository authRepository;
-  late _MockConnectivity connectivity;
+  late MockFirebaseMessaging messaging;
+  late MockAuthRepository authRepository;
+  late MockConnectivity connectivity;
   late StreamController<String> registeredFids;
   late StreamController<List<ConnectivityResult>> connectivityChanges;
   late FirebaseMessagingService service;
@@ -34,9 +29,9 @@ void main() {
       'ENVIRONMENT=development\nAPI_URL=https://example.test\n'
       'LIVEKIT_URL=wss://example.test',
     );
-    messaging = _MockFirebaseMessaging();
-    authRepository = _MockAuthRepository();
-    connectivity = _MockConnectivity();
+    messaging = MockFirebaseMessaging();
+    authRepository = MockAuthRepository();
+    connectivity = MockConnectivity();
     registeredFids = StreamController<String>.broadcast();
     connectivityChanges =
         StreamController<List<ConnectivityResult>>.broadcast();

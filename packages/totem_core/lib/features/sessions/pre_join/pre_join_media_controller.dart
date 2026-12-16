@@ -94,7 +94,7 @@ class PreJoinMediaController extends _$PreJoinMediaController {
   LocalVideoTrack? _transferredVideoTrack;
   LocalAudioTrack? _transferredAudioTrack;
   bool _terminal = false;
-  int _captureGeneration = 0;
+  bool _cameraCaptureAbandoned = false;
   Future<void>? _terminalRelease;
   StreamSubscription<bool>? _foregroundSubscription;
   late PreJoinForegroundMonitor _foregroundMonitor;
@@ -187,7 +187,7 @@ class PreJoinMediaController extends _$PreJoinMediaController {
   void _onForegroundChanged(bool isForeground) {
     // A camera start in flight while the tab hides is abandoned, and the
     // camera waits for the tab to come back (W6).
-    if (!isForeground) _captureGeneration++;
+    if (!isForeground) _cameraCaptureAbandoned = true;
     _emit();
     if (isForeground) unawaited(_loop.run());
   }
@@ -195,10 +195,7 @@ class PreJoinMediaController extends _$PreJoinMediaController {
   /// Whether the preview still owns its capture.
   bool get _isLive => ref.mounted && !_terminal && !state.transferred;
 
-  /// Whether a camera start begun at [generation] still counts: hiding the
-  /// tab abandons it, unlike a microphone start (W6).
-  bool _isCurrent(int generation) =>
-      _isLive && generation == _captureGeneration;
+  bool get _cameraCaptureIsLive => _isLive && !_cameraCaptureAbandoned;
 
   Future<CaptureFailure?> _start(MediaKind kind) => switch (kind) {
     MediaKind.camera => _captureOperations.schedule(_startCamera),
@@ -206,26 +203,26 @@ class PreJoinMediaController extends _$PreJoinMediaController {
   };
 
   Future<CaptureFailure?> _startCamera() async {
-    final generation = _captureGeneration;
+    _cameraCaptureAbandoned = false;
     await _disposeCameraTrack();
-    if (!_isCurrent(generation) || !_foregroundAllows) return null;
+    if (!_cameraCaptureIsLive || !_foregroundAllows) return null;
     LocalVideoTrack? track;
     try {
       track = await ref
           .read(preJoinPreviewTrackFactoryProvider)
           .createVideoTrack(state.preferences.cameraOptions);
-      if (_isCurrent(generation) && _foregroundAllows) await track?.start();
+      if (_cameraCaptureIsLive && _foregroundAllows) await track?.start();
     } catch (error, stackTrace) {
       await _disposeTrack(track, 'camera');
       // Abandoned by a hidden tab, not failed: it starts again when visible.
-      if (!_isCurrent(generation)) return null;
+      if (!_cameraCaptureIsLive) return null;
       return await _permissions.recordCaptureFailure(
         MediaKind.camera,
         error,
         stackTrace,
       );
     }
-    if (!_isCurrent(generation) || !_foregroundAllows) {
+    if (!_cameraCaptureIsLive || !_foregroundAllows) {
       await _disposeTrack(track, 'camera');
       return null;
     }
@@ -421,15 +418,15 @@ class PreJoinMediaController extends _$PreJoinMediaController {
   /// Releases preview media when this screen reaches a terminal outcome.
   ///
   /// Tracks handed to the session remain session-owned and are never disposed
-  /// here. Invalidating the capture generation makes a delayed getUserMedia
-  /// result self-dispose instead of resurrecting the preview.
+  /// here. Abandoning an in-flight camera capture prevents a delayed browser
+  /// result from resurrecting the preview.
   Future<void> releaseForTerminalOutcome() {
     return _terminalRelease ??= _releaseForTerminalOutcome();
   }
 
   Future<void> _releaseForTerminalOutcome() async {
     _terminal = true;
-    _captureGeneration++;
+    _cameraCaptureAbandoned = true;
     _loop.close();
     await _initialization;
     await _captureOperations.pending;

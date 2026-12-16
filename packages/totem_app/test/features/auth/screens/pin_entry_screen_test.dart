@@ -31,7 +31,7 @@ void main() {
     await tester.tap(find.text('Verify Code'));
     await tester.pump();
 
-    check(auth.verifyPinCalls).equals(0);
+    check(auth.verifyPinCallCount()).equals(0);
 
     await disposeAuthScreenTest(tester, router);
   });
@@ -41,7 +41,7 @@ void main() {
   ) async {
     final verification = Completer<void>();
     final auth = TestMobileAuthController()
-      ..onVerifyPin = (_) => verification.future;
+      ..setVerifyPinHandler((_) => verification.future);
     final router = await pumpAuthScreen(
       tester,
       screen: const PinEntryScreen(email: 'person@example.com'),
@@ -54,14 +54,14 @@ void main() {
 
     await tester.enterText(find.byType(Pinput), '123456');
     await tester.pump();
-    check(auth.verifyPinCalls).equals(1);
+    check(auth.verifyPinCallCount()).equals(1);
     check(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
     ).isNull();
 
     await tester.tap(find.byType(ElevatedButton));
     await tester.pump();
-    check(auth.verifyPinCalls).equals(1);
+    check(auth.verifyPinCallCount()).equals(1);
 
     verification.complete();
     await tester.pump();
@@ -73,7 +73,7 @@ void main() {
     tester,
   ) async {
     final auth = TestMobileAuthController()
-      ..onVerifyPin = (_) async => throw StateError('invalid');
+      ..setVerifyPinHandler((_) async => throw StateError('invalid'));
     final router = await pumpAuthScreen(
       tester,
       screen: const PinEntryScreen(email: 'person@example.com'),
@@ -88,7 +88,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    check(auth.verifyPinCalls).equals(1);
+    check(auth.verifyPinCallCount()).equals(1);
     check(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
     ).isNotNull();

@@ -1,9 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_poll_scheduler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
+import 'package:totem_core/features/sessions/media/session_transport_compatibility.dart'
+    as compatibility;
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
+import 'package:totem_core/features/sessions/services/session_reaction_buffer.dart';
+import 'package:totem_core/features/sessions/services/session_reactions_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 enum SessionJoinResult { success, retryableFailure, fatalFailure }
@@ -47,7 +55,7 @@ class SessionRuntime {
   });
   final SessionTransportFactory factory;
   final Future<void>? previousEntryCleanup;
-  final void Function() onCancel;
+  final VoidCallback onCancel;
   SessionAttempt? get activeAttempt => _attempt;
   final void Function(Object error, StackTrace stack) onError;
   final Future<void> Function(Object owner) activateInfrastructure;
@@ -58,9 +66,9 @@ class SessionRuntime {
   }
 
   final void Function(SessionTransportEvent event) onEvent;
-  final Future<void> Function() onCleanup;
-  final void Function() onJoined;
-  final void Function() Function() retainEntry;
+  final AsyncCallback onCleanup;
+  final VoidCallback onJoined;
+  final VoidCallback Function() retainEntry;
   Object _entryIdentity = Object();
   Object get entryIdentity => _entryIdentity;
   bool _entryEnded = false;
@@ -68,11 +76,18 @@ class SessionRuntime {
   /// What the latest join threw, if it failed with an error. Cleared when a
   /// new join is requested.
   Object? lastFailure;
+  SessionDetailSchema? session;
   final media = JoinMediaOwner();
   final polling = SessionPollScheduler();
   SessionAdmissionService? admission;
+  void Function()? onNewEntry;
+  SessionChatService? chat;
+  SessionReactionsService? reactions;
+  SessionReactionBuffer? reactionBuffer;
   SessionTransport? _transport;
   SessionTransport? get transport => _transport;
+  compatibility.LegacySessionRoom? get legacyRoom =>
+      compatibility.legacyRoom(_transport);
   // Cancelled and cleared by _cleanup before the transport is disposed.
   // ignore: cancel_subscriptions
   StreamSubscription<SessionTransportEvent>? _events;
@@ -89,7 +104,7 @@ class SessionRuntime {
   Future<void>? _disposing;
   ConnectedSessionLease? _offer;
   Timer? _deviceSetup;
-  void Function()? _releaseEntry;
+  VoidCallback? _releaseEntry;
   bool _disposed = false;
   bool get isLeaving => _leaving != null;
   bool get isJoining => _joining != null;
@@ -121,7 +136,7 @@ class SessionRuntime {
     }
   }
 
-  void scheduleDeviceSetup(Duration delay, void Function() action) {
+  void scheduleDeviceSetup(Duration delay, VoidCallback action) {
     _deviceSetup?.cancel();
     if (!acceptsEvents) return;
     final attempt = _attempt;
@@ -288,7 +303,7 @@ class SessionRuntime {
       // A new entry after leaving cannot inherit callbacks from the old one.
       if (_entryEnded) {
         _entryIdentity = Object();
-        admission = null;
+        onNewEntry?.call();
         _entryEnded = false;
       }
       _releaseEntry ??= retainEntry();
@@ -372,7 +387,7 @@ class SessionRuntime {
   }
 
   // Always attempt every resource release, preserving the first diagnostic.
-  Future<void> _releaseResources(List<Future<void> Function()> releases) async {
+  Future<void> _releaseResources(List<AsyncCallback> releases) async {
     Object? failure;
     StackTrace? failureStack;
     for (final release in releases) {
@@ -418,7 +433,7 @@ class SessionRuntime {
     }
   }
 
-  Future<void> leave({required Future<void> Function() disconnect}) {
+  Future<void> leave({required AsyncCallback disconnect}) {
     if (_leaving case final leaving?) return leaving;
     _invalidate();
     final pending = _offer;
@@ -438,7 +453,7 @@ class SessionRuntime {
 
   Future<void> _leave(
     ConnectedSessionLease? pending,
-    Future<void> Function() disconnect,
+    AsyncCallback disconnect,
   ) async {
     try {
       await _releaseResources([

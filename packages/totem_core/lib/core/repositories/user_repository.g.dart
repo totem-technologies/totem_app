@@ -84,71 +84,55 @@ final class UserProfileFamily extends $Family
   String toString() => r'userProfileProvider';
 }
 
-@ProviderFor(submitFeedback)
-final submitFeedbackProvider = SubmitFeedbackFamily._();
+@ProviderFor(UserFeedbackRepository)
+final userFeedbackRepositoryProvider = UserFeedbackRepositoryProvider._();
 
-final class SubmitFeedbackProvider
-    extends $FunctionalProvider<AsyncValue<bool>, bool, FutureOr<bool>>
-    with $FutureModifier<bool>, $FutureProvider<bool> {
-  SubmitFeedbackProvider._({
-    required SubmitFeedbackFamily super.from,
-    required String super.argument,
-  }) : super(
-         retry: null,
-         name: r'submitFeedbackProvider',
-         isAutoDispose: true,
-         dependencies: null,
-         $allTransitiveDependencies: null,
-       );
-
-  @override
-  String debugGetCreateSourceHash() => _$submitFeedbackHash();
+final class UserFeedbackRepositoryProvider
+    extends $NotifierProvider<UserFeedbackRepository, void> {
+  UserFeedbackRepositoryProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'userFeedbackRepositoryProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
 
   @override
-  String toString() {
-    return r'submitFeedbackProvider'
-        ''
-        '($argument)';
-  }
+  String debugGetCreateSourceHash() => _$userFeedbackRepositoryHash();
 
   @$internal
   @override
-  $FutureProviderElement<bool> $createElement($ProviderPointer pointer) =>
-      $FutureProviderElement(pointer);
+  UserFeedbackRepository create() => UserFeedbackRepository();
 
-  @override
-  FutureOr<bool> create(Ref ref) {
-    final argument = this.argument as String;
-    return submitFeedback(ref, argument);
-  }
-
-  @override
-  bool operator ==(Object other) {
-    return other is SubmitFeedbackProvider && other.argument == argument;
-  }
-
-  @override
-  int get hashCode {
-    return argument.hashCode;
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(void value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<void>(value),
+    );
   }
 }
 
-String _$submitFeedbackHash() => r'00534e47a6ea9a07dfb57e7c02026aac5b6bbc98';
+String _$userFeedbackRepositoryHash() =>
+    r'f61f3bbfdb887c6aee81ab5394a64928ad511658';
 
-final class SubmitFeedbackFamily extends $Family
-    with $FunctionalFamilyOverride<FutureOr<bool>, String> {
-  SubmitFeedbackFamily._()
-    : super(
-        retry: null,
-        name: r'submitFeedbackProvider',
-        dependencies: null,
-        $allTransitiveDependencies: null,
-        isAutoDispose: true,
-      );
-
-  SubmitFeedbackProvider call(String feedback) =>
-      SubmitFeedbackProvider._(argument: feedback, from: this);
-
+abstract class _$UserFeedbackRepository extends $Notifier<void> {
+  void build();
+  @$mustCallSuper
   @override
-  String toString() => r'submitFeedbackProvider';
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<void, void>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<void, void>,
+              void,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
 }

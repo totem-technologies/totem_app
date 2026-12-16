@@ -30,7 +30,7 @@ void main() {
     await tester.tap(find.text('Sign in'));
     await tester.pump();
 
-    check(auth.requestPinCalls).equals(0);
+    check(auth.requestPinCallCount()).equals(0);
     check(
       tester.widgetList(find.text('Please enter your email')),
     ).length.equals(1);
@@ -42,7 +42,7 @@ void main() {
   ) async {
     final request = Completer<void>();
     final auth = TestMobileAuthController()
-      ..onRequestPin = (_) => request.future;
+      ..setRequestPinHandler((_) => request.future);
     final router = await pumpAuthScreen(
       tester,
       screen: const LoginScreen(),
@@ -59,7 +59,7 @@ void main() {
     await tester.tap(find.byType(ElevatedButton));
     await tester.pump();
 
-    check(auth.requestPinCalls).equals(1);
+    check(auth.requestPinCallCount()).equals(1);
     check(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
     ).isNull();
@@ -75,7 +75,7 @@ void main() {
     tester,
   ) async {
     final auth = TestMobileAuthController()
-      ..onRequestPin = (_) async => throw StateError('request failed');
+      ..setRequestPinHandler((_) async => throw StateError('request failed'));
     final router = await pumpAuthScreen(
       tester,
       screen: const LoginScreen(),
@@ -91,7 +91,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    check(auth.requestPinCalls).equals(1);
+    check(auth.requestPinCallCount()).equals(1);
     check(
       tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
     ).isNotNull();

@@ -26,7 +26,7 @@ final class FirebaseMessagingServiceProvider
         argument: null,
         retry: null,
         name: r'firebaseMessagingServiceProvider',
-        isAutoDispose: false,
+        isAutoDispose: true,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -55,4 +55,4 @@ final class FirebaseMessagingServiceProvider
 }
 
 String _$firebaseMessagingServiceHash() =>
-    r'd81a7cafbdb19673a4e332d8ce2c3d1c4e9a6928';
+    r'6e7f203b7e84685ac05e61afeca06b2611d0b4dd';

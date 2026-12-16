@@ -9,13 +9,13 @@ import 'package:totem_core/features/sessions/admission/declined_participants_mod
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
-import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/banned_participants_modal.dart';
+import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
@@ -368,7 +368,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
                       ),
                       Positioned.fill(
                         child: IgnorePointer(
-                          child: Overlay(key: EmojiReactions.emojiOverlayKey),
+                          child: Overlay(key: emojiReactionOverlayKey),
                         ),
                       ),
                       // The panel floats over the full-width room, inside the

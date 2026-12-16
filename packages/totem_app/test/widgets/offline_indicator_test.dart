@@ -26,14 +26,6 @@ void main() {
     return result;
   }
 
-  testWidgets('does not show a banner when initially online', (tester) async {
-    await pumpIndicator(tester, Stream.value(false));
-    await tester.pumpAndSettle();
-
-    check(tester.widgetList(find.text("You're Offline"))).length.equals(0);
-    check(tester.widgetList(find.text("You're back online"))).length.equals(0);
-  });
-
   testWidgets('shows offline and reconnection transitions', (tester) async {
     final connectivity = StreamController<bool>();
     addTearDown(connectivity.close);

@@ -84,7 +84,7 @@ final class PreJoinMediaControllerProvider
 }
 
 String _$preJoinMediaControllerHash() =>
-    r'5b318f4b0edb63fd1756395a3e6acf021b50c94d';
+    r'd0b80f592110eb430106552b0ccbaca84591f384';
 
 /// The pre-join preview's camera and microphone.
 ///

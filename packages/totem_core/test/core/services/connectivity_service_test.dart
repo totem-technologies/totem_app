@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
 
-class _MockConnectivity extends Mock implements Connectivity {}
+import 'test_support.dart';
 
 class _ConnectivityHarness {
   _ConnectivityHarness({
@@ -30,7 +30,7 @@ class _ConnectivityHarness {
     );
   }
 
-  final connectivity = _MockConnectivity();
+  final connectivity = MockConnectivity();
   final changes = StreamController<List<ConnectivityResult>>();
   final values = <bool>[];
   late final ProviderContainer container;
@@ -68,7 +68,7 @@ void main() {
   });
 
   test('checkIsOffline falls back to online when the plugin fails', () async {
-    final connectivity = _MockConnectivity();
+    final connectivity = MockConnectivity();
     when(connectivity.checkConnectivity).thenThrow(Exception('unavailable'));
 
     check(await checkIsOffline(connectivity)).equals(false);
@@ -197,6 +197,113 @@ void main() {
       await tester.pump();
 
       check(values).deepEquals([false]);
+    });
+
+    testWidgets(
+      'reconfirms a new offline transition after a cancelled check completes',
+      (tester) async {
+        final firstConfirmation = Completer<List<ConnectivityResult>>();
+        final secondConfirmation = Completer<List<ConnectivityResult>>();
+        var checks = 0;
+        final harness = _ConnectivityHarness(
+          checkConnectivity: () {
+            checks++;
+            return switch (checks) {
+              1 => Future.syncValue(const [ConnectivityResult.wifi]),
+              2 => firstConfirmation.future,
+              _ => secondConfirmation.future,
+            };
+          },
+        );
+        addTearDown(harness.dispose);
+        final changes = harness.changes;
+        final values = harness.values;
+
+        await harness.container.read(isOfflineProvider.future);
+        changes.add(const [ConnectivityResult.none]);
+        await tester.pump(const Duration(milliseconds: 500));
+        changes
+          ..add(const [ConnectivityResult.wifi])
+          ..add(const [ConnectivityResult.none]);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        firstConfirmation.complete(const [ConnectivityResult.none]);
+        await tester.pump();
+        check(values).deepEquals([false]);
+        await tester.pump(const Duration(milliseconds: 500));
+        check(checks).equals(3);
+
+        secondConfirmation.complete(const [ConnectivityResult.none]);
+        await tester.pump();
+        check(values).deepEquals([false, true]);
+      },
+    );
+
+    testWidgets(
+      'does not retry a confirmation after the latest event is online',
+      (tester) async {
+        final confirmation = Completer<List<ConnectivityResult>>();
+        var checks = 0;
+        final harness = _ConnectivityHarness(
+          checkConnectivity: () {
+            checks++;
+            return checks == 1
+                ? Future.syncValue(const [ConnectivityResult.wifi])
+                : confirmation.future;
+          },
+        );
+        addTearDown(harness.dispose);
+        final changes = harness.changes;
+        final values = harness.values;
+
+        await harness.container.read(isOfflineProvider.future);
+        changes.add(const [ConnectivityResult.none]);
+        await tester.pump(const Duration(milliseconds: 500));
+        changes
+          ..add(const [ConnectivityResult.wifi])
+          ..add(const [ConnectivityResult.none])
+          ..add(const [ConnectivityResult.wifi]);
+        await tester.pump();
+
+        confirmation.complete(const [ConnectivityResult.none]);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        check(checks).equals(2);
+        check(values).deepEquals([false]);
+      },
+    );
+
+    testWidgets('runs a resume check after an invalidated check completes', (
+      tester,
+    ) async {
+      final firstCheck = Completer<List<ConnectivityResult>>();
+      final resumedCheck = Completer<List<ConnectivityResult>>();
+      var checks = 0;
+      final harness = _ConnectivityHarness(
+        checkConnectivity: () {
+          checks++;
+          return checks == 1 ? firstCheck.future : resumedCheck.future;
+        },
+      );
+      addTearDown(harness.dispose);
+      final changes = harness.changes;
+      final container = harness.container;
+
+      changes.add(const [ConnectivityResult.wifi]);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      firstCheck.complete(const [ConnectivityResult.none]);
+      await tester.pump();
+      await tester.pump();
+      check(checks).equals(2);
+      resumedCheck.complete(const [ConnectivityResult.wifi]);
+      await tester.pump();
+      check(container.read(isOfflineProvider).value).equals(false);
     });
 
     test('ignores a stale check after a newer stream update', () async {

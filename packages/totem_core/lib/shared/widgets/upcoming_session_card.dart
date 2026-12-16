@@ -334,9 +334,9 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
     setState(() => _loading = true);
 
     try {
-      final attending = await ref.read(
-        rsvpConfirmProvider(widget.data.sessionSlug).future,
-      );
+      final attending = await ref
+          .read(spaceRepositoryProvider.notifier)
+          .confirmRsvp(widget.data.sessionSlug);
 
       if (!mounted) return;
 

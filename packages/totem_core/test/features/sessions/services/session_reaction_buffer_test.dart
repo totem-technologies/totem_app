@@ -2,16 +2,17 @@ import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
+
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_reaction_buffer.dart';
 
-class _Session extends Mock implements SessionController {
-  _Session(this.buffer);
-  final SessionReactionBuffer buffer;
-  @override
-  SessionReactionBuffer? get reactionBuffer => buffer;
+import '../session_test_mocks.dart';
+
+MockSessionController _session(SessionReactionBuffer buffer) {
+  final session = MockSessionController();
+  when(() => sessionRuntimeMock(session).reactionBuffer).thenReturn(buffer);
+  return session;
 }
 
 void main() {
@@ -98,8 +99,8 @@ void main() {
       );
       addTearDown(firstBuffer.dispose);
       addTearDown(secondBuffer.dispose);
-      final first = _Session(firstBuffer);
-      final second = _Session(secondBuffer);
+      final first = _session(firstBuffer);
+      final second = _session(secondBuffer);
       final container = ProviderContainer(
         overrides: [currentSessionProvider.overrideWithValue(first)],
       );
@@ -145,7 +146,7 @@ void main() {
         createId: () => 'reaction',
       );
       addTearDown(buffer.dispose);
-      final session = _Session(buffer);
+      final session = _session(buffer);
       final container = ProviderContainer(
         overrides: [currentSessionProvider.overrideWith((_) => session)],
       );

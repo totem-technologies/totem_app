@@ -1,7 +1,7 @@
 import 'package:logger/logger.dart';
 import 'package:totem_core/core/config/app_config.dart';
 
-export 'package:totem_core/testing/fake_totem_router.dart';
+export 'support/fake_totem_router.dart';
 
 /// Assigns [AppConfig.instance] to a test-friendly default. Any overrides
 /// passed in replace the defaults — required for tests that exercise code

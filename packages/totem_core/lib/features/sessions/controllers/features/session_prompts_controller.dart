@@ -2,11 +2,18 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/services/api_service.dart';
+import 'package:totem_core/features/sessions/repositories/session_prompts_repository.dart';
 
 part 'session_prompts_controller.g.dart';
 
-enum SessionPromptsFailure { conflict, validation, network, unexpected }
+enum SessionPromptsFailure {
+  conflict,
+  authorization,
+  validation,
+  network,
+  unknownOutcome,
+  unexpected,
+}
 
 class SessionPromptsState {
   const SessionPromptsState({
@@ -49,7 +56,7 @@ class SessionPromptsState {
 /// to the transient modal that started it.
 @Riverpod(keepAlive: true)
 class SessionPromptsController extends _$SessionPromptsController {
-  var _generation = 0;
+  Future<void>? _refreshInProgress;
 
   @override
   SessionPromptsState build(String sessionSlug) {
@@ -57,25 +64,27 @@ class SessionPromptsController extends _$SessionPromptsController {
     return const SessionPromptsState(loading: true);
   }
 
-  Future<void> refresh() async {
-    if (state.mutating) return;
+  Future<void> refresh() {
+    if (state.mutating) return Future<void>.value();
+    return _refreshInProgress ??= _loadPrompts().whenComplete(() {
+      _refreshInProgress = null;
+    });
+  }
 
-    final generation = _generation;
+  Future<void> _loadPrompts() async {
     state = state.copyWith(
       loading: state.snapshot == null,
       failure: () => null,
       message: () => null,
     );
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiGetSessionPrompts(eventSlug: sessionSlug);
-      final snapshot = response.dataOrThrow;
-      if (generation != _generation) return;
-      state = SessionPromptsState(snapshot: snapshot);
+      final snapshot = await ref
+          .read(sessionPromptsRepositoryProvider.notifier)
+          .getPrompts(sessionSlug);
+      if (!ref.mounted) return;
+      state = state.copyWith(snapshot: snapshot, loading: false);
     } catch (error) {
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       state = state.copyWith(
         loading: false,
         failure: () => _failureFor(error),
@@ -84,14 +93,14 @@ class SessionPromptsController extends _$SessionPromptsController {
     }
   }
 
-  Future<void> addPrompt(String text) => _mutate(
+  Future<bool> addPrompt(String text) => _mutate(
     (prompts) => [
       ..._updates(prompts),
       SessionPromptUpdateSchema(prompt: text),
     ],
   );
 
-  Future<void> editPrompt(int id, String text) => _mutate(
+  Future<bool> editPrompt(int id, String text) => _mutate(
     (prompts) => [
       for (final prompt in prompts)
         SessionPromptUpdateSchema(
@@ -101,7 +110,7 @@ class SessionPromptsController extends _$SessionPromptsController {
     ],
   );
 
-  Future<void> deletePrompt(int id) => _mutate(
+  Future<bool> deletePrompt(int id) => _mutate(
     (prompts) => [
       for (final prompt in prompts)
         if (prompt.id != id)
@@ -113,7 +122,7 @@ class SessionPromptsController extends _$SessionPromptsController {
   );
 
   /// Moves [id] to [newIndex] using current state when the operation begins.
-  Future<void> reorderPrompt(int id, int newIndex) => _mutate((prompts) {
+  Future<bool> reorderPrompt(int id, int newIndex) => _mutate((prompts) {
     final reordered = [...prompts];
     final oldIndex = reordered.indexWhere((prompt) => prompt.id == id);
     if (oldIndex < 0 || newIndex < 0 || newIndex >= reordered.length) {
@@ -133,73 +142,76 @@ class SessionPromptsController extends _$SessionPromptsController {
           ),
       ];
 
-  Future<void> _mutate(
+  Future<bool> _mutate(
     List<SessionPromptUpdateSchema> Function(List<SessionPromptSchema>)
     operation,
   ) async {
-    if (state.mutating || state.snapshot == null) return;
+    if (state.mutating || state.snapshot == null) return false;
 
-    final snapshot = state.snapshot!;
-    final generation = ++_generation;
-    final body = SessionPromptsUpdateSchema(
-      expectedRevision: snapshot.revision,
-      prompts: operation(snapshot.prompts),
-    );
     state = state.copyWith(
       mutating: true,
       failure: () => null,
       message: () => null,
     );
-
+    var confirmed = false;
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiUpdateSessionPrompts(
-            eventSlug: sessionSlug,
-            body: body,
+      final pendingRefresh = _refreshInProgress;
+      await pendingRefresh;
+      if (!ref.mounted) return false;
+      if (pendingRefresh != null && state.failure != null) return false;
+
+      final snapshot = state.snapshot;
+      if (snapshot == null) return false;
+      final body = SessionPromptsUpdateSchema(
+        expectedRevision: snapshot.revision,
+        prompts: operation(snapshot.prompts),
+      );
+      try {
+        final updated = await ref
+            .read(sessionPromptsRepositoryProvider.notifier)
+            .updatePrompts(sessionSlug, body);
+        if (!ref.mounted) return false;
+        state = SessionPromptsState(snapshot: updated);
+        confirmed = true;
+      } on ApiError<dynamic, dynamic> catch (error) {
+        if (!ref.mounted) return false;
+        final current = error.error;
+        if (current is SessionPromptsStaleRevisionSchema) {
+          state = SessionPromptsState(
+            snapshot: SessionPromptsSchema(
+              revision: current.revision,
+              prompts: current.prompts,
+            ),
+            failure: SessionPromptsFailure.conflict,
+            message: current.messageOrDefault,
           );
-      final confirmed = response.dataOrThrow;
-      if (generation != _generation) return;
-      state = SessionPromptsState(snapshot: confirmed);
-    } on ApiError<dynamic, dynamic> catch (error) {
-      if (generation != _generation) return;
-      final current = error.error;
-      if (current is SessionPromptsStaleRevisionSchema) {
-        state = SessionPromptsState(
-          snapshot: SessionPromptsSchema(
-            revision: current.revision,
-            prompts: current.prompts,
-          ),
-          failure: SessionPromptsFailure.conflict,
-          message: current.messageOrDefault,
-        );
-      } else {
-        await _recoverAfterFailure(generation, _failureFor(error));
+        } else {
+          final failure = _failureFor(error, mutation: true);
+          await _recoverAfterFailure(failure);
+        }
+      } catch (error) {
+        if (!ref.mounted) return false;
+        await _recoverAfterFailure(_failureFor(error, mutation: true));
       }
-    } catch (error) {
-      if (generation != _generation) return;
-      await _recoverAfterFailure(generation, _failureFor(error));
+    } finally {
+      if (ref.mounted) state = state.copyWith(mutating: false);
     }
+    return confirmed;
   }
 
-  Future<void> _recoverAfterFailure(
-    int generation,
-    SessionPromptsFailure failure,
-  ) async {
+  Future<void> _recoverAfterFailure(SessionPromptsFailure failure) async {
     try {
-      final response = await ref
-          .read(apiServiceProvider)
-          .spaces
-          .totemSpacesMobileApiGetSessionPrompts(eventSlug: sessionSlug);
-      if (generation != _generation) return;
+      final snapshot = await ref
+          .read(sessionPromptsRepositoryProvider.notifier)
+          .getPrompts(sessionSlug);
+      if (!ref.mounted) return;
       state = SessionPromptsState(
-        snapshot: response.dataOrThrow,
+        snapshot: snapshot,
         failure: failure,
         message: _messageForFailure(failure),
       );
     } catch (_) {
-      if (generation != _generation) return;
+      if (!ref.mounted) return;
       // Keep only the confirmed snapshot. No optimistic draft is retained.
       state = SessionPromptsState(
         snapshot: state.snapshot,
@@ -209,20 +221,34 @@ class SessionPromptsController extends _$SessionPromptsController {
     }
   }
 
-  SessionPromptsFailure _failureFor(Object error) => switch (error) {
-    ApiError(:final statusCode) when statusCode == 409 =>
-      SessionPromptsFailure.conflict,
-    ApiError(:final statusCode) when statusCode >= 400 && statusCode < 500 =>
-      SessionPromptsFailure.validation,
-    _ => SessionPromptsFailure.network,
-  };
+  SessionPromptsFailure _failureFor(Object error, {bool mutation = false}) {
+    if (error is ApiError) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        return SessionPromptsFailure.authorization;
+      }
+      if (error.statusCode == 409) return SessionPromptsFailure.conflict;
+      if (error.statusCode >= 400 && error.statusCode < 500) {
+        return SessionPromptsFailure.validation;
+      }
+      if (mutation && error.statusCode >= 500) {
+        return SessionPromptsFailure.unknownOutcome;
+      }
+    }
+    return mutation
+        ? SessionPromptsFailure.unknownOutcome
+        : SessionPromptsFailure.network;
+  }
 
   String _messageFor(Object error) => _messageForFailure(_failureFor(error));
 
   String _messageForFailure(SessionPromptsFailure failure) => switch (failure) {
     SessionPromptsFailure.conflict =>
       'Prepared prompts changed elsewhere. Review the refreshed list and try again.',
+    SessionPromptsFailure.authorization =>
+      'You are not authorized to change these prompts.',
     SessionPromptsFailure.validation => 'This prompt change is not valid.',
+    SessionPromptsFailure.unknownOutcome =>
+      'The save may have succeeded. Review the prompt list before trying again.',
     SessionPromptsFailure.network =>
       'Could not save prompts. Check your connection and try again.',
     SessionPromptsFailure.unexpected => 'Could not save prompts.',

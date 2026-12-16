@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
 import 'package:totem_app/features/spaces/widgets/session_card.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
@@ -14,29 +15,6 @@ import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/widgets/empty_indicator.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
-
-final class _FakeAuthController extends AuthController {
-  @override
-  AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  bool get isAuthenticated => false;
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  UserSchema? get user => null;
-}
 
 MobileSpaceDetailSchema _space(
   String slug,
@@ -76,6 +54,22 @@ MobileSpaceDetailSchema _space(
   ],
 );
 
+Future<void> _setUpDiscoverySurface(WidgetTester tester, Size size) async {
+  await tester.binding.setSurfaceSize(size);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    tester.binding.imageCache.clearLiveImages();
+    tester.binding.imageCache.clear();
+    await const AssetImage(
+      TotemImageAssets.genericBackground,
+      package: 'totem_core',
+    ).evict();
+    await tester.binding.setSurfaceSize(null);
+  });
+}
+
 void main() {
   setUpAll(() {
     AppConfig.instance = AppConfig(
@@ -97,26 +91,14 @@ void main() {
   testWidgets('discovery filters sessions by the selected category', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1000, 800));
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      tester.binding.imageCache.clearLiveImages();
-      tester.binding.imageCache.clear();
-      await const AssetImage(
-        TotemImageAssets.genericBackground,
-        package: 'totem_core',
-      ).evict();
-      await tester.binding.setSurfaceSize(null);
-    });
+    await _setUpDiscoverySurface(tester, const Size(1000, 800));
     final support = _space('support', 'Support session', 'Support');
     final creativity = _space('creativity', 'Creative session', 'Creativity');
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith(
             (_) async => SummarySpacesSchema(
               upcoming: const [],
@@ -142,24 +124,17 @@ void main() {
       tester.widgetList(find.text('Support session')),
     ).length.isGreaterThan(0);
     check(tester.widgetList(find.text('Creative session'))).length.equals(0);
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+
+    check(tester.widgetList(find.byType(SessionCard))).length.equals(2);
   });
 
   testWidgets('discovery groups and orders sessions by local calendar date', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(600, 1400));
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      tester.binding.imageCache.clearLiveImages();
-      tester.binding.imageCache.clear();
-      await const AssetImage(
-        TotemImageAssets.genericBackground,
-        package: 'totem_core',
-      ).evict();
-      await tester.binding.setSurfaceSize(null);
-    });
+    await _setUpDiscoverySurface(tester, const Size(600, 1400));
     final laterUtc = _space(
       'later',
       'Later UTC session',
@@ -176,7 +151,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith(
             (_) async => SummarySpacesSchema(
               upcoming: const [],
@@ -211,24 +186,12 @@ void main() {
   testWidgets('discovery shows an error and retries successfully', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1000, 800));
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      tester.binding.imageCache.clearLiveImages();
-      tester.binding.imageCache.clear();
-      await const AssetImage(
-        TotemImageAssets.genericBackground,
-        package: 'totem_core',
-      ).evict();
-      await tester.binding.setSurfaceSize(null);
-    });
+    await _setUpDiscoverySurface(tester, const Size(1000, 800));
     var loads = 0;
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
+          authControllerProvider.overrideWith(() => FakeAuthController()),
           spacesSummaryProvider.overrideWith((_) async {
             loads++;
             if (loads == 1) throw StateError('temporary failure');

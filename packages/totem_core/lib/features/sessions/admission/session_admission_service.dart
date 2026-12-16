@@ -25,7 +25,14 @@ class CorruptAdmissionRemovalJournal implements Exception {
 
 /// Admission coordinator retained by the active session, independently of UI.
 class SessionAdmissionService extends ChangeNotifier {
-  SessionAdmissionService(this.ref, this.session, {this.now});
+  SessionAdmissionService(
+    this.ref,
+    this.session, {
+    required SessionRoomState Function() state,
+    this.now,
+  }) : _sessionState = state;
+
+  final SessionRoomState Function() _sessionState;
 
   SessionAdmissionChannel? _transport;
   KeeperAdmissionController? _keeperController;
@@ -41,14 +48,14 @@ class SessionAdmissionService extends ChangeNotifier {
   String? _keeperIdentity;
   KeeperAdmissionRosterStore? _attachedKeeperRoster;
   KeeperAdmissionPersistence? _persistence;
-  Future<void> Function()? _saveKeeperRoster;
-  Future<void> Function()? _clearKeeperRoster;
-  Future<void> Function()? _clearDeclinedParticipants;
+  AsyncCallback? _saveKeeperRoster;
+  AsyncCallback? _clearKeeperRoster;
+  AsyncCallback? _clearDeclinedParticipants;
   bool _sessionEnded = false;
   bool _busy = false;
   final Ref ref;
   final SessionController session;
-  final DateTime Function()? now;
+  final ValueGetter<DateTime>? now;
   Set<String> _admittedIdentities = const {};
   Set<String> get admittedIdentities => _admittedIdentities;
   bool approvalRequired = true;
@@ -88,7 +95,7 @@ class SessionAdmissionService extends ChangeNotifier {
     return tracked;
   }
 
-  Future<void> _enqueueLifecycle(Future<void> Function() action) {
+  Future<void> _enqueueLifecycle(AsyncCallback action) {
     final operation = _synchronization.then((_) => action());
     // A failed operation must not prevent later cleanup from running.
     _synchronization = operation.then<void>(
@@ -142,7 +149,7 @@ class SessionAdmissionService extends ChangeNotifier {
     AdmissionRequest request, {
     required bool joined,
   }) async {
-    final connection = session.transport;
+    final connection = ref.read(sessionRuntimeProvider(session)).transport;
     final generation = _generation;
     if (!mounted ||
         _disconnecting ||
@@ -151,8 +158,7 @@ class SessionAdmissionService extends ChangeNotifier {
             SessionTransportConnectionState.connected ||
         connection.localIdentity != request.senderIdentity ||
         (joined &&
-            session.admissionState.connectionState !=
-                RoomConnectionState.connected)) {
+            _sessionState().connectionState != RoomConnectionState.connected)) {
       throw StateError('Admission sender is not connected to the session room');
     }
     if (_room != null && !identical(_room, connection)) {
@@ -171,7 +177,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   KeeperAdmissionController? get keeperController => _keeperController;
   bool get busy => _busy;
-  void setState(void Function() action) {
+  void setState(VoidCallback action) {
     if (!mounted) return;
     action();
     notifyListeners();
@@ -253,7 +259,8 @@ class SessionAdmissionService extends ChangeNotifier {
       }
     }
     if (!mounted) return false;
-    if (session.transport?.localIdentity == keeper) {
+    if (ref.read(sessionRuntimeProvider(session)).transport?.localIdentity ==
+        keeper) {
       // Also discard a snapshot preloaded before the previous owner queued its
       // final save. Only the active Keeper owns these local recovery providers.
       final roster = keeperAdmissionRosterProvider(
@@ -303,8 +310,8 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!mounted || _disconnecting) return;
     _sessionEnded =
         _sessionEnded ||
-        session.admissionState.roomState.status == RoomStatus.ended ||
-        session.session?.ended == true;
+        _sessionState().roomState.status == RoomStatus.ended ||
+        ref.read(sessionRuntimeProvider(session)).session?.ended == true;
     final generation = ++_generation;
     unawaited(
       _enqueueLifecycle(() async {
@@ -329,9 +336,9 @@ class SessionAdmissionService extends ChangeNotifier {
 
   Future<void> _sync() async {
     if (!mounted) return;
-    final state = session.admissionState;
-    final event = session.session;
-    final room = session.transport;
+    final state = _sessionState();
+    final event = ref.read(sessionRuntimeProvider(session)).session;
+    final room = ref.read(sessionRuntimeProvider(session)).transport;
     final keeperIdentity = state.roomState.keeper;
     final generation = _generation;
     if (_revocationKeeper != keeperIdentity) {
@@ -362,8 +369,8 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!await _claimOwnership(keeperIdentity)) return;
     if (!mounted ||
         generation != _generation ||
-        !identical(session.transport, room) ||
-        session.admissionState.roomState.keeper != keeperIdentity) {
+        !identical(ref.read(sessionRuntimeProvider(session)).transport, room) ||
+        _sessionState().roomState.keeper != keeperIdentity) {
       return;
     }
     final isKeeper = room.localIdentity == keeperIdentity;
@@ -430,8 +437,11 @@ class SessionAdmissionService extends ChangeNotifier {
       }
       if (!mounted ||
           generation != _generation ||
-          !identical(session.transport, room) ||
-          session.admissionState.roomState.keeper != keeperIdentity) {
+          !identical(
+            ref.read(sessionRuntimeProvider(session)).transport,
+            room,
+          ) ||
+          _sessionState().roomState.keeper != keeperIdentity) {
         persistence.release();
         return;
       }
@@ -458,7 +468,7 @@ class SessionAdmissionService extends ChangeNotifier {
         channel: transport,
         keeperIdentity: _currentKeeperIdentity,
         isSessionStarted: () =>
-            session.admissionState.roomState.status == RoomStatus.active,
+            _sessionState().roomState.status == RoomStatus.active,
         sessionIdentity: session.options.sessionSlug,
         rosterStore: restoredRoster,
         approvalRequired:
@@ -511,7 +521,7 @@ class SessionAdmissionService extends ChangeNotifier {
   }
 
   String _currentKeeperIdentity() => mounted && !_detaching && !_disconnecting
-      ? session.admissionState.roomState.keeper
+      ? _sessionState().roomState.keeper
       : '';
 
   bool get _hasAdmission =>
@@ -519,7 +529,7 @@ class SessionAdmissionService extends ChangeNotifier {
       _clientController != null ||
       _transport != null;
 
-  Future<bool> _persistRoster(Future<void> Function() persist) {
+  Future<bool> _persistRoster(AsyncCallback persist) {
     late final Future<bool> operation;
     operation = _saveRoster(
       persist,
@@ -528,7 +538,7 @@ class SessionAdmissionService extends ChangeNotifier {
     return operation;
   }
 
-  Future<bool> _saveRoster(Future<void> Function() persist) async {
+  Future<bool> _saveRoster(AsyncCallback persist) async {
     final owner = _keeperController;
     try {
       await persist();
@@ -564,7 +574,7 @@ class SessionAdmissionService extends ChangeNotifier {
     }
   }
 
-  Future<void> _clearAdmissionData(Future<void> Function() clear) async {
+  Future<void> _clearAdmissionData(AsyncCallback clear) async {
     try {
       await clear();
     } catch (failure, stackTrace) {
@@ -628,7 +638,7 @@ class SessionAdmissionService extends ChangeNotifier {
       );
     }
 
-    Future<void> attempt(Future<void> Function() action) async {
+    Future<void> attempt(AsyncCallback action) async {
       try {
         await action();
       } catch (error, stack) {
@@ -1024,7 +1034,7 @@ class SessionAdmissionService extends ChangeNotifier {
   // Entries disappear after their final write, so this retains no session owners.
   static final _journalWrites = <String, Future<void>>{};
   late final String _journalScope = session.options.sessionSlug;
-  Future<T> _serializeJournal<T>(Future<T> Function() action) {
+  Future<T> _serializeJournal<T>(AsyncValueGetter<T> action) {
     final scope = _journalScope;
     final previous = _journalWrites[scope] ?? Future<void>.value();
     final work = previous.then((_) => action());
@@ -1081,7 +1091,7 @@ class SessionAdmissionService extends ChangeNotifier {
     if (!_corruptRemovalJournal || !mounted || _detaching || _disconnecting) {
       throw StateError('Removal recovery journal is not resettable');
     }
-    final keeper = session.admissionState.roomState.keeper;
+    final keeper = _sessionState().roomState.keeper;
     final preferences = await ref.read(
       sessionAdmissionPreferencesProvider.future,
     );
@@ -1096,7 +1106,7 @@ class SessionAdmissionService extends ChangeNotifier {
           ).notifier,
         )
         .clear();
-    if (!mounted || session.admissionState.roomState.keeper != keeper) {
+    if (!mounted || _sessionState().roomState.keeper != keeper) {
       throw StateError('Keeper changed while resetting removal recovery');
     }
     await _serializeJournal(() async {
@@ -1224,7 +1234,7 @@ class SessionAdmissionService extends ChangeNotifier {
               .toList(),
         );
       }
-      if (mounted && session.admissionState.roomState.keeper == keeper) {
+      if (mounted && _sessionState().roomState.keeper == keeper) {
         _unresolvedRevocations.remove(identity);
         _pendingRevocations.add(identity);
         _committedRevocations.add(identity);
@@ -1295,7 +1305,7 @@ class SessionAdmissionService extends ChangeNotifier {
 
   Future<void> _removalPersistence(
     Future<void> work,
-    bool Function() current,
+    ValueGetter<bool> current,
     String message,
   ) async {
     try {
@@ -1315,7 +1325,7 @@ class SessionAdmissionService extends ChangeNotifier {
   Future<void> _recoverRevocations(
     String keeper,
     KeeperAdmissionRosterStore store,
-    Future<void> Function() persist, {
+    AsyncCallback persist, {
     bool serialized = false,
   }) async {
     if (!serialized) {
@@ -1329,7 +1339,7 @@ class SessionAdmissionService extends ChangeNotifier {
     );
     final key = _revocationKey(keeper);
     final records = _readRevocations(preferences.getString(key));
-    if (!mounted || session.admissionState.roomState.keeper != keeper) {
+    if (!mounted || _sessionState().roomState.keeper != keeper) {
       throw StateError('Keeper changed during removal recovery');
     }
     if (_revocationKeeper == keeper) {

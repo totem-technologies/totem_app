@@ -21,8 +21,8 @@ import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import '../../livekit_mocks.dart';
 import '../../media/test_participants.dart';
 import '../../media/test_room_transport.dart';
+import '../../session_test_mocks.dart';
 import '../../transport/fake_session_transport.dart';
-import '../core/session_controller_mock.dart';
 
 void main() {
   group('SessionMessagingController', () {
@@ -45,7 +45,8 @@ void main() {
     });
 
     test('receives an emoji only when its sender is known', () {
-      final mockSession = FakeSessionController();
+      final fixture = FakeSessionControllerFixture();
+      final mockSession = FakeSessionController(fixture: fixture);
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final controller = container.read(
@@ -62,7 +63,7 @@ void main() {
         ),
       );
 
-      final reactions = mockSession.receivedReactions;
+      final reactions = fixture.receivedReactions;
       check(reactions).length.equals(1);
       check(reactions.single.$1).equals('participant-1');
       check(reactions.single.$2).equals('👍');
@@ -77,12 +78,13 @@ void main() {
         ),
       );
 
-      check(mockSession.receivedReactions).length.equals(1);
+      check(fixture.receivedReactions).length.equals(1);
     });
 
     group('Data Reception - Chat Events', () {
       test('handleDataReceived adds chat message for chat topic', () async {
-        final mockSession = FakeSessionController();
+        final fixture = FakeSessionControllerFixture();
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -104,8 +106,8 @@ void main() {
 
         controller.handleDataReceived(packetFromSdk(chatEvent));
 
-        check(mockSession.addedChatMessages).isNotEmpty();
-        check(mockSession.addedChatMessages.first.message).equals('Hello');
+        check(fixture.addedChatMessages).isNotEmpty();
+        check(fixture.addedChatMessages.first.message).equals('Hello');
       });
     });
 
@@ -113,9 +115,10 @@ void main() {
       test(
         'handleDataReceived processes participant removed when keeper',
         () async {
-          final mockSession = FakeSessionController();
-          mockSession.isCurrentUserKeeperValue = true;
-          mockSession.mockRoom = FakeRoom(MockLocalParticipant('user-1'));
+          final fixture = FakeSessionControllerFixture();
+          final mockSession = FakeSessionController(fixture: fixture);
+          fixture.isCurrentUserKeeperValue = true;
+          fixture.mockRoom = FakeRoom(MockLocalParticipant('user-1'));
 
           final container = ProviderContainer();
           addTearDown(container.dispose);
@@ -133,14 +136,15 @@ void main() {
 
           controller.handleDataReceived(packetFromSdk(removedEvent));
 
-          check(mockSession.disconnectFromRoomCalled).equals(true);
+          check(fixture.disconnectFromRoomCalled).equals(true);
         },
       );
 
       test(
         'handleDataReceived ignores participant removed from non-keeper',
         () async {
-          final mockSession = FakeSessionController();
+          final fixture = FakeSessionControllerFixture();
+          final mockSession = FakeSessionController(fixture: fixture);
 
           final container = ProviderContainer();
           addTearDown(container.dispose);
@@ -158,7 +162,7 @@ void main() {
 
           controller.handleDataReceived(packetFromSdk(removedEvent2));
 
-          check(mockSession.disconnectFromRoomCalled).equals(false);
+          check(fixture.disconnectFromRoomCalled).equals(false);
         },
       );
     });
@@ -167,7 +171,8 @@ void main() {
       test(
         'sendReaction updates emojiReactionsProvider when keeper exists',
         () async {
-          final mockSession = FakeSessionController();
+          final fixture = FakeSessionControllerFixture();
+          final mockSession = FakeSessionController(fixture: fixture);
           final container = ProviderContainer();
           addTearDown(container.dispose);
 
@@ -175,14 +180,14 @@ void main() {
             sessionMessagingControllerProvider(mockSession).notifier,
           );
 
-          mockSession.mockTransport = FakeSessionTransport()
+          fixture.mockTransport = FakeSessionTransport()
             ..connectionState = SessionTransportConnectionState.connected;
-          final before = mockSession.receivedReactions.toList();
+          final before = fixture.receivedReactions.toList();
           check(before).isEmpty();
 
           await controller.sendReaction('👍');
 
-          final after = mockSession.receivedReactions;
+          final after = fixture.receivedReactions;
           check(after).length.equals(1);
           check(after.first.$2).equals('👍');
         },
@@ -214,7 +219,8 @@ void main() {
             published.add(invocation.positionalArguments.single as List<int>);
           });
           final room = _ReceiptRoom(participant);
-          final session = FakeSessionController()..mockRoom = room;
+          final fixture = FakeSessionControllerFixture()..mockRoom = room;
+          final session = FakeSessionController(fixture: fixture);
           final container = ProviderContainer();
           addTearDown(container.dispose);
           final subscription = container.listen(
@@ -225,7 +231,7 @@ void main() {
           final controller = container.read(
             sessionMessagingControllerProvider(session).notifier,
           );
-          _attachAdmission(container, session);
+          _attachAdmission(container, session, fixture);
           final attempt = request();
 
           await controller.sendAdmissionJoined(attempt);
@@ -249,7 +255,7 @@ void main() {
               ),
             ),
           );
-          check(session.addedChatMessages).isEmpty();
+          check(fixture.addedChatMessages).isEmpty();
           check(container.read(emojiReactionsProvider)).isEmpty();
 
           await room.listener.trigger(
@@ -276,8 +282,8 @@ void main() {
           ).throws<StateError>();
           check(room.listenerCount).equals(1);
 
-          await session.admission.disconnect();
-          await session.admission.disconnect();
+          await fixture.admission.disconnect();
+          await fixture.admission.disconnect();
           check(
             room.listener.disposeCount,
           ).equals(0); // Runtime still owns its listener.
@@ -288,14 +294,15 @@ void main() {
 
       test('rejects an unjoined room or a different local identity', () async {
         final room = _ReceiptRoom(MockLocalParticipant('user-1'));
-        final session = FakeSessionController()..mockRoom = room;
+        final fixture = FakeSessionControllerFixture()..mockRoom = room;
+        final session = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
           sessionMessagingControllerProvider(session).notifier,
         );
-        _attachAdmission(container, session);
-        session.mockState = SessionRoomState(
+        _attachAdmission(container, session, fixture);
+        fixture.mockState = SessionRoomState(
           connection: session.state.connection.copyWith(
             state: RoomConnectionState.disconnected,
           ),
@@ -310,7 +317,7 @@ void main() {
         check(
           room.listenerCount,
         ).equals(1); // The fixture transport, not admission, owns the listener.
-        session.mockState = SessionRoomState(
+        fixture.mockState = SessionRoomState(
           connection: session.state.connection.copyWith(
             state: RoomConnectionState.connected,
           ),
@@ -342,8 +349,9 @@ void main() {
             published.add(invocation.positionalArguments.single as List<int>);
           });
           final room = _ReceiptRoom(participant);
-          final session = FakeSessionController()..mockRoom = room;
-          session.mockState = SessionRoomState(
+          final fixture = FakeSessionControllerFixture()..mockRoom = room;
+          final session = FakeSessionController(fixture: fixture);
+          fixture.mockState = SessionRoomState(
             connection: session.state.connection.copyWith(
               state: RoomConnectionState.connecting,
             ),
@@ -356,7 +364,7 @@ void main() {
           final controller = container.read(
             sessionMessagingControllerProvider(session).notifier,
           );
-          _attachAdmission(container, session);
+          _attachAdmission(container, session, fixture);
           final attempt = request();
           await controller.sendAdmissionJoinFailed(attempt);
           final receipt = AdmissionProtocol.decode(
@@ -367,7 +375,7 @@ void main() {
           check(receipt).isA<AdmissionJoinFailed>();
           check(receipt?.id).equals(attempt.id);
           check(receipt?.recipientIdentity).equals('keeper-1');
-          await session.admission.disconnect();
+          await fixture.admission.disconnect();
           room.connected = false;
           await check(
             controller.sendAdmissionJoinFailed(attempt),
@@ -387,17 +395,18 @@ void main() {
           ),
         ).thenAnswer((_) async {});
         final room = _ReceiptRoom(participant);
-        final session = FakeSessionController()..mockRoom = room;
+        final fixture = FakeSessionControllerFixture()..mockRoom = room;
+        final session = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
           sessionMessagingControllerProvider(session).notifier,
         );
 
-        _attachAdmission(container, session);
+        _attachAdmission(container, session, fixture);
         await controller.sendAdmissionJoined(request());
         container.dispose();
-        await session.admission.close();
+        await fixture.admission.close();
         check(
           room.listener.disposeCount,
         ).equals(0); // Only the admission channel was closed.
@@ -419,9 +428,11 @@ void main() {
             topic: SessionCommunicationTopics.chat.topic,
           ),
         ).thenAnswer((_) async {});
-        final mockSession = FakeSessionController()
+        final fixture = FakeSessionControllerFixture();
+        fixture
           ..isCurrentUserKeeperValue = true
           ..mockRoom = FakeRoom(keeper);
+        final mockSession = FakeSessionController(fixture: fixture);
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -432,16 +443,17 @@ void main() {
         final accepted = await controller.sendMessage('Hello everyone!');
 
         check(accepted).isTrue();
-        check(mockSession.addedChatMessages).isNotEmpty();
+        check(fixture.addedChatMessages).isNotEmpty();
         check(
-          mockSession.addedChatMessages.first.message,
+          fixture.addedChatMessages.first.message,
         ).equals('Hello everyone!');
-        check(mockSession.addedChatMessages.first.recipientIdentity).isNull();
+        check(fixture.addedChatMessages.first.recipientIdentity).isNull();
       });
 
       test('does not add a message when the room is unavailable', () async {
-        final mockSession = FakeSessionController()
-          ..isCurrentUserKeeperValue = true;
+        final fixture = FakeSessionControllerFixture();
+        fixture.isCurrentUserKeeperValue = true;
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -451,7 +463,7 @@ void main() {
         final accepted = await controller.sendMessage('Hello everyone!');
 
         check(accepted).isFalse();
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       test('does not add a message when publication fails', () async {
@@ -464,9 +476,11 @@ void main() {
             topic: SessionCommunicationTopics.chat.topic,
           ),
         ).thenThrow(StateError('publication failed'));
-        final mockSession = FakeSessionController()
+        final fixture = FakeSessionControllerFixture();
+        fixture
           ..isCurrentUserKeeperValue = true
           ..mockRoom = FakeRoom(keeper);
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -476,14 +490,15 @@ void main() {
         final accepted = await controller.sendMessage('Hello everyone!');
 
         check(accepted).isFalse();
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       test(
         'sendMessage logs warning when not keeper posts to Everyone',
         () async {
-          final mockSession = FakeSessionController();
-          mockSession.isCurrentUserKeeperValue = false;
+          final fixture = FakeSessionControllerFixture();
+          final mockSession = FakeSessionController(fixture: fixture);
+          fixture.isCurrentUserKeeperValue = false;
 
           final container = ProviderContainer();
           final controller = container.read(
@@ -493,7 +508,7 @@ void main() {
           final accepted = await controller.sendMessage('Hello');
 
           check(accepted).isFalse();
-          check(mockSession.addedChatMessages).isEmpty();
+          check(fixture.addedChatMessages).isEmpty();
         },
       );
 
@@ -507,11 +522,13 @@ void main() {
             topic: SessionCommunicationTopics.chat.topic,
           ),
         ).thenAnswer((_) async {});
-        final mockSession = FakeSessionController()
+        final fixture = FakeSessionControllerFixture();
+        fixture
           ..isCurrentUserKeeperValue = true
           ..mockRoom = FakeRoom(keeper);
+        final mockSession = FakeSessionController(fixture: fixture);
 
-        mockSession.mockTransport = FakeSessionTransport()
+        fixture.mockTransport = FakeSessionTransport()
           ..localIdentity = 'keeper-1'
           ..connectionState = SessionTransportConnectionState.connected
           ..participants = [
@@ -526,12 +543,12 @@ void main() {
 
         await controller.sendMessage('Hi Lucas', recipientIdentity: 'lucas');
 
-        check(mockSession.addedChatMessages).length.equals(1);
+        check(fixture.addedChatMessages).length.equals(1);
         check(
-          mockSession.addedChatMessages.first.recipientIdentity,
+          fixture.addedChatMessages.first.recipientIdentity,
         ).equals('lucas');
         check(
-          mockSession.addedChatMessages.first.toMap()['recipientIdentity'],
+          fixture.addedChatMessages.first.toMap()['recipientIdentity'],
         ).equals('lucas');
       });
 
@@ -545,9 +562,11 @@ void main() {
             topic: SessionCommunicationTopics.chat.topic,
           ),
         ).thenAnswer((_) async {});
-        final mockSession = FakeSessionController()
+        final fixture = FakeSessionControllerFixture();
+        fixture
           ..isCurrentUserKeeperValue = false
           ..mockRoom = FakeRoom(participant);
+        final mockSession = FakeSessionController(fixture: fixture);
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -560,15 +579,16 @@ void main() {
           recipientIdentity: 'keeper-1',
         );
 
-        check(mockSession.addedChatMessages).length.equals(1);
+        check(fixture.addedChatMessages).length.equals(1);
         check(
-          mockSession.addedChatMessages.first.recipientIdentity,
+          fixture.addedChatMessages.first.recipientIdentity,
         ).equals('keeper-1');
       });
 
       test('participant cannot DM another participant', () async {
-        final mockSession = FakeSessionController();
-        mockSession.isCurrentUserKeeperValue = false;
+        final fixture = FakeSessionControllerFixture();
+        final mockSession = FakeSessionController(fixture: fixture);
+        fixture.isCurrentUserKeeperValue = false;
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -583,7 +603,7 @@ void main() {
 
         // The composer relies on this to keep the user's text.
         check(accepted).isFalse();
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       DataReceivedEvent privateChatEvent({
@@ -608,8 +628,9 @@ void main() {
       test('ignores a participant-to-participant DM', () async {
         // LiveKit lets a patched client publish straight to another
         // participant; the receive side has to drop it.
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+        final fixture = FakeSessionControllerFixture();
+        fixture.mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -625,12 +646,13 @@ void main() {
           ),
         );
 
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       test('accepts a DM from the keeper', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+        final fixture = FakeSessionControllerFixture();
+        fixture.mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -646,15 +668,16 @@ void main() {
           ),
         );
 
-        check(mockSession.addedChatMessages).length.equals(1);
+        check(fixture.addedChatMessages).length.equals(1);
         check(
-          mockSession.addedChatMessages.first.recipientIdentity,
+          fixture.addedChatMessages.first.recipientIdentity,
         ).equals('user-2');
       });
 
       test('ignores a keeper DM delivered to another participant', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('bob'));
+        final fixture = FakeSessionControllerFixture();
+        fixture.mockRoom = FakeRoom(MockLocalParticipant('bob'));
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -670,12 +693,13 @@ void main() {
           ),
         );
 
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       test('keeper accepts a DM addressed to them', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('keeper-1'));
+        final fixture = FakeSessionControllerFixture();
+        fixture.mockRoom = FakeRoom(MockLocalParticipant('keeper-1'));
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -691,15 +715,16 @@ void main() {
           ),
         );
 
-        check(mockSession.addedChatMessages).length.equals(1);
+        check(fixture.addedChatMessages).length.equals(1);
       });
 
       test(
         'ignores a DM to the keeper that was fanned out to others',
         () async {
           // Same payload as above, but delivered to a non-keeper client.
-          final mockSession = FakeSessionController()
-            ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+          final fixture = FakeSessionControllerFixture();
+          fixture.mockRoom = FakeRoom(MockLocalParticipant('user-2'));
+          final mockSession = FakeSessionController(fixture: fixture);
           final container = ProviderContainer();
           final controller = container.read(
             sessionMessagingControllerProvider(mockSession).notifier,
@@ -714,12 +739,13 @@ void main() {
             ),
           );
 
-          check(mockSession.addedChatMessages).isEmpty();
+          check(fixture.addedChatMessages).isEmpty();
         },
       );
 
       test('ignores Everyone messages without a sender', () async {
-        final mockSession = FakeSessionController();
+        final fixture = FakeSessionControllerFixture();
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -740,11 +766,12 @@ void main() {
 
         controller.handleDataReceived(packetFromSdk(chatEvent));
 
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
 
       test('ignores Everyone messages from a non-keeper sender', () async {
-        final mockSession = FakeSessionController();
+        final fixture = FakeSessionControllerFixture();
+        final mockSession = FakeSessionController(fixture: fixture);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -761,7 +788,7 @@ void main() {
 
         controller.handleDataReceived(packetFromSdk(chatEvent));
 
-        check(mockSession.addedChatMessages).isEmpty();
+        check(fixture.addedChatMessages).isEmpty();
       });
     });
 
@@ -910,17 +937,24 @@ class _ReceiptEvents implements EventsListener<RoomEvent> {
 void _attachAdmission(
   ProviderContainer container,
   FakeSessionController session,
+  FakeSessionControllerFixture fixture,
 ) {
+  final transport = fixture.mockTransport ??= TestRoomTransport(
+    fixture.mockRoom!,
+  );
+  addTearDown(transport.dispose);
   final provider = Provider<SessionAdmissionService>((ref) {
-    final service = SessionAdmissionService(ref, session);
-    final subscription = session.transport!.events.listen(
-      service.handleTransportEvent,
+    final service = SessionAdmissionService(
+      ref,
+      session,
+      state: () => session.state,
     );
+    final subscription = transport.events.listen(service.handleTransportEvent);
     ref.onDispose(() {
       unawaited(subscription.cancel());
       unawaited(service.close());
     });
     return service;
   });
-  session.admission = container.read(provider);
+  fixture.admission = container.read(provider);
 }

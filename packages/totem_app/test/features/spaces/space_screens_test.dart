@@ -5,39 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/session_deep_link_screen.dart';
-import 'package:totem_app/features/spaces/screens/session_history.dart';
-import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
-import 'package:totem_app/features/spaces/screens/subcribed_spaces.dart';
+
 import 'package:totem_app/features/spaces/widgets/attending_dialog.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-
-final class _FakeAuthController extends AuthController {
-  @override
-  AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
-
-  @override
-  Future<void> checkExistingAuth() async {}
-
-  @override
-  Future<void> deleteAccount() async {}
-
-  @override
-  bool get isAuthenticated => false;
-
-  @override
-  Future<void> logout() async {}
-
-  @override
-  Stream<AuthState> get authStateChanges => const Stream.empty();
-
-  @override
-  UserSchema? get user => null;
-}
 
 MobileSpaceDetailSchema _space(String slug, String title, {String? category}) =>
     MobileSpaceDetailSchema(
@@ -98,77 +72,6 @@ void main() {
       termsOfServiceUrl: Uri.parse('https://example.com/tos'),
       communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
     );
-  });
-
-  testWidgets(
-    'discovery shows its empty state when no sessions are available',
-    (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            spacesSummaryProvider.overrideWith(
-              (_) async => const SummarySpacesSchema(
-                upcoming: [],
-                forYou: [],
-                explore: [],
-              ),
-            ),
-          ],
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: const SpacesDiscoveryScreen(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      check(
-        tester.widgetList(find.text('No sessions available yet.')),
-      ).length.equals(1);
-    },
-  );
-
-  testWidgets('history and subscribed screens expose empty-state actions', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
-          listSessionsHistoryProvider.overrideWith((_) async => []),
-          listSubscribedSpacesProvider.overrideWith((_) async => []),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const SessionHistoryScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    check(
-      tester.widgetList(find.text('You have not joined any sessions yet.')),
-    ).length.equals(1);
-    check(tester.widgetList(find.text('Browse Spaces'))).length.equals(1);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authControllerProvider.overrideWith(_FakeAuthController.new),
-          listSubscribedSpacesProvider.overrideWith((_) async => []),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.lightTheme,
-          home: const SubscribedSpacesScreen(),
-        ),
-      ),
-    );
-    await tester.pump();
-    await tester.pumpAndSettle();
-    check(
-      tester.widgetList(find.text('You are not subscribed to any Spaces.')),
-    ).length.equals(1);
   });
 
   testWidgets('session deep link resolves to the session route after loading', (

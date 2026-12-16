@@ -65,6 +65,18 @@ class _Harness {
 
 void main() {
   for (final result in SessionJoinResult.values) {
+    test('a new entry recreates entry-scoped services', () async {
+      final h = _Harness();
+      var serviceGeneration = 0;
+      h.runtime.onNewEntry = () => serviceGeneration++;
+      await h.runtime.join(operation: h.connect);
+      await h.leave();
+      await h.runtime.join(operation: h.connect);
+
+      check(serviceGeneration).equals(1);
+      await h.runtime.dispose();
+    });
+
     test('concurrent joins wait for the same $result', () async {
       final h = _Harness();
       final gate = Completer<SessionJoinResult>();

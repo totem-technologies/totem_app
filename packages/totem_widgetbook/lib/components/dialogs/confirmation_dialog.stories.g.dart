@@ -62,6 +62,7 @@ class ConfirmationDialogStory
                extraButtons: args.extraButtons,
                contentWidget: args.contentWidget,
                scrollable: args.scrollable,
+               actionTimeout: args.actionTimeout,
                key: args.key,
              ),
        );
@@ -83,6 +84,7 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
     Arg<List<ConfirmationDialogButton>>? extraButtons,
     Arg<Widget?>? contentWidget,
     Arg<bool>? scrollable,
+    Arg<Duration?>? actionTimeout,
     Arg<Key?>? key,
   }) : this.confirmButtonTextArg = $initArg(
          'confirmButtonText',
@@ -113,6 +115,11 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
        )!,
        this.contentWidgetArg = $initArg('contentWidget', contentWidget, null),
        this.scrollableArg = $initArg('scrollable', scrollable, BoolArg(false))!,
+       this.actionTimeoutArg = $initArg(
+         'actionTimeout',
+         actionTimeout,
+         NullableDurationArg(const Duration(seconds: 10)),
+       )!,
        this.keyArg = $initArg('key', key, null);
 
   ConfirmationDialogArgs.fixed({
@@ -130,6 +137,7 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
     List<ConfirmationDialogButton> extraButtons = const [],
     Widget? contentWidget,
     bool scrollable = false,
+    Duration? actionTimeout = const Duration(seconds: 10),
     Key? key,
   }) : this.confirmButtonTextArg = $initArg(
          'confirmButtonText',
@@ -185,6 +193,11 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
          Arg.fixed(scrollable),
          null,
        )!,
+       this.actionTimeoutArg = $initArg(
+         'actionTimeout',
+         actionTimeout == null ? null : Arg.fixed(actionTimeout),
+         null,
+       ),
        this.keyArg = $initArg('key', key == null ? null : Arg.fixed(key), null);
 
   final Arg<String> confirmButtonTextArg;
@@ -214,6 +227,8 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
   final Arg<Widget?>? contentWidgetArg;
 
   final Arg<bool> scrollableArg;
+
+  final Arg<Duration?>? actionTimeoutArg;
 
   final Arg<Key?>? keyArg;
 
@@ -245,6 +260,8 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
 
   bool get scrollable => scrollableArg.value;
 
+  Duration? get actionTimeout => actionTimeoutArg?.value;
+
   Key? get key => keyArg?.value;
 
   @override
@@ -263,6 +280,7 @@ class ConfirmationDialogArgs extends StoryArgs<ConfirmationDialog> {
     extraButtonsArg,
     contentWidgetArg,
     scrollableArg,
+    actionTimeoutArg,
     keyArg,
   ];
 }

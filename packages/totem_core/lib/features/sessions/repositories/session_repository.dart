@@ -51,7 +51,6 @@ Future<RoomState> _postEvent({
           body: EventRequest(event: event, lastSeenVersion: version),
         ),
         operationName: operationName,
-        retryOnNetworkError: true,
         timeout: timeout,
         diagnostics: {
           'session_slug': sessionSlug,
@@ -91,7 +90,6 @@ Future<RoomState> _postEvent({
             ),
           ),
           operationName: operationName,
-          retryOnNetworkError: true,
           timeout: timeout,
           diagnostics: {
             'session_slug': sessionSlug,
@@ -126,127 +124,91 @@ Future<RoomState> _postEvent({
 }
 
 @riverpod
-Future<JoinResponse> sessionToken(Ref ref, String sessionSlug) {
-  final apiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<JoinResponse>(
-    apiCall: () =>
-        apiService.rooms.totemRoomsApiJoinRoom(sessionSlug: sessionSlug),
-    operationName: 'join session',
-    timeout: _shortTimeoutDuration,
-    diagnostics: {'session_slug': sessionSlug},
-    shouldReport: (error) => !isTerminalSessionJoinError(error),
-  );
-}
-
-@riverpod
-Future<RoomState> roomState(
-  Ref ref,
-  String sessionSlug, {
-  bool attemptReconcile = false,
-}) {
+Future<RoomState> roomState(Ref ref, String sessionSlug) {
   final apiService = ref.read(apiServiceProvider);
   return RepositoryUtils.handleApiCall<RoomState>(
-    apiCall: () {
-      if (attemptReconcile) {
-        return apiService.rooms.totemRoomsApiReconcileRoom(
-          sessionSlug: sessionSlug,
-        );
-      } else {
-        return apiService.rooms.totemRoomsApiGetState(sessionSlug: sessionSlug);
-      }
-    },
+    apiCall: () =>
+        apiService.rooms.totemRoomsApiGetState(sessionSlug: sessionSlug),
     operationName: 'get room state',
     timeout: _shortTimeoutDuration,
     diagnostics: {'session_slug': sessionSlug},
-    // This provider is only consumed by the controller's passive poll loop.
-    // The controller reports a sustained outage once it knows recovery failed.
+    // The passive poll loop reports sustained outages after recovery fails.
     shouldReport: (_) => false,
   );
 }
 
 @riverpod
-Future<void> removeParticipant(
-  Ref ref,
-  String sessionSlug,
-  String participantIdentity,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<void>(
-    apiCall: () => apiService.rooms.totemRoomsApiRemove(
-      sessionSlug: sessionSlug,
-      participantIdentity: participantIdentity,
-    ),
-    operationName: 'remove participant',
-    retryOnNetworkError: true,
-  );
-}
+SessionRepository sessionRepository(Ref ref) => SessionRepository(ref);
 
-/// Mutes a participant.
-///
-/// An error can be thrown if the participant is already muted.
-@riverpod
-Future<void> muteParticipant(
-  Ref ref,
-  String sessionSlug,
-  String participantIdentity,
-) async {
-  final apiService = ref.read(apiServiceProvider);
-  await RepositoryUtils.handleApiCall<void>(
-    apiCall: () => apiService.rooms.totemRoomsApiMute(
-      sessionSlug: sessionSlug,
-      participantIdentity: participantIdentity,
-    ),
-    operationName: 'mute participant',
-    retryOnNetworkError: true,
-  );
-}
+/// Executes session mutations explicitly; reads remain in the providers above.
+class SessionRepository {
+  SessionRepository(this.ref);
+  final Ref ref;
 
-@riverpod
-Future<void> muteEveryone(Ref ref, String sessionSlug) {
-  final apiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<void>(
-    apiCall: () =>
-        apiService.rooms.totemRoomsApiMuteAll(sessionSlug: sessionSlug),
-    operationName: 'mute everyone',
-    retryOnNetworkError: true,
-  ).timeout(
-    _shortTimeoutDuration,
-    onTimeout: () => throw AppNetworkException.timeout(),
-  );
-}
+  ClientApi get _api => ref.read(apiServiceProvider);
 
-/// Disables the camera of a participant.
-///
-/// An error can be thrown if the participant camera is already disabled.
-@riverpod
-Future<void> disableParticipantCamera(
-  Ref ref,
-  String sessionSlug,
-  String participantIdentity,
-) async {
-  final apiService = ref.read(apiServiceProvider);
-  await RepositoryUtils.handleApiCall<void>(
-    apiCall: () => apiService.rooms.totemRoomsApiDisableCamera(
-      sessionSlug: sessionSlug,
-      participantIdentity: participantIdentity,
-    ),
-    operationName: 'disable camera',
-    retryOnNetworkError: true,
-  );
-}
+  Future<JoinResponse> joinSession(String slug) =>
+      RepositoryUtils.handleApiCall<JoinResponse>(
+        apiCall: () => _api.rooms.totemRoomsApiJoinRoom(sessionSlug: slug),
+        operationName: 'join session',
+        timeout: _shortTimeoutDuration,
+        diagnostics: {'session_slug': slug},
+        shouldReport: (error) => !isTerminalSessionJoinError(error),
+      );
 
-@riverpod
-Future<RoomState> passTotem(
-  Ref ref,
-  String sessionSlug,
-  int lastSeenVersion, {
-  String? roundMessage,
-  int? sessionPromptId,
-}) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> reconcileRoom(String slug) =>
+      RepositoryUtils.handleApiCall<RoomState>(
+        apiCall: () => _api.rooms.totemRoomsApiReconcileRoom(sessionSlug: slug),
+        operationName: 'reconcile room state',
+        timeout: _shortTimeoutDuration,
+        diagnostics: {'session_slug': slug},
+        shouldReport: (_) => false,
+      );
+
+  Future<void> removeParticipant(String slug, String identity) =>
+      RepositoryUtils.handleApiCall<void>(
+        apiCall: () => _api.rooms.totemRoomsApiRemove(
+          sessionSlug: slug,
+          participantIdentity: identity,
+        ),
+        operationName: 'remove participant',
+      );
+
+  Future<void> muteParticipant(String slug, String identity) =>
+      RepositoryUtils.handleApiCall<void>(
+        apiCall: () => _api.rooms.totemRoomsApiMute(
+          sessionSlug: slug,
+          participantIdentity: identity,
+        ),
+        operationName: 'mute participant',
+      );
+
+  Future<void> muteEveryone(String slug) =>
+      RepositoryUtils.handleApiCall<void>(
+        apiCall: () => _api.rooms.totemRoomsApiMuteAll(sessionSlug: slug),
+        operationName: 'mute everyone',
+      ).timeout(
+        _shortTimeoutDuration,
+        onTimeout: () => throw AppNetworkException.timeout(),
+      );
+
+  Future<void> disableParticipantCamera(String slug, String identity) =>
+      RepositoryUtils.handleApiCall<void>(
+        apiCall: () => _api.rooms.totemRoomsApiDisableCamera(
+          sessionSlug: slug,
+          participantIdentity: identity,
+        ),
+        operationName: 'disable camera',
+      );
+
+  Future<RoomState> passTotem(
+    String slug,
+    int version, {
+    String? roundMessage,
+    int? sessionPromptId,
+  }) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: EventRequestEventPassStick(
       PassStickEvent(
         prompt: roundMessage == null
@@ -257,187 +219,139 @@ Future<RoomState> passTotem(
             : Omittable(sessionPromptId),
       ),
     ),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'pass totem',
     timeout: _timeoutDuration,
   );
-}
 
-@riverpod
-Future<RoomState> acceptTotem(
-  Ref ref,
-  String sessionSlug,
-  int lastSeenVersion,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> acceptTotem(String slug, int version) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: const EventRequestEventAcceptStick(AcceptStickEvent()),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'accept totem',
     timeout: _timeoutDuration,
   );
-}
 
-@riverpod
-Future<RoomState> setSessionPrompt(
-  Ref ref,
-  String sessionSlug,
-  int lastSeenVersion, {
-  String? customPrompt,
-  int? sessionPromptId,
-  bool clearPrompt = false,
-}) {
-  assert(
-    [
-          customPrompt != null,
-          sessionPromptId != null,
-          clearPrompt,
-        ].where((value) => value).length ==
-        1,
-    'Choose one prompt action.',
-  );
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
-    event: EventRequestEventSetPrompt(
-      SetPromptEvent(
-        prompt: customPrompt == null
-            ? const Omittable.absent()
-            : Omittable(customPrompt),
-        sessionPromptId: sessionPromptId == null
-            ? const Omittable.absent()
-            : Omittable(sessionPromptId),
+  Future<RoomState> setSessionPrompt(
+    String slug,
+    int version, {
+    String? customPrompt,
+    int? sessionPromptId,
+    bool clearPrompt = false,
+  }) {
+    assert(
+      [
+            customPrompt != null,
+            sessionPromptId != null,
+            clearPrompt,
+          ].where((value) => value).length ==
+          1,
+      'Choose one prompt action.',
+    );
+    return _postEvent(
+      apiService: _api,
+      sessionSlug: slug,
+      event: EventRequestEventSetPrompt(
+        SetPromptEvent(
+          prompt: customPrompt == null
+              ? const Omittable.absent()
+              : Omittable(customPrompt),
+          sessionPromptId: sessionPromptId == null
+              ? const Omittable.absent()
+              : Omittable(sessionPromptId),
+        ),
       ),
-    ),
-    lastSeenVersion: lastSeenVersion,
-    operationName: 'set session prompt',
-  );
-}
+      lastSeenVersion: version,
+      operationName: 'set session prompt',
+    );
+  }
 
-@riverpod
-Future<RoomState> forcePassTotem(
-  Ref ref,
-  String sessionSlug,
-  int lastSeenVersion,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> forcePassTotem(String slug, int version) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: const EventRequestEventForcePassStick(ForcePassStickEvent()),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'force pass totem',
     timeout: _timeoutDuration,
   );
-}
 
-@riverpod
-Future<RoomState> reorderParticipants(
-  Ref ref,
-  String sessionSlug,
-  List<String> order,
-  int lastSeenVersion,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
-    event: EventRequestEventReorder(ReorderEvent(talkingOrder: order)),
-    lastSeenVersion: lastSeenVersion,
-    operationName: 'reorder participants',
-  ).timeout(
-    _shortTimeoutDuration,
-    onTimeout: () => throw AppNetworkException.timeout(),
-  );
-}
+  Future<RoomState> reorderParticipants(
+    String slug,
+    List<String> order,
+    int version,
+  ) =>
+      _postEvent(
+        apiService: _api,
+        sessionSlug: slug,
+        event: EventRequestEventReorder(ReorderEvent(talkingOrder: order)),
+        lastSeenVersion: version,
+        operationName: 'reorder participants',
+      ).timeout(
+        _shortTimeoutDuration,
+        onTimeout: () => throw AppNetworkException.timeout(),
+      );
 
-@riverpod
-Future<RoomState> startSession(
-  Ref ref,
-  String sessionSlug,
-  int lastSeenVersion, {
-  String? prompt,
-}) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
-    event: EventRequestEventStartRoom(
-      StartRoomEvent(
-        prompt: prompt == null ? const Omittable.absent() : Omittable(prompt),
-      ),
-    ),
-    lastSeenVersion: lastSeenVersion,
-    operationName: 'start session',
-  );
-}
+  Future<RoomState> startSession(String slug, int version, {String? prompt}) =>
+      _postEvent(
+        apiService: _api,
+        sessionSlug: slug,
+        event: EventRequestEventStartRoom(
+          StartRoomEvent(
+            prompt: prompt == null
+                ? const Omittable.absent()
+                : Omittable(prompt),
+          ),
+        ),
+        lastSeenVersion: version,
+        operationName: 'start session',
+      );
 
-@riverpod
-Future<RoomState> endSession(Ref ref, String sessionSlug, int lastSeenVersion) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> endSession(String slug, int version) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: const EventRequestEventEndRoom(
       EndRoomEvent(reason: EndReason.keeperEnded),
     ),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'end session',
   );
-}
 
-@riverpod
-Future<RoomState> banParticipant(
-  Ref ref,
-  String sessionSlug,
-  String participantSlug,
-  int lastSeenVersion,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> banParticipant(
+    String slug,
+    String participantSlug,
+    int version,
+  ) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: EventRequestEventBanParticipant(
       BanParticipantEvent(participantSlug: participantSlug),
     ),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'ban participant',
   );
-}
 
-@riverpod
-Future<RoomState> unbanParticipant(
-  Ref ref,
-  String sessionSlug,
-  String participantSlug,
-  int lastSeenVersion,
-) {
-  final apiService = ref.read(apiServiceProvider);
-  return _postEvent(
-    apiService: apiService,
-    sessionSlug: sessionSlug,
+  Future<RoomState> unbanParticipant(
+    String slug,
+    String participantSlug,
+    int version,
+  ) => _postEvent(
+    apiService: _api,
+    sessionSlug: slug,
     event: EventRequestEventUnbanParticipant(
       UnbanParticipantEvent(participantSlug: participantSlug),
     ),
-    lastSeenVersion: lastSeenVersion,
+    lastSeenVersion: version,
     operationName: 'unban participant',
   );
-}
 
-@riverpod
-Future<void> sessionFeedback(
-  Ref ref,
-  String sessionSlug,
-  SessionFeedbackOptions feedback, [
-  String? message,
-]) {
-  final apiService = ref.read(apiServiceProvider);
-  return RepositoryUtils.handleApiCall<void>(
-    apiCall: () => apiService.spaces.totemSpacesMobileApiPostSessionFeedback(
-      eventSlug: sessionSlug,
+  Future<void> sendFeedback(
+    String slug,
+    SessionFeedbackOptions feedback, [
+    String? message,
+  ]) => RepositoryUtils.handleApiCall<void>(
+    apiCall: () => _api.spaces.totemSpacesMobileApiPostSessionFeedback(
+      eventSlug: slug,
       body: SessionFeedbackSchema(
         feedback: feedback,
         message: message == null
@@ -445,7 +359,6 @@ Future<void> sessionFeedback(
             : Omittable(message),
       ),
     ),
-    operationName: 'end session',
-    retryOnNetworkError: true,
+    operationName: 'send session feedback',
   );
 }

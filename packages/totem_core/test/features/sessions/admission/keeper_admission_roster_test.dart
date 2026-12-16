@@ -6,47 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
 import 'package:totem_core/features/sessions/admission/keeper_admission_roster.dart';
-
-class _FakePreferences implements SessionAdmissionPreferences {
-  final values = <String, String>{};
-  final writes = <(String key, String value)>[];
-  final removals = <String>[];
-  Completer<bool>? nextWrite;
-  Completer<void>? writeStarted;
-  int failedReads = 0;
-
-  @override
-  String? getString(String key) {
-    if (failedReads > 0) {
-      failedReads--;
-      throw StateError('unavailable');
-    }
-    return values[key];
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    writes.add((key, value));
-    final started = writeStarted;
-    if (started != null && !started.isCompleted) started.complete();
-    final result = nextWrite;
-    nextWrite = null;
-    if (result == null) {
-      values[key] = value;
-      return true;
-    }
-    final persisted = await result.future;
-    if (persisted) values[key] = value;
-    return persisted;
-  }
-
-  @override
-  Future<bool> remove(String key) async {
-    removals.add(key);
-    values.remove(key);
-    return true;
-  }
-}
+import '../session_test_mocks.dart';
 
 ProviderContainer _container(SessionAdmissionPreferences preferences) {
   return ProviderContainer(
@@ -79,7 +39,7 @@ void main() {
   test(
     'persists roster state per session and keeper across containers',
     () async {
-      final preferences = _FakePreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');
       final first = _container(preferences);
       final subscription = first.listen(provider, (_, _) {});
@@ -122,13 +82,15 @@ void main() {
 
   test('surfaces read and schema failures', () async {
     final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');
-    final readFailure = _container(_FakePreferences()..failedReads = 1);
+    final readFailure = _container(
+      FakeSessionAdmissionPreferences()..failedReads = 1,
+    );
     addTearDown(readFailure.dispose);
 
     await check(readFailure.read(provider.future)).throws<StateError>();
     check(readFailure.read(provider).hasError).isTrue();
 
-    final malformedPreferences = _FakePreferences()
+    final malformedPreferences = FakeSessionAdmissionPreferences()
       ..values[_key('session-a', 'keeper-a')] = jsonEncode(
         _payload(members: ['x'], awaitingReadiness: ['not-a-member']),
       );
@@ -156,7 +118,7 @@ void main() {
         'awaitingReadiness': <String>[],
       },
     ]) {
-      final preferences = _FakePreferences()
+      final preferences = FakeSessionAdmissionPreferences()
         ..values[_key('session-a', 'keeper-a')] = jsonEncode(payload);
       final container = _container(preferences);
       addTearDown(container.dispose);
@@ -170,7 +132,7 @@ void main() {
     'removes ended roster after queued writes without resurrecting it',
     () async {
       final firstWrite = Completer<bool>();
-      final preferences = _FakePreferences()
+      final preferences = FakeSessionAdmissionPreferences()
         ..nextWrite = firstWrite
         ..writeStarted = Completer<void>();
       final container = _container(preferences);
@@ -207,7 +169,7 @@ void main() {
   test(
     'durable revocations survive reload and superseded writers cannot restore an old roster',
     () async {
-      final preferences = _FakePreferences();
+      final preferences = FakeSessionAdmissionPreferences();
       final container = _container(preferences);
       addTearDown(container.dispose);
       final provider = keeperAdmissionRosterProvider('session', 'keeper');
@@ -234,7 +196,7 @@ void main() {
   );
 
   test('keeps the loaded store authoritative after a failed write', () async {
-    final preferences = _FakePreferences();
+    final preferences = FakeSessionAdmissionPreferences();
     final container = _container(preferences);
     addTearDown(container.dispose);
     final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');

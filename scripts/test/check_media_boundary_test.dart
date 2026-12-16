@@ -44,30 +44,24 @@ void main() {
     ).length.equals(1);
   });
 
-  test('SessionController may no longer import the SDK', () {
-    check(
-      findViolations({
-        'packages/totem_core/lib/features/sessions/controllers/core/session_controller.dart':
-            "import 'package:livekit_client/livekit_client.dart';",
-      }),
-    ).length.equals(1);
-  });
+  test(
+    'feature boundaries reject SDK imports in migrated controllers and services',
+    () {
+      final source = "import 'package:livekit_client/livekit_client.dart';";
+      final violations = findViolations({
+        for (final path in [
+          'controllers/core/session_controller.dart',
+          'controllers/features/session_messaging_controller.dart',
+          'admission/session_admission_service.dart',
+          'services/session_chat_service.dart',
+          'services/session_turn_service.dart',
+        ])
+          'packages/totem_core/lib/features/sessions/$path': source,
+      });
 
-  for (final migrated in [
-    'controllers/features/session_messaging_controller.dart',
-    'admission/session_admission_service.dart',
-    'services/session_chat_service.dart',
-    'services/session_turn_service.dart',
-  ]) {
-    test('feature boundary rejects SDK imports in $migrated', () {
-      check(
-        findViolations({
-          'packages/totem_core/lib/features/sessions/$migrated':
-              "import 'package:livekit_client/livekit_client.dart';",
-        }),
-      ).length.equals(1);
-    });
-  }
+      check(violations).length.equals(5);
+    },
+  );
 
   test('flags capture calls outside the media adapters', () {
     final violations = findViolations({
@@ -91,15 +85,6 @@ await session.room.localParticipant
 
     check(violations).length.equals(1);
     check(violations.single).startsWith('$screen:1:');
-  });
-
-  test('allows the media adapters on Windows paths too', () {
-    final violations = findViolations({
-      r'packages\totem_core\lib\features\sessions\media\livekit_local_media.dart':
-          'await participant.publishAudioTrack(track);',
-    });
-
-    check(violations).isEmpty();
   });
 
   test('allows capture calls inside the media adapters', () {

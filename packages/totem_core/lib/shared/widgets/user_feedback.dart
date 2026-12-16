@@ -89,7 +89,9 @@ class _UserFeedbackState extends ConsumerState<UserFeedback> {
   }
 
   Future<void> _submit(String message) async {
-    final success = await ref.read(submitFeedbackProvider(message).future);
+    final success = await ref
+        .read(userFeedbackRepositoryProvider.notifier)
+        .submitFeedback(message);
     if (!success) {
       throw Exception('Failed to submit feedback. Please try again.');
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -5,16 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/services/cache_service.dart';
-import 'package:totem_core/core/services/secure_storage.dart';
-
-class _MockSecureStorage extends Mock implements SecureStorage {}
+import 'package:totem_test_support/mock_auth.dart';
 
 void main() {
-  late _MockSecureStorage storage;
+  late MockSecureStorage storage;
   late CacheService cache;
 
   setUp(() {
-    storage = _MockSecureStorage();
+    storage = MockSecureStorage();
     cache = CacheService(storage);
     when(() => storage.delete(key: any(named: 'key'))).thenAnswer((_) async {});
   });
@@ -50,9 +49,41 @@ void main() {
     verify(() => storage.delete(key: 'key')).called(1);
   });
 
-  test('clearCache removes every cache namespace', () async {
-    when(() => storage.delete(key: any(named: 'key'))).thenAnswer((_) async {});
+  test(
+    'clearCache waits for an in-flight write before deleting caches',
+    () async {
+      final writeStarted = Completer<void>();
+      final finishWrite = Completer<void>();
+      when(
+        () => storage.write(
+          key: any(named: 'key'),
+          value: any(named: 'value'),
+        ),
+      ).thenAnswer((_) async {
+        writeStarted.complete();
+        await finishWrite.future;
+      });
 
+      final write = cache.write(key: 'key', value: {'answer': 42});
+      await writeStarted.future;
+      final clear = cache.clearCache();
+      verifyNever(() => storage.delete(key: AppConsts.storageSpacesListKey));
+
+      finishWrite.complete();
+      await write;
+      await clear;
+
+      verifyInOrder([
+        () => storage.write(
+          key: 'key',
+          value: any(named: 'value'),
+        ),
+        () => storage.delete(key: AppConsts.storageSpacesListKey),
+      ]);
+    },
+  );
+
+  test('clearCache removes every cache namespace', () async {
     await cache.clearCache();
 
     verifyInOrder([

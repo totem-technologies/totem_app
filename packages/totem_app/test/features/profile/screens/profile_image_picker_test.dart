@@ -3,45 +3,17 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+
+import '../../auth/screens/auth_screen_test_support.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_app/features/profile/screens/profile_image_picker.dart';
-
-final class _FakeAuthController extends MobileAuthController {
-  _FakeAuthController(this.user);
-
-  @override
-  final UserSchema user;
-
-  @override
-  AuthState build() => AuthState.authenticated(user: user);
-}
-
-final class _FakeUserProfileController extends UserProfileController {
-  final firstUpdate = Completer<bool>();
-  var calls = 0;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<bool> updateUserProfile({
-    String? name,
-    String? email,
-    Object? profileImage,
-    Object? profileAvatarType,
-    String? avatarSeed,
-  }) {
-    calls++;
-    return calls == 1 ? firstUpdate.future : Future.value(true);
-  }
-}
+import 'package:totem_core/auth/controllers/auth_controller.dart';
 
 List<int> header(String type, String brand) => [
   0,
@@ -77,8 +49,22 @@ void main() {
       email: 'user@example.com',
       dateCreated: DateTime.utc(2024),
     );
-    final auth = _FakeAuthController(user);
-    final profile = _FakeUserProfileController();
+    final auth = TestMobileAuthController(
+      initialState: AuthState.authenticated(user: user),
+    );
+    final profile = TestUserProfileController();
+    final firstUpdate = Completer<void>();
+    profile.setUpdateUserProfileHandler(({
+      name,
+      email,
+      profileImage,
+      profileAvatarType,
+      avatarSeed,
+    }) {
+      return profile.updateUserProfileCallCount() == 1
+          ? firstUpdate.future
+          : Future<void>.value();
+    });
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -102,10 +88,10 @@ void main() {
 
     await tester.tap(find.text('Save'));
     await tester.pump();
-    check(profile.calls).equals(1);
+    check(profile.updateUserProfileCallCount()).equals(1);
     check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
-    profile.firstUpdate.completeError(Exception('save failed'));
+    firstUpdate.completeError(Exception('save failed'));
     await tester.pump();
     check(tester.takeException()).isNull();
     check(tester.widgetList(find.byType(LoadingIndicator))).isEmpty();
@@ -113,7 +99,7 @@ void main() {
 
     await tester.tap(find.text('Save'));
     await tester.pump();
-    check(profile.calls).equals(2);
+    check(profile.updateUserProfileCallCount()).equals(2);
     await tester.pumpAndSettle();
     check(tester.widgetList(find.text('Open picker'))).length.equals(1);
     await tester.pumpWidget(const SizedBox.shrink());

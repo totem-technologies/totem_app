@@ -7,27 +7,29 @@ import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:livekit_client/livekit_client.dart' hide ConnectionState;
 import 'package:material_ui/material_ui.dart' hide ConnectionState;
 import 'package:mocktail/mocktail.dart';
+
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
+
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_device_controller.dart';
+import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/more_options_popup.dart';
+
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
-import '../../../../auth/controllers/auth_controller_mock.dart';
+import 'package:totem_test_support/fake_auth_controller.dart';
 import '../../../../setup.dart';
-import '../../controllers/core/session_controller_mock.dart';
-import '../../controllers/features/session_device_controller_mock.dart';
 import '../../media/fake_local_media.dart';
 import '../../media/test_participants.dart';
 import '../../presentation/action_feedback_host.dart';
@@ -42,19 +44,11 @@ class _ObservedRouter extends FakeTotemRouter {
   }
 }
 
-class _FakeSessionAdmissionPreferences implements SessionAdmissionPreferences {
-  @override
-  String? getString(String key) => null;
-
-  @override
-  Future<bool> setString(String key, String value) async => true;
-
-  @override
-  Future<bool> remove(String key) async => true;
-}
-
 class _TestSessionDeviceController extends SessionDeviceController {
-  _TestSessionDeviceController([this.deviceState = _defaultState]);
+  _TestSessionDeviceController({
+    this.deviceState = _defaultState,
+    this.delegate,
+  });
 
   static const _defaultState = SessionDeviceState(
     selectedCameraDeviceId: null,
@@ -65,9 +59,27 @@ class _TestSessionDeviceController extends SessionDeviceController {
   );
 
   final SessionDeviceState deviceState;
+  final SessionDeviceController? delegate;
 
   @override
   SessionDeviceState build(SessionController session) => deviceState;
+
+  @override
+  Future<void> switchCameraPosition() =>
+      delegate?.switchCameraPosition() ?? super.switchCameraPosition();
+
+  @override
+  Future<void> setSpeakerphone(bool enabled) =>
+      delegate?.setSpeakerphone(enabled) ?? super.setSpeakerphone(enabled);
+
+  @override
+  Future<void> selectAudioOutputDevice(MediaDeviceInfo device) =>
+      delegate?.selectAudioOutputDevice(device) ??
+      super.selectAudioOutputDevice(device);
+
+  @override
+  Future<void> requestAudioOutputDevice() =>
+      delegate?.requestAudioOutputDevice() ?? super.requestAudioOutputDevice();
 }
 
 SessionRoomState _sessionState({
@@ -84,6 +96,8 @@ SessionRoomState _sessionState({
     turn: SessionTurnState(roomState: roomState),
   );
 }
+
+SessionKeeperController? _activeKeeper;
 
 final _sessionDetail = SessionDetailSchema(
   slug: 'test-session',
@@ -144,7 +158,7 @@ Future<void> _pumpMoreOptions(
         currentSessionStateProvider.overrideWithValue(state),
         isCurrentUserKeeperProvider.overrideWithValue(isKeeper),
         sessionAdmissionPreferencesProvider.overrideWith(
-          (ref) async => _FakeSessionAdmissionPreferences(),
+          (ref) async => FakeSessionAdmissionPreferences(),
         ),
         admittedSessionParticipantIdentitiesProvider.overrideWith(
           () => TestAdmittedSessionParticipantIdentities({
@@ -157,6 +171,9 @@ Future<void> _pumpMoreOptions(
         sessionDeviceControllerProvider(
           session,
         ).overrideWith(() => deviceController),
+        sessionKeeperControllerProvider(session).overrideWith(
+          () => SessionKeeperControllerNotifierMock(_activeKeeper!),
+        ),
         mediaDeviceCatalogProvider.overrideWithValue(
           FakeMediaDeviceCatalog(audioOutputs),
         ),
@@ -207,13 +224,10 @@ void main() {
     session = MockSessionController();
     devices = MockSessionDeviceController();
     keeper = MockSessionKeeperController();
-    deviceController = _TestSessionDeviceController();
+    _activeKeeper = keeper;
+    deviceController = _TestSessionDeviceController(delegate: devices);
 
-    when(() => session.devices).thenReturn(devices);
-    when(() => session.keeper).thenReturn(keeper);
     when(() => session.isCurrentUserKeeper()).thenReturn(true);
-    when(() => devices.isSpeakerphoneEnabled).thenReturn(false);
-    when(() => devices.selectedAudioOutputDeviceId).thenReturn(null);
     when(() => devices.switchCameraPosition()).thenAnswer((_) async {});
     when(() => devices.requestAudioOutputDevice()).thenAnswer((_) async {});
     when(() => keeper.forcePassTotem()).thenAnswer((_) async {});
@@ -366,9 +380,9 @@ void main() {
         state: state,
         deviceController: deviceController,
       );
-      await tester.tap(find.text('Leave session'));
+      await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Leave without ending'));
+      await tester.tap(find.text('Leave session').last);
       await tester.pumpAndSettle();
       check(started.isCompleted).isTrue();
       check(router.exits).equals(0);
@@ -394,9 +408,9 @@ void main() {
         deviceController: deviceController,
       );
 
-      await tester.tap(find.text('Leave session'));
+      await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('End for everyone'));
+      await tester.tap(find.text('End session for everyone'));
       await tester.pumpAndSettle();
 
       verify(() => keeper.endSession()).called(1);
@@ -408,8 +422,8 @@ void main() {
 
     for (final (label, expectedResult, endsSession) in [
       ('Cancel', null, false),
-      ('Leave without ending', SessionExitAction.leave, false),
-      ('End for everyone', SessionExitAction.end, true),
+      ('Leave session', SessionExitAction.leave, false),
+      ('End session for everyone', SessionExitAction.end, true),
     ]) {
       testWidgets('leave dialog: $label', (tester) async {
         TotemRouter.instance = FakeTotemRouter();
@@ -778,7 +792,10 @@ void main() {
         session: session,
         state: _sessionState(roomState: roomState),
         deviceController: _TestSessionDeviceController(
-          deviceState(supportsSelection: true, supportsChooser: false),
+          deviceState: deviceState(
+            supportsSelection: true,
+            supportsChooser: false,
+          ),
         ),
         audioOutputs: [
           fakeAudioOutput('default', 'Default'),
@@ -800,7 +817,7 @@ void main() {
         session: session,
         state: _sessionState(roomState: roomState),
         deviceController: _TestSessionDeviceController(
-          deviceState(
+          deviceState: deviceState(
             supportsSelection: true,
             supportsChooser: false,
             selectedAudioOutputDeviceId: 'headphones',
@@ -824,7 +841,11 @@ void main() {
         session: session,
         state: _sessionState(roomState: roomState),
         deviceController: _TestSessionDeviceController(
-          deviceState(supportsSelection: true, supportsChooser: true),
+          deviceState: deviceState(
+            supportsSelection: true,
+            supportsChooser: true,
+          ),
+          delegate: devices,
         ),
         audioOutputs: [fakeAudioOutput('default', 'Default')],
       );
@@ -845,7 +866,10 @@ void main() {
         session: session,
         state: _sessionState(roomState: roomState),
         deviceController: _TestSessionDeviceController(
-          deviceState(supportsSelection: true, supportsChooser: false),
+          deviceState: deviceState(
+            supportsSelection: true,
+            supportsChooser: false,
+          ),
         ),
         audioOutputs: [fakeAudioOutput('default', 'Default')],
       );
@@ -866,7 +890,10 @@ void main() {
         session: session,
         state: _sessionState(roomState: roomState),
         deviceController: _TestSessionDeviceController(
-          deviceState(supportsSelection: false, supportsChooser: true),
+          deviceState: deviceState(
+            supportsSelection: false,
+            supportsChooser: true,
+          ),
         ),
         audioOutputs: [
           fakeAudioOutput('default', 'Default'),

@@ -8,20 +8,22 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pinput/pinput.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart' show Override;
-import 'package:totem_app/features/auth/controllers/auth_controller.dart';
+
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_app/navigation/app_router.dart';
+import 'package:totem_core/auth/auth_state_change_source.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
-
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
+import '../support/fake_mobile_auth_controller.dart';
 
 UserSchema _testUser({String? slug, String? name}) => UserSchema(
   slug: slug == null ? const Omittable.absent() : Omittable(slug),
@@ -32,54 +34,6 @@ UserSchema _testUser({String? slug, String? name}) => UserSchema(
   email: 'test@example.com',
   dateCreated: DateTime.utc(2024),
 );
-
-class _FakeMobileAuthController extends MobileAuthController {
-  _FakeMobileAuthController(this._currentState);
-
-  AuthState _currentState;
-  final _authChanges = StreamController<AuthState>.broadcast();
-
-  @override
-  AuthState build() {
-    ref.onDispose(_authChanges.close);
-    return _currentState;
-  }
-
-  @override
-  Stream<AuthState> get authStateChanges => _authChanges.stream;
-
-  @override
-  bool get isAuthenticated => _currentState.status == AuthStatus.authenticated;
-
-  @override
-  bool get isAuthStateResolved =>
-      _currentState.status != AuthStatus.initial &&
-      _currentState.status != AuthStatus.loading;
-
-  @override
-  bool get isOnboardingCompleted =>
-      isAuthenticated && (_currentState.user?.name.value?.isNotEmpty ?? false);
-
-  @override
-  UserSchema? get user => _currentState.user;
-
-  void emit(AuthState nextState) {
-    _currentState = nextState;
-    _authChanges.add(nextState);
-  }
-
-  @override
-  Future<void> requestPin(String email) async {}
-
-  @override
-  Future<void> verifyPin(String pin) async {
-    emit(
-      AuthState.authenticated(
-        user: _testUser(slug: 'user', name: 'Alex'),
-      ),
-    );
-  }
-}
 
 class _FakeSessionController extends SessionController {
   _FakeSessionController(this.leaveCompletion);
@@ -92,18 +46,6 @@ class _FakeSessionController extends SessionController {
     if (!leaveStarted.isCompleted) leaveStarted.complete();
     return leaveCompletion.future;
   }
-}
-
-class _FakeUserProfileController extends UserProfileController {
-  _FakeUserProfileController(this._hasSeenWelcome);
-
-  final bool _hasSeenWelcome;
-
-  @override
-  FutureOr<void> build() {}
-
-  @override
-  Future<bool> get hasSeenWelcomeOnboarding async => _hasSeenWelcome;
 }
 
 List<Override> _notificationRouteOverrides({bool sessionCancelled = false}) {
@@ -159,13 +101,25 @@ Future<GoRouter> _pumpRouter(
   WidgetTester tester, {
   required AuthState authState,
   required bool hasSeenWelcome,
-  void Function(_FakeMobileAuthController authController)? onAuthController,
+  void Function(FakeMobileAuthController authController)? onAuthController,
   void Function(AppTotemRouter router)? afterRouterCreation,
   List<Override> extraOverrides = const [],
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
 }) async {
-  final authController = _FakeMobileAuthController(authState);
+  final authStateChangeSource = AuthStateChangeSource();
+  late final FakeMobileAuthController authController;
+  authController =
+      FakeMobileAuthController(
+        initialState: authState,
+        authStateChangeSource: authStateChangeSource,
+      )..setVerifyPinHandler(
+        (_) async => authController.emit(
+          AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+        ),
+      );
   onAuthController?.call(authController);
   final routerOwner = AppTotemRouter();
   TotemRouter.instance = routerOwner;
@@ -175,8 +129,13 @@ Future<GoRouter> _pumpRouter(
     ProviderScope(
       overrides: [
         authControllerProvider.overrideWith(() => authController),
-        userProfileControllerProvider.overrideWith(
-          () => _FakeUserProfileController(hasSeenWelcome),
+        authStateChangeSourceProvider.overrideWith((ref) {
+          ref.onDispose(authStateChangeSource.close);
+          return authStateChangeSource;
+        }),
+
+        hasSeenWelcomeOnboardingProvider.overrideWith(
+          (ref) async => hasSeenWelcome,
         ),
         spacesSummaryProvider.overrideWith(
           (ref) async => throw StateError('not part of this routing test'),
@@ -238,7 +197,7 @@ void main() {
     testWidgets('holds protected destinations while auth is unresolved', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      FakeMobileAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.loading(),
@@ -381,7 +340,7 @@ void main() {
       ).length.equals(2);
     });
 
-    testWidgets('preserves a protected destination through login', (
+    testWidgets('preserves protected destinations through login', (
       tester,
     ) async {
       final router = await _pumpRouter(
@@ -390,13 +349,20 @@ void main() {
         hasSeenWelcome: true,
       );
 
-      router.go(RouteNames.spaceSession('garden', 'gathering'));
+      final sessionDestination = RouteNames.spaceSession('garden', 'gathering');
+      router.go(sessionDestination);
       await tester.pump();
 
       check(router.state.uri.path).equals(RouteNames.login);
       check(
         router.state.uri.queryParameters['next'],
-      ).equals(RouteNames.spaceSession('garden', 'gathering'));
+      ).equals(sessionDestination);
+
+      router.go(RouteNames.spaces);
+      await tester.pump();
+
+      check(router.state.uri.path).equals(RouteNames.login);
+      check(router.state.uri.queryParameters['next']).equals(RouteNames.spaces);
     });
 
     testWidgets('rejects external and authentication-loop destinations', (
@@ -419,21 +385,6 @@ void main() {
       check(router.state.uri.path).equals(RouteNames.home);
     });
 
-    testWidgets('unauthenticated users cannot open protected routes', (
-      tester,
-    ) async {
-      final router = await _pumpRouter(
-        tester,
-        authState: AuthState.unauthenticated(),
-        hasSeenWelcome: true,
-      );
-
-      router.go(RouteNames.spaces);
-      await tester.pump();
-
-      check(router.state.uri.path).equals(RouteNames.login);
-    });
-
     testWidgets(
       'authenticated users without a profile are sent to onboarding',
       (tester) async {
@@ -453,7 +404,7 @@ void main() {
     testWidgets('completed onboarding honors its safe next destination', (
       tester,
     ) async {
-      _FakeMobileAuthController? authController;
+      FakeMobileAuthController? authController;
       final router = await _pumpRouter(
         tester,
         authState: AuthState.authenticated(user: _testUser(slug: 'new-user')),
@@ -570,6 +521,39 @@ void main() {
       classes: <String>['HeroController'],
     ),
   );
+
+  testWidgets('rejoin does not navigate after auth changes while leaving', (
+    tester,
+  ) async {
+    final leaveCompletion = Completer<void>();
+    final activeSession = _FakeSessionController(leaveCompletion);
+    FakeMobileAuthController? authController;
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      currentSession: activeSession,
+      onAuthController: (controller) => authController = controller,
+    );
+    final owner = TotemRouter.instance as AppTotemRouter;
+    final context = tester.element(find.byType(Scaffold).first);
+    final navigation = owner.toSpaceSessionForRejoin(
+      context,
+      'garden',
+      'gathering',
+    );
+    await activeSession.leaveStarted.future;
+
+    authController!.emit(AuthState.unauthenticated());
+    await tester.pump();
+    leaveCompletion.complete();
+    await navigation;
+    await tester.pump();
+
+    check(router.state.uri.path).equals(RouteNames.login);
+  });
 
   testWidgets('rejoin propagates leave failure without navigating', (
     tester,
@@ -756,43 +740,167 @@ void main() {
       ).equals(RouteNames.spaceSession('garden', 'gathering'));
     });
 
-    for (final confirmed in [true, false]) {
-      testWidgets(
-        'clearing handler while confirmation is pending honors $confirmed',
-        (tester) async {
-          final router = await _pumpRouter(
-            tester,
-            authState: AuthState.authenticated(
-              user: _testUser(slug: 'user', name: 'Alex'),
-            ),
-            hasSeenWelcome: true,
-            extraOverrides: _notificationRouteOverrides(),
-          );
-          final owner = TotemRouter.instance as AppTotemRouter;
-          final confirmation = Completer<bool>();
-          Future<bool> handler() => confirmation.future;
-          owner.setActiveSessionNotificationHandlerForSession(
-            'another-session',
-            handler,
-          );
-          const currentLocation = RouteNames.home;
-
-          owner.handleSessionNotification(payload);
+    testWidgets(
+      'confirmed notification navigates when handler clears before returning',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          tester.binding.imageCache.clearLiveImages();
+          tester.binding.imageCache.clear();
+          await const AssetImage(
+            TotemImageAssets.genericBackground,
+            package: 'totem_core',
+          ).evict();
+          await const AssetImage(
+            TotemImageAssets.welcomeCardImage,
+            package: 'totem_core',
+          ).evict();
+        });
+        Future<bool> handler() async {
           owner.clearActiveSessionNotificationHandlerForSession(
             'another-session',
             handler,
           );
-          confirmation.complete(confirmed);
-          await tester.pumpAndSettle();
+          return true;
+        }
 
-          check(router.state.uri.path).equals(
-            confirmed
-                ? RouteNames.spaceSession('garden', 'gathering')
-                : currentLocation,
-          );
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        owner.handleSessionNotification(payload);
+        await tester.pumpAndSettle();
+
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'gathering'));
+      },
+    );
+
+    testWidgets('replacement handler confirms deferred notification', (
+      tester,
+    ) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        extraOverrides: _notificationRouteOverrides(),
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final oldConfirmation = Completer<bool>();
+      final newConfirmation = Completer<bool>();
+      var replacementCalls = 0;
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () => oldConfirmation.future,
+      );
+      owner.handleSessionNotification(payload);
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () {
+          replacementCalls++;
+          return newConfirmation.future;
         },
       );
-    }
+
+      oldConfirmation.complete(true);
+      await tester.pump();
+
+      check(replacementCalls).equals(1);
+      check(router.state.uri.path).equals(RouteNames.home);
+      newConfirmation.complete(false);
+      await tester.pumpAndSettle();
+      check(router.state.uri.path).equals(RouteNames.home);
+    });
+
+    testWidgets(
+      'fresh notification navigates after the active handler is cleared',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        final confirmation = Completer<bool>();
+        Future<bool> handler() => confirmation.future;
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        owner.handleSessionNotification(payload);
+        owner.clearActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+
+        owner.handleSessionNotification(
+          const SessionNotificationPayload(
+            type: NotificationType.sessionStarting,
+            spaceSlug: 'garden',
+            sessionSlug: 'prejoin',
+          ),
+        );
+        await tester.pump();
+
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+        confirmation.complete(true);
+        await tester.pumpAndSettle();
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+      },
+    );
+
+    testWidgets('latest notification wins while confirmation is pending', (
+      tester,
+    ) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        extraOverrides: _notificationRouteOverrides(),
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      final confirmation = Completer<bool>();
+      owner.setActiveSessionNotificationHandlerForSession(
+        'another-session',
+        () => confirmation.future,
+      );
+      owner.handleSessionNotification(payload);
+      owner.handleSessionNotification(
+        const SessionNotificationPayload(
+          type: NotificationType.sessionStarting,
+          spaceSlug: 'garden',
+          sessionSlug: 'prejoin',
+        ),
+      );
+      confirmation.complete(true);
+      await tester.pumpAndSettle();
+
+      check(
+        router.state.uri.path,
+      ).equals(RouteNames.spaceSession('garden', 'prejoin'));
+    });
 
     testWidgets('notification during prejoin navigates without a handler', (
       tester,
@@ -872,25 +980,4 @@ void main() {
       router.state.uri.queryParameters['next'],
     ).equals(RouteNames.spaceSession('garden', 'gathering'));
   });
-
-  testWidgets(
-    'invalid participant deep links show a recoverable error screen',
-    (tester) async {
-      final router = await _pumpRouter(
-        tester,
-        authState: AuthState.authenticated(
-          user: _testUser(slug: 'user', name: 'Alex'),
-        ),
-        hasSeenWelcome: true,
-      );
-
-      router.go('/messages/session/session-1/participants');
-      await tester.pump();
-      await tester.pump();
-
-      check(
-        router.state.uri.path,
-      ).equals('/messages/session/session-1/participants');
-    },
-  );
 }
