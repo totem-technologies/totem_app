@@ -202,7 +202,7 @@ class AppTotemRouter extends TotemRouter {
   final _navigatorKey = GlobalKey<NavigatorState>();
   GoRouter? _router;
   String? _deferredNotificationLocation;
-  Future<bool> Function()? _activeSessionNotificationHandler;
+  foundation.AsyncValueGetter<bool>? _activeSessionNotificationHandler;
   String? _activeSessionNotificationSlug;
   bool _sessionNotificationRequiresConfirmation = false;
   bool _sessionNotificationConfirmationPending = false;
@@ -284,9 +284,8 @@ class AppTotemRouter extends TotemRouter {
     final router = _router;
     if (router == null) return;
     final routeGeneration = _routeGeneration;
-    final session = ProviderScope.containerOf(
-      context,
-    ).read(currentSessionProvider);
+    final session = ProviderScope.containerOf(context)
+        .read(currentSessionProvider);
     if (session != null) await session.leave();
     if (!context.mounted || _routeGeneration != routeGeneration) {
       return;
@@ -314,7 +313,7 @@ class AppTotemRouter extends TotemRouter {
   @override
   void setActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
     if (_activeSessionNotificationHandler != handler &&
         _sessionNotificationConfirmationPending) {
@@ -332,7 +331,7 @@ class AppTotemRouter extends TotemRouter {
   @override
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
     if (_activeSessionNotificationHandler == handler &&
         _activeSessionNotificationSlug == sessionSlug) {

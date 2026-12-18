@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_scope.dart';
@@ -8,7 +9,7 @@ import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 class SessionStartConfirmationDialog extends ConsumerStatefulWidget {
   const SessionStartConfirmationDialog({required this.onStart, super.key});
 
-  final Future<bool> Function() onStart;
+  final AsyncValueGetter<bool> onStart;
 
   @override
   ConsumerState<SessionStartConfirmationDialog> createState() =>
@@ -19,7 +20,7 @@ class _SessionStartConfirmationDialogState
     extends ConsumerState<SessionStartConfirmationDialog> {
   int? _actionCount;
 
-  Future<void> _start(int count, {Future<bool> Function()? admitAll}) async {
+  Future<void> _start(int count, {AsyncValueGetter<bool>? admitAll}) async {
     setState(() => _actionCount = count);
     var started = false;
     try {

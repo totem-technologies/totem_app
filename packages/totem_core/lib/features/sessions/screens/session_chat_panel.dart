@@ -586,7 +586,7 @@ class _MessageActions extends StatefulWidget {
   });
 
   final VoidCallback onUnsend;
-  final bool Function() onOpen;
+  final ValueGetter<bool> onOpen;
   final VoidCallback onClose;
   final VoidCallback onRemoved;
   final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)

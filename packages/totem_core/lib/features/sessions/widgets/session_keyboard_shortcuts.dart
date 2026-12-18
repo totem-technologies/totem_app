@@ -33,7 +33,7 @@ class SessionKeyboardShortcuts extends ConsumerStatefulWidget {
   /// Handles Escape when nothing in the room has focus; returns whether it
   /// did. A focused widget, popup or dialog gets Escape through the focus
   /// tree instead, so it closes first.
-  final bool Function()? onEscape;
+  final ValueGetter<bool>? onEscape;
 
   @override
   ConsumerState<SessionKeyboardShortcuts> createState() =>
