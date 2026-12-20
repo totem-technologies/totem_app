@@ -18,7 +18,6 @@ import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
 import 'package:totem_core/features/sessions/presentation/session_action_feedback.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
-
 import 'package:totem_core/features/sessions/screens/options/force_pass_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/features/sessions/screens/options/session_start_confirmation_dialog.dart';
@@ -300,7 +299,6 @@ class MoreOptions extends ConsumerWidget {
                   }
                 },
               ),
-
               Text(
                 'Session State',
                 style: theme.textTheme.titleMedium?.copyWith(
