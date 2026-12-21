@@ -6,7 +6,8 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-/// Height of every session panel header, matching the Messaging panel.
+/// Height of every session panel header, matching the Messaging panel,
+/// including its bottom border. Large text can make a header taller.
 const double sessionPanelHeaderHeight = 68;
 
 /// Horizontal inset shared by the panel header, body and footer.
@@ -140,7 +141,11 @@ class SessionPanelHeader extends StatelessWidget {
       ],
     );
     return Container(
-      height: sessionPanelHeaderHeight,
+      // A minimum rather than a fixed height, so large text can grow the
+      // header. The bottom border counts towards it, and the content row
+      // (at most the 48px touch target of the close button at normal text)
+      // stays centered in the remaining height.
+      constraints: const BoxConstraints(minHeight: sessionPanelHeaderHeight),
       decoration: const BoxDecoration(
         color: AppTheme.surfaceCard,
         border: Border(bottom: BorderSide(color: AppTheme.divider)),
