@@ -3,6 +3,7 @@
 import 'package:degenerate_runtime/degenerate_runtime.dart';
 import '../apis/blog_api.dart';
 import '../apis/default_api.dart';
+import '../apis/messages_api.dart';
 import '../apis/rooms_api.dart';
 import '../apis/spaces_api.dart';
 import '../apis/users_api.dart';
@@ -24,6 +25,7 @@ final class ClientApi {
   late final SpacesApi spaces = SpacesApi(_config);
   late final BlogApi blog = BlogApi(_config);
   late final RoomsApi rooms = RoomsApi(_config);
+  late final MessagesApi messages = MessagesApi(_config);
 
   ClientApi withJWTAuth(String token) =>
       ClientApi(ClientSecurity.applyJWTAuth(_config, token));
