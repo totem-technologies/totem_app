@@ -27,6 +27,7 @@ import 'package:totem_core/features/sessions/providers/session_scope_provider.da
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
@@ -2214,6 +2215,242 @@ void main() {
 
         verifyNever(() => devices.turnOn(MediaKind.microphone));
       });
+    });
+
+    group('layout', () {
+      const homeIndicator = 34.0;
+      final keeperMessage = SessionChatMessage(
+        id: 'keeper-everyone',
+        sender: false,
+        message: 'Welcome everyone',
+        timestamp: 1,
+        participant: testParticipant('keeper-1', name: 'Heather'),
+      );
+
+      AuthState signedInAs(String slug) => AuthState.authenticated(
+        user: UserSchema(
+          email: '$slug@example.com',
+          slug: Omittable(slug),
+          name: Omittable(slug),
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          circleCount: 0,
+          isMessagingKeeper: false,
+          dateCreated: DateTime(2024),
+        ),
+      );
+
+      /// Shows the panel the way the room does for the current window size.
+      Future<void> pumpPresentation(
+        WidgetTester tester, {
+        required Size size,
+        required bool docked,
+        bool isKeeper = false,
+        List<ParticipantInfo>? participants,
+      }) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        tester.view.padding = const FakeViewPadding(
+          top: 47,
+          bottom: homeIndicator,
+        );
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: _sharedOverrides(
+              isKeeper: isKeeper,
+              messages: [keeperMessage],
+              session: session,
+              participants: participants ?? groupParticipants,
+              authState: signedInAs(isKeeper ? 'keeper-1' : 'lucas'),
+            ).cast(),
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: docked
+                      ? const Stack(
+                          children: [
+                            DockedSessionSidePanel(
+                              open: true,
+                              child: SessionChatPanel(embedded: true),
+                            ),
+                          ],
+                        )
+                      : TextButton(
+                          onPressed: () => unawaited(showSessionChat(context)),
+                          child: const Text('Open'),
+                        ),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (!docked) await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> unmount(WidgetTester tester) async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+
+      Rect panelRect(WidgetTester tester) =>
+          tester.getRect(find.byType(SessionChatPanel));
+      Rect chevronRect(WidgetTester tester) => tester.getRect(
+        find.byKey(const ValueKey('session-chat-recipient-chevron')),
+      );
+      Rect selectorRect(WidgetTester tester, String title) => tester.getRect(
+        find
+            .ancestor(
+              of: find.text(title).first,
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      Rect chipRect(WidgetTester tester, String label) => tester.getRect(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(InkWell))
+            .first,
+      );
+
+      /// The selector fills the header up to the vertical divider, and the
+      /// chevron closes it, after the title.
+      void checkChevronTrailsSelector(WidgetTester tester, String title) {
+        final selector = selectorRect(tester, title);
+        final chevron = chevronRect(tester);
+        final divider = tester.getRect(find.byType(VerticalDivider));
+        check(chevron.right).isCloseTo(selector.right, 0.01);
+        check(
+          tester.getRect(find.text(title).first).right,
+        ).isLessOrEqual(chevron.left);
+        check(chevron.right).isLessOrEqual(divider.left);
+      }
+
+      testWidgets(
+        'keeps the header 68px tall, border included, on the phone sheet',
+        (tester) async {
+          await pumpPresentation(
+            tester,
+            size: const Size(390, 844),
+            docked: false,
+          );
+
+          check(
+            tester.getSize(find.byType(SessionPanelHeader)).height,
+          ).isCloseTo(68, 0.01);
+
+          await unmount(tester);
+        },
+      );
+
+      for (final (name, size, docked) in [
+        ('phone sheet', const Size(390, 844), false),
+        ('tablet drawer', const Size(900, 900), false),
+        ('desktop dock', const Size(1280, 800), true),
+      ]) {
+        testWidgets(
+          'aligns the thread selector and chip with messages in the $name',
+          (tester) async {
+            await pumpPresentation(tester, size: size, docked: docked);
+
+            final panel = panelRect(tester);
+            final messages = tester.getRect(find.byType(MessageBubble));
+            final contentInset = messages.left - panel.left;
+            check(panel.right - messages.right).isCloseTo(contentInset, 0.01);
+            final safeBottom = tester.view.physicalSize.height - homeIndicator;
+
+            // Given the Everyone thread, the selector spans from the
+            // content inset to the chevron.
+            check(
+              selectorRect(tester, 'Everyone').left - panel.left,
+            ).isCloseTo(contentInset, 0.01);
+            checkChevronTrailsSelector(tester, 'Everyone');
+
+            // The chip ends where the messages end and, as the last row,
+            // clears the home indicator.
+            final keeperChip = chipRect(tester, 'Message Keeper privately');
+            check(panel.right - keeperChip.right).isCloseTo(contentInset, 0.01);
+            check(keeperChip.bottom).isLessOrEqual(safeBottom);
+            check(keeperChip.bottom).isLessOrEqual(panel.bottom);
+
+            // When the participant opens the Keeper thread, the same
+            // alignment holds above the composer.
+            await tester.tap(find.text('Message Keeper privately'));
+            await tester.pumpAndSettle();
+
+            checkChevronTrailsSelector(tester, 'Heather');
+            final everyoneChip = chipRect(tester, 'View Everyone messages');
+            check(
+              panel.right - everyoneChip.right,
+            ).isCloseTo(contentInset, 0.01);
+            check(
+              everyoneChip.bottom,
+            ).isLessOrEqual(tester.getRect(find.byType(MessageInputBar)).top);
+            check(tester.takeException()).isNull();
+
+            await unmount(tester);
+          },
+        );
+      }
+
+      for (final isKeeper in [false, true]) {
+        final role = isKeeper ? 'keeper' : 'participant';
+        testWidgets(
+          'fits a long private thread name on a narrow phone with large text '
+          'for the $role',
+          (tester) async {
+            tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            const longName =
+                'Bartholomew Alexander Montgomery-Wellington of Northumberland';
+            await pumpPresentation(
+              tester,
+              size: const Size(320, 640),
+              docked: false,
+              isKeeper: isKeeper,
+              participants: [
+                testParticipant(
+                  'keeper-1',
+                  name: isKeeper ? 'Heather' : longName,
+                ),
+                testParticipant('lucas', name: isKeeper ? longName : 'Lucas'),
+              ],
+            );
+            check(tester.takeException()).isNull();
+
+            if (isKeeper) {
+              ProviderScope.containerOf(
+                tester.element(find.byType(SessionChatPanel)),
+                listen: false,
+              ).read(sessionChatThreadTargetProvider.notifier).target = 'lucas';
+            } else {
+              await tester.tap(find.text('Message Keeper privately'));
+            }
+            await tester.pumpAndSettle();
+
+            check(tester.takeException()).isNull();
+            checkChevronTrailsSelector(tester, longName);
+            if (!isKeeper) {
+              final panel = panelRect(tester);
+              final chip = chipRect(tester, 'View Everyone messages');
+              check(chip.left).isGreaterThan(panel.left);
+              check(chip.right).isLessThan(panel.right);
+            }
+
+            // The whole selector row still opens the recipient menu.
+            final selector = selectorRect(tester, longName);
+            await tester.tapAt(
+              Offset(selector.left + selector.width * 0.75, selector.center.dy),
+            );
+            await tester.pumpAndSettle();
+            check(find.text('Everyone').hitTestable().evaluate()).isNotEmpty();
+            check(tester.takeException()).isNull();
+
+            await unmount(tester);
+          },
+        );
+      }
     });
   });
 }

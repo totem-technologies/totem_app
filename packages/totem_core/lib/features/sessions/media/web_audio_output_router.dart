@@ -119,13 +119,13 @@ class WebAudioOutputRouter {
     _onChanged?.call();
   }
 
-  Future<void> _enqueue(Future<void> Function() operation) {
+  Future<void> _enqueue(AsyncCallback operation) {
     final result = _operations.then((_) => operation());
     _operations = result.catchError((Object _) {});
     return result;
   }
 
-  Future<void> _enqueueLifecycle(Future<void> Function() operation) {
+  Future<void> _enqueueLifecycle(AsyncCallback operation) {
     final result = _lifecycleOperations.then((_) => operation());
     _lifecycleOperations = result.catchError((Object _) {});
     return result;

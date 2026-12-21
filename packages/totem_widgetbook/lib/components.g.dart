@@ -37,6 +37,9 @@ import 'package:totem_widgetbook/components/sessions/session_prompts_modal.stori
 import 'package:totem_widgetbook/components/sessions/session_waiting_queue_button.stories.dart' as _totem_widgetbook_components_sessions_session_waiting_queue_button_stories;
 import 'package:totem_widgetbook/components/sessions/waiting_card.stories.dart' as _totem_widgetbook_components_sessions_waiting_card_stories;
 import 'package:totem_widgetbook/screens/auth.stories.dart' as _totem_widgetbook_screens_auth_stories;
+import 'package:totem_widgetbook/screens/message_thread.stories.dart' as _totem_widgetbook_screens_message_thread_stories;
+import 'package:totem_widgetbook/screens/messages.stories.dart' as _totem_widgetbook_screens_messages_stories;
+import 'package:totem_widgetbook/screens/messages_split.stories.dart' as _totem_widgetbook_screens_messages_split_stories;
 import 'package:totem_widgetbook/screens/session_details.stories.dart' as _totem_widgetbook_screens_session_details_stories;
 import 'package:totem_widgetbook/screens/session_disconnected.stories.dart' as _totem_widgetbook_screens_session_disconnected_stories;
 import 'package:totem_widgetbook/screens/session_entry.stories.dart' as _totem_widgetbook_screens_session_entry_stories;
@@ -74,6 +77,9 @@ final components = <_widgetbook.Component>[
   _totem_widgetbook_components_sessions_session_waiting_queue_button_stories.SessionWaitingQueueButtonComponent,
   _totem_widgetbook_components_sessions_waiting_card_stories.JoinTransitionCardComponent,
   _totem_widgetbook_screens_auth_stories.AuthFlowComponent,
+  _totem_widgetbook_screens_message_thread_stories.ThreadScreenComponent,
+  _totem_widgetbook_screens_messages_stories.MessagesScreenComponent,
+  _totem_widgetbook_screens_messages_split_stories.MessagesSplitViewComponent,
   _totem_widgetbook_screens_session_details_stories.SessionDetailsPageComponent,
   _totem_widgetbook_screens_session_disconnected_stories.SessionDisconnectedViewComponent,
   _totem_widgetbook_screens_session_entry_stories.PreJoinViewComponent,

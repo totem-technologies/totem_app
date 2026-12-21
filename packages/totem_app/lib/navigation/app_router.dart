@@ -215,7 +215,7 @@ class AppTotemRouter extends TotemRouter {
   final _shellHeroController = MaterialApp.createMaterialHeroController();
   GoRouter? _router;
   String? _deferredNotificationLocation;
-  Future<bool> Function()? _activeSessionNotificationHandler;
+  foundation.AsyncValueGetter<bool>? _activeSessionNotificationHandler;
   VoidCallback? _activeSessionChatHandler;
   String? _activeSessionChatSlug;
   String? _activeSessionNotificationSlug;
@@ -334,7 +334,7 @@ class AppTotemRouter extends TotemRouter {
   @override
   void setActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
     if (_activeSessionNotificationHandler != handler &&
         _sessionNotificationConfirmationPending) {
@@ -377,7 +377,7 @@ class AppTotemRouter extends TotemRouter {
   @override
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
-    Future<bool> Function() handler,
+    foundation.AsyncValueGetter<bool> handler,
   ) {
     if (_activeSessionNotificationHandler == handler &&
         _activeSessionNotificationSlug == sessionSlug) {

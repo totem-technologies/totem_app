@@ -1,4 +1,10 @@
-Always prefer generated providers using `@riverpod` than manually written providers.
+# Architecture
+
+- The server is authoritative for business state; LiveKit owns connection and media state. The client owns local preferences, ephemeral presentation state, and explicitly client-to-client features.
+- Separate UI and data responsibilities, keep data flow unidirectional, and use immutable state where practical. Add domain layers or abstractions only when they establish meaningful responsibilities; avoid excessive fragmentation.
+- Every resource and asynchronous operation must have a clear lifecycle owner. Prefer cancellation, serialization, or single-flight execution for coordination. Do not introduce generation counters, anonymous `Object()` tokens, artificial timestamps, or UUIDs solely to coordinate asynchronous work; retain legitimate domain and protocol identifiers, server revisions, expiration timestamps, and retry counters.
+- Use Riverpod declaratively for reads and dependency composition; expose explicit methods for business mutations rather than performing writes during provider initialization. Prefer generated providers using `@riverpod` over manually written providers. Keep route-local ephemeral state with its owner rather than in shared providers.
+- Make code self-explanatory. Document non-obvious invariants, architectural decisions, ownership transfers, and platform workarounds.
 
 # Testing and Leak Detection
 

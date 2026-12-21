@@ -33,6 +33,8 @@ import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
+/// Height of the thread selector, which can grow with large text.
+const _headerSelectorMinHeight = 44.0;
 const _recipientMenuRadius = 20.0;
 const _chatPopupDecoration = BoxDecoration(
   color: AppTheme.white,
@@ -63,9 +65,9 @@ const _messageChromeGap = 12.0;
 const _messageEdgeFadeExtent = 16.0;
 
 const _messageListPadding = EdgeInsetsDirectional.fromSTEB(
-  20,
+  sessionPanelHorizontalPadding,
   _messageEdgeFadeExtent,
-  20,
+  sessionPanelHorizontalPadding,
   _messageEdgeFadeExtent,
 );
 
@@ -369,7 +371,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
               onToggleDropdown: () => _setDropdownOpen(!_dropdownOpen),
             ),
             Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(20, 8, 20, 8),
+              padding: const EdgeInsetsDirectional.symmetric(
+                horizontal: sessionPanelHorizontalPadding,
+              ),
               child: Row(
                 children: [
                   _SessionModeButton(
@@ -436,9 +440,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                           children: [
                             Padding(
                               padding: const EdgeInsetsDirectional.fromSTEB(
-                                20,
+                                sessionPanelHorizontalPadding,
                                 16,
-                                20,
+                                sessionPanelHorizontalPadding,
                                 _messageChromeGap,
                               ),
                               child: _PinnedHintPill(text: hintText),
@@ -613,6 +617,8 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                 (isPrivateThread || keeperIsPresent))
               _ParticipantThreadChip(
                 isPrivateThread: isPrivateThread,
+                // The composer clears the bottom safe area when it is shown.
+                clearBottomSafeArea: !canCompose,
                 onMessageKeeper: () {
                   final keeper = keeperIdentity;
                   if (keeper == null || keeper.isEmpty) return;
@@ -708,7 +714,7 @@ class _MessageActions extends StatefulWidget {
   });
 
   final VoidCallback onUnsend;
-  final bool Function() onOpen;
+  final ValueGetter<bool> onOpen;
   final VoidCallback onClose;
   final VoidCallback onRemoved;
   final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)
@@ -1178,16 +1184,21 @@ class _SessionChatHeader extends StatelessWidget {
     return SessionPanelHeader(
       onClose: onClose,
       closeLabel: 'Close chat',
+      // The whole selector toggles the menu. Its expanded title makes it fill
+      // the header up to the divider, so the chevron marks the selector's
+      // trailing edge instead of trailing the label.
       title: InkWell(
         onTap: onToggleDropdown,
         borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          height: 44,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: _headerSelectorMinHeight,
+          ),
           child: Row(
+            spacing: 12.0,
             children: [
               _HeaderAvatar(threadTarget: threadTarget),
-              const SizedBox(width: 12),
-              Flexible(
+              Expanded(
                 child: _HeaderTitle(
                   threadTarget: threadTarget,
                   keeperIdentity: keeperIdentity,
@@ -1195,8 +1206,8 @@ class _SessionChatHeader extends StatelessWidget {
                   participants: participants,
                 ),
               ),
-              const SizedBox(width: 8.0),
               AnimatedRotation(
+                key: const ValueKey('session-chat-recipient-chevron'),
                 turns: dropdownOpen ? 0.5 : 0,
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
@@ -1412,11 +1423,16 @@ class _PinnedHintPill extends StatelessWidget {
 class _ParticipantThreadChip extends StatelessWidget {
   const _ParticipantThreadChip({
     required this.isPrivateThread,
+    required this.clearBottomSafeArea,
     required this.onMessageKeeper,
     required this.onViewEveryone,
   });
 
   final bool isPrivateThread;
+
+  /// Whether the chip is the panel's last row and must clear the home
+  /// indicator or gesture bar itself.
+  final bool clearBottomSafeArea;
   final VoidCallback onMessageKeeper;
   final VoidCallback onViewEveryone;
 
@@ -1426,46 +1442,53 @@ class _ParticipantThreadChip extends StatelessWidget {
         ? 'View Everyone messages'
         : 'Message Keeper privately';
     const radius = 33.0;
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
+    // Inset like the messages above it. Side safe areas are left to the
+    // panel's container, as for the header, hint and messages, so the chip
+    // stays aligned with them.
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      bottom: clearBottomSafeArea,
       child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
-          20,
-          _messageChromeGap,
-          math.max(20, MediaQuery.paddingOf(context).right),
-          10,
+        padding: const EdgeInsetsDirectional.symmetric(
+          horizontal: sessionPanelHorizontalPadding,
+          vertical: _messageChromeGap,
         ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            boxShadow: const [
-              BoxShadow(
-                color: Color.fromRGBO(0, 0, 0, 0.25),
-                offset: Offset(2, 2),
-                blurRadius: 2,
-              ),
-            ],
-          ),
-          child: Material(
-            color: AppTheme.mauve,
-            borderRadius: BorderRadius.circular(radius),
-            child: InkWell(
-              onTap: isPrivateThread ? onViewEveryone : onMessageKeeper,
+        child: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
-              splashColor: AppTheme.white.withValues(alpha: 0.22),
-              highlightColor: AppTheme.white.withValues(alpha: 0.12),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.symmetric(
-                  horizontal: 15,
-                  vertical: 10,
+              boxShadow: const [
+                BoxShadow(
+                  color: Color.fromRGBO(0, 0, 0, 0.25),
+                  offset: Offset(2, 2),
+                  blurRadius: 2,
                 ),
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    color: AppTheme.white,
-                    fontSize: 12,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
+              ],
+            ),
+            child: Material(
+              color: AppTheme.mauve,
+              borderRadius: BorderRadius.circular(radius),
+              child: InkWell(
+                onTap: isPrivateThread ? onViewEveryone : onMessageKeeper,
+                borderRadius: BorderRadius.circular(radius),
+                splashColor: AppTheme.white.withValues(alpha: 0.22),
+                highlightColor: AppTheme.white.withValues(alpha: 0.12),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: 15,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppTheme.white,
+                      fontSize: 12,
+                      height: 1.2,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),

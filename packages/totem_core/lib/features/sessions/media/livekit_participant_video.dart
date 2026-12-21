@@ -43,7 +43,7 @@ class LiveKitParticipantVideo extends StatelessWidget {
 
   /// Looks up the participant on every change, so the video follows them
   /// across a rejoin.
-  final Participant? Function() participant;
+  final ValueGetter<Participant?> participant;
 
   /// Emits whenever a participant's tracks may have changed.
   final Stream<void> changes;
