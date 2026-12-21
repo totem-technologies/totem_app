@@ -7,34 +7,19 @@ import 'public_user_schema.dart';
 final class BlogPostSchema {
   const BlogPostSchema({
     required this.title,
-    this.author = const Omittable.absent(),
-    this.headerImageUrl = const Omittable.absent(),
-    this.contentHtml = const Omittable.absent(),
     this.subtitle = const Omittable.absent(),
     this.datePublished,
     this.slug = const Omittable.absent(),
     this.publish,
     this.readTime,
     this.summary = const Omittable.absent(),
+    this.author = const Omittable.absent(),
+    this.headerImageUrl = const Omittable.absent(),
+    this.contentHtml = const Omittable.absent(),
   });
 
   factory BlogPostSchema.fromJson(Map<String, dynamic> json) {
     return BlogPostSchema(
-      author: json.containsKey('author')
-          ? Omittable(
-              json['author'] != null
-                  ? PublicUserSchema.fromJson(
-                      json['author'] as Map<String, dynamic>,
-                    )
-                  : null,
-            )
-          : const Omittable.absent(),
-      headerImageUrl: json.containsKey('header_image_url')
-          ? Omittable(json['header_image_url'] as String?)
-          : const Omittable.absent(),
-      contentHtml: json.containsKey('content_html')
-          ? Omittable(json['content_html'] as String?)
-          : const Omittable.absent(),
       title: json['title'] as String,
       subtitle: json.containsKey('subtitle')
           ? Omittable(json['subtitle'] as String?)
@@ -52,14 +37,23 @@ final class BlogPostSchema {
       summary: json.containsKey('summary')
           ? Omittable(json['summary'] as String?)
           : const Omittable.absent(),
+      author: json.containsKey('author')
+          ? Omittable(
+              json['author'] != null
+                  ? PublicUserSchema.fromJson(
+                      json['author'] as Map<String, dynamic>,
+                    )
+                  : null,
+            )
+          : const Omittable.absent(),
+      headerImageUrl: json.containsKey('header_image_url')
+          ? Omittable(json['header_image_url'] as String?)
+          : const Omittable.absent(),
+      contentHtml: json.containsKey('content_html')
+          ? Omittable(json['content_html'] as String?)
+          : const Omittable.absent(),
     );
   }
-
-  final Omittable<PublicUserSchema?> author;
-
-  final Omittable<String?> headerImageUrl;
-
-  final Omittable<String?> contentHtml;
 
   final String title;
 
@@ -77,6 +71,12 @@ final class BlogPostSchema {
   /// Short summary of the blog post to show in list pages. No Markdown allowed. Max 2000 characters.
   final Omittable<String?> summary;
 
+  final Omittable<PublicUserSchema?> author;
+
+  final Omittable<String?> headerImageUrl;
+
+  final Omittable<String?> contentHtml;
+
   /// The value with the schema default applied when absent.
   bool get publishOrDefault {
     return publish ?? false;
@@ -89,9 +89,6 @@ final class BlogPostSchema {
 
   Map<String, dynamic> toJson() {
     return {
-      if (author.isPresent) 'author': author.value?.toJson(),
-      if (headerImageUrl.isPresent) 'header_image_url': headerImageUrl.value,
-      if (contentHtml.isPresent) 'content_html': contentHtml.value,
       'title': title,
       if (subtitle.isPresent) 'subtitle': subtitle.value,
       if (datePublished != null)
@@ -100,6 +97,9 @@ final class BlogPostSchema {
       'publish': ?publish,
       'read_time': ?readTime,
       if (summary.isPresent) 'summary': summary.value,
+      if (author.isPresent) 'author': author.value?.toJson(),
+      if (headerImageUrl.isPresent) 'header_image_url': headerImageUrl.value,
+      if (contentHtml.isPresent) 'content_html': contentHtml.value,
     };
   }
 
@@ -108,9 +108,6 @@ final class BlogPostSchema {
   }
 
   BlogPostSchema copyWith({
-    Omittable<PublicUserSchema?>? author,
-    Omittable<String?>? headerImageUrl,
-    Omittable<String?>? contentHtml,
     String? title,
     Omittable<String?>? subtitle,
     DateTime? Function()? datePublished,
@@ -118,11 +115,11 @@ final class BlogPostSchema {
     bool? Function()? publish,
     int? Function()? readTime,
     Omittable<String?>? summary,
+    Omittable<PublicUserSchema?>? author,
+    Omittable<String?>? headerImageUrl,
+    Omittable<String?>? contentHtml,
   }) {
     return BlogPostSchema(
-      author: author ?? this.author,
-      headerImageUrl: headerImageUrl ?? this.headerImageUrl,
-      contentHtml: contentHtml ?? this.contentHtml,
       title: title ?? this.title,
       subtitle: subtitle ?? this.subtitle,
       datePublished: datePublished != null
@@ -132,6 +129,9 @@ final class BlogPostSchema {
       publish: publish != null ? publish() : this.publish,
       readTime: readTime != null ? readTime() : this.readTime,
       summary: summary ?? this.summary,
+      author: author ?? this.author,
+      headerImageUrl: headerImageUrl ?? this.headerImageUrl,
+      contentHtml: contentHtml ?? this.contentHtml,
     );
   }
 
@@ -139,24 +139,21 @@ final class BlogPostSchema {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is BlogPostSchema &&
-            author == other.author &&
-            headerImageUrl == other.headerImageUrl &&
-            contentHtml == other.contentHtml &&
             title == other.title &&
             subtitle == other.subtitle &&
             datePublished == other.datePublished &&
             slug == other.slug &&
             publish == other.publish &&
             readTime == other.readTime &&
-            summary == other.summary;
+            summary == other.summary &&
+            author == other.author &&
+            headerImageUrl == other.headerImageUrl &&
+            contentHtml == other.contentHtml;
   }
 
   @override
   int get hashCode {
     return Object.hash(
-      author,
-      headerImageUrl,
-      contentHtml,
       title,
       subtitle,
       datePublished,
@@ -164,11 +161,14 @@ final class BlogPostSchema {
       publish,
       readTime,
       summary,
+      author,
+      headerImageUrl,
+      contentHtml,
     );
   }
 
   @override
   String toString() {
-    return 'BlogPostSchema(author: $author, headerImageUrl: $headerImageUrl, contentHtml: $contentHtml, title: $title, subtitle: $subtitle, datePublished: $datePublished, slug: $slug, publish: $publish, readTime: $readTime, summary: $summary)';
+    return 'BlogPostSchema(title: $title, subtitle: $subtitle, datePublished: $datePublished, slug: $slug, publish: $publish, readTime: $readTime, summary: $summary, author: $author, headerImageUrl: $headerImageUrl, contentHtml: $contentHtml)';
   }
 }

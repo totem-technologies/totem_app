@@ -6,10 +6,10 @@ import 'profile_avatar_type_enum.dart';
 @immutable
 final class UserSchema {
   const UserSchema({
-    required this.profileAvatarType,
-    required this.circleCount,
     required this.email,
     required this.dateCreated,
+    required this.profileAvatarType,
+    required this.circleCount,
     this.name = const Omittable.absent(),
     this.slug = const Omittable.absent(),
     this.isStaff,
@@ -20,10 +20,6 @@ final class UserSchema {
 
   factory UserSchema.fromJson(Map<String, dynamic> json) {
     return UserSchema(
-      profileAvatarType: ProfileAvatarTypeEnum.fromJson(
-        json['profile_avatar_type'] as String,
-      ),
-      circleCount: (json['circle_count'] as num).toInt(),
       name: json.containsKey('name')
           ? Omittable(json['name'] as String?)
           : const Omittable.absent(),
@@ -38,12 +34,12 @@ final class UserSchema {
           : const Omittable.absent(),
       email: json['email'] as String,
       dateCreated: DateTime.parse(json['date_created'] as String),
+      profileAvatarType: ProfileAvatarTypeEnum.fromJson(
+        json['profile_avatar_type'] as String,
+      ),
+      circleCount: (json['circle_count'] as num).toInt(),
     );
   }
-
-  final ProfileAvatarTypeEnum profileAvatarType;
-
-  final int circleCount;
 
   final Omittable<String?> name;
 
@@ -63,6 +59,10 @@ final class UserSchema {
 
   final DateTime dateCreated;
 
+  final ProfileAvatarTypeEnum profileAvatarType;
+
+  final int circleCount;
+
   /// The value with the schema default applied when absent.
   bool get isStaffOrDefault {
     return isStaff ?? false;
@@ -70,8 +70,6 @@ final class UserSchema {
 
   Map<String, dynamic> toJson() {
     return {
-      'profile_avatar_type': profileAvatarType.toJson(),
-      'circle_count': circleCount,
       if (name.isPresent) 'name': name.value,
       if (slug.isPresent) 'slug': slug.value,
       'is_staff': ?isStaff,
@@ -80,22 +78,22 @@ final class UserSchema {
       if (profileImage.isPresent) 'profile_image': profileImage.value,
       'email': email,
       'date_created': dateCreated.toIso8601String(),
+      'profile_avatar_type': profileAvatarType.toJson(),
+      'circle_count': circleCount,
     };
   }
 
   static bool canParse(Map<String, dynamic> json) {
-    return json.containsKey('profile_avatar_type') &&
-        json.containsKey('circle_count') &&
-        json['circle_count'] is num &&
-        json.containsKey('email') &&
+    return json.containsKey('email') &&
         json['email'] is String &&
         json.containsKey('date_created') &&
-        json['date_created'] is String;
+        json['date_created'] is String &&
+        json.containsKey('profile_avatar_type') &&
+        json.containsKey('circle_count') &&
+        json['circle_count'] is num;
   }
 
   UserSchema copyWith({
-    ProfileAvatarTypeEnum? profileAvatarType,
-    int? circleCount,
     Omittable<String?>? name,
     Omittable<String?>? slug,
     bool? Function()? isStaff,
@@ -104,10 +102,10 @@ final class UserSchema {
     Omittable<String?>? profileImage,
     String? email,
     DateTime? dateCreated,
+    ProfileAvatarTypeEnum? profileAvatarType,
+    int? circleCount,
   }) {
     return UserSchema(
-      profileAvatarType: profileAvatarType ?? this.profileAvatarType,
-      circleCount: circleCount ?? this.circleCount,
       name: name ?? this.name,
       slug: slug ?? this.slug,
       isStaff: isStaff != null ? isStaff() : this.isStaff,
@@ -118,6 +116,8 @@ final class UserSchema {
       profileImage: profileImage ?? this.profileImage,
       email: email ?? this.email,
       dateCreated: dateCreated ?? this.dateCreated,
+      profileAvatarType: profileAvatarType ?? this.profileAvatarType,
+      circleCount: circleCount ?? this.circleCount,
     );
   }
 
@@ -125,8 +125,6 @@ final class UserSchema {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is UserSchema &&
-            profileAvatarType == other.profileAvatarType &&
-            circleCount == other.circleCount &&
             name == other.name &&
             slug == other.slug &&
             isStaff == other.isStaff &&
@@ -134,14 +132,14 @@ final class UserSchema {
             profileAvatarSeed == other.profileAvatarSeed &&
             profileImage == other.profileImage &&
             email == other.email &&
-            dateCreated == other.dateCreated;
+            dateCreated == other.dateCreated &&
+            profileAvatarType == other.profileAvatarType &&
+            circleCount == other.circleCount;
   }
 
   @override
   int get hashCode {
     return Object.hash(
-      profileAvatarType,
-      circleCount,
       name,
       slug,
       isStaff,
@@ -150,11 +148,13 @@ final class UserSchema {
       profileImage,
       email,
       dateCreated,
+      profileAvatarType,
+      circleCount,
     );
   }
 
   @override
   String toString() {
-    return 'UserSchema(profileAvatarType: $profileAvatarType, circleCount: $circleCount, name: $name, slug: $slug, isStaff: $isStaff, apiKey: $apiKey, profileAvatarSeed: $profileAvatarSeed, profileImage: $profileImage, email: $email, dateCreated: $dateCreated)';
+    return 'UserSchema(name: $name, slug: $slug, isStaff: $isStaff, apiKey: $apiKey, profileAvatarSeed: $profileAvatarSeed, profileImage: $profileImage, email: $email, dateCreated: $dateCreated, profileAvatarType: $profileAvatarType, circleCount: $circleCount)';
   }
 }

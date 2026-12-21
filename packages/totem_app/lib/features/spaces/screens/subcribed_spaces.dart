@@ -121,7 +121,7 @@ class SubscribedSpacesScreen extends ConsumerWidget {
 class _SubscribedSpaceTile extends ConsumerStatefulWidget {
   const _SubscribedSpaceTile({required this.space, super.key});
 
-  final SpaceSchema space;
+  final SpaceSchema2 space;
 
   @override
   ConsumerState<_SubscribedSpaceTile> createState() =>
