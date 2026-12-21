@@ -208,6 +208,7 @@ void main() {
       final authState = isStaff
           ? AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 profileAvatarType: ProfileAvatarTypeEnum.td,
                 circleCount: 0,
                 email: 'staff@example.com',

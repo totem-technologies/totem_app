@@ -2590,6 +2590,7 @@ void main() {
               () => FakeAuthController(
                 AuthState.authenticated(
                   user: UserSchema(
+                    isMessagingKeeper: false,
                     email: 'keeper@example.com',
                     slug: const Omittable('keeper'),
                     name: const Omittable('Keeper'),

@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:checks/checks.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
+
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+
+import '../../../auth/controllers/auth_controller_mock.dart';
+
+UserSchema _user(String slug) => UserSchema(
+  isMessagingKeeper: false,
+  profileAvatarType: ProfileAvatarTypeEnum.td,
+  circleCount: 0,
+  email: '$slug@test.com',
+  dateCreated: DateTime(2024),
+  name: const Omittable('Test User'),
+  slug: Omittable(slug),
+  isStaff: false,
+);
+
+class _MutableAuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.authenticated(user: _user('account-a'));
+
+  void changeAccount(String slug) =>
+      state = AuthState.authenticated(user: _user(slug));
+
+  void emitSameAccount() => state = AuthState.authenticated(user: state.user!);
+
+  @override
+  bool get isAuthenticated => state.status == AuthStatus.authenticated;
+  @override
+  UserSchema? get user => state.user;
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+  @override
+  Future<void> checkExistingAuth() async {}
+  @override
+  Future<void> deleteAccount() async {}
+  @override
+  Future<void> logout() async {}
+}
+
+class _CountingMessagesRepository implements MessagesRepository {
+  int requests = 0;
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    requests++;
+    return const ConversationPageSchema(
+      count: 0,
+      items: [],
+      totalUnreadCount: 0,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MessagesRepository implements MessagesRepository {
+  int requests = 0;
+  final responses = [
+    Completer<ConversationPageSchema>(),
+    Completer<ConversationPageSchema>(),
+  ];
+  final secondRequestStarted = Completer<void>();
+
+  @override
+  Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
+    final request = requests++;
+    if (request == 1) secondRequestStarted.complete();
+    return responses[request].future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  test(
+    'coalesces concurrent refreshes and stores the server unread total',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(
+              AuthState.authenticated(user: _user('account-a')),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(
+        inboxUnreadProvider('account-a'),
+        (_, _) {},
+      );
+      addTearDown(subscription.close);
+      final notifier = container.read(
+        inboxUnreadProvider('account-a').notifier,
+      );
+
+      final firstRefresh = notifier.refresh();
+      final secondRefresh = notifier.refresh();
+      check(repository.requests).equals(1);
+
+      repository.responses[0].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 7),
+      );
+      await Future.wait([firstRefresh, secondRefresh]);
+
+      check(container.read(inboxUnreadProvider('account-a'))).equals(7);
+    },
+  );
+
+  test('uses one timer at the shortest active host interval', () {
+    fakeAsync((async) {
+      final repository = _CountingMessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          authControllerProvider.overrideWith(_MutableAuthController.new),
+        ],
+      );
+      final subscription = container.listen(
+        inboxUnreadProvider('account-a'),
+        (_, _) {},
+      );
+      final notifier = container.read(
+        inboxUnreadProvider('account-a').notifier,
+      );
+      final shell = Object();
+      final session = Object();
+
+      notifier.startPolling(shell, const Duration(seconds: 60));
+      async.flushMicrotasks();
+      notifier.startPolling(session, const Duration(seconds: 10));
+      async.flushMicrotasks();
+      (container.read(authControllerProvider.notifier)
+              as _MutableAuthController)
+          .emitSameAccount();
+      async.flushMicrotasks();
+      check(repository.requests).equals(1);
+
+      async
+        ..elapse(const Duration(seconds: 10))
+        ..flushMicrotasks();
+      check(repository.requests).equals(2);
+
+      notifier
+        ..stopPolling(session)
+        ..stopPolling(shell);
+      subscription.close();
+      container.dispose();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('queues one forced refresh behind an in-flight request', () async {
+    final repository = _MessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        messagesRepositoryProvider.overrideWithValue(repository),
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(
+            AuthState.authenticated(user: _user('account-a')),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final subscription = container.listen(
+      inboxUnreadProvider('account-a'),
+      (_, _) {},
+    );
+    addTearDown(subscription.close);
+    final notifier = container.read(inboxUnreadProvider('account-a').notifier);
+
+    final ordinaryRefresh = notifier.refresh();
+    final notificationRefresh = notifier.refresh(force: true);
+    check(repository.requests).equals(1);
+
+    repository.responses[0].complete(
+      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 3),
+    );
+    await repository.secondRequestStarted.future;
+    check(repository.requests).equals(2);
+    repository.responses[1].complete(
+      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 4),
+    );
+    await Future.wait([ordinaryRefresh, notificationRefresh]);
+
+    check(container.read(inboxUnreadProvider('account-a'))).equals(4);
+  });
+
+  test(
+    'discards an inbox response after the authenticated account changes',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          authControllerProvider.overrideWith(_MutableAuthController.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(
+        inboxUnreadProvider('account-a'),
+        (_, _) {},
+      );
+      addTearDown(subscription.close);
+      final refresh = container
+          .read(inboxUnreadProvider('account-a').notifier)
+          .refresh();
+
+      (container.read(authControllerProvider.notifier)
+              as _MutableAuthController)
+          .changeAccount('account-b');
+      repository.responses[0].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 9),
+      );
+      await refresh;
+
+      check(container.read(inboxUnreadProvider('account-a'))).equals(0);
+    },
+  );
+}

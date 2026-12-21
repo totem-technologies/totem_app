@@ -1,7 +1,10 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart'
     show SessionChatMessage;
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
@@ -17,7 +20,15 @@ class ActionBarChatButton extends ConsumerStatefulWidget {
       _ActionBarChatButtonState();
 }
 
-class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
+class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton>
+    with WidgetsBindingObserver {
+  static const _inboxPollInterval = Duration(seconds: 10);
+
+  String? _pollingAccount;
+  bool _inboxPollingActive = false;
+
+  final _inboxPollingOwner = Object();
+  void Function()? _releaseInboxPolling;
   final _notificationController = NotificationController();
   NotificationRequest? _notification;
   SessionChatMessage? _announcedMessage;
@@ -49,9 +60,57 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startInboxPolling();
+    } else {
+      _stopInboxPolling(clearAccount: false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopInboxPolling();
     _notificationController.dispose();
     super.dispose();
+  }
+
+  void _syncInboxPolling(String? accountSlug, bool enabled) {
+    final nextAccount = enabled ? accountSlug : null;
+    if (_pollingAccount == nextAccount) return;
+    _stopInboxPolling();
+    _pollingAccount = nextAccount;
+    _startInboxPolling();
+  }
+
+  void _startInboxPolling() {
+    final account = _pollingAccount;
+    if (!mounted ||
+        account == null ||
+        _inboxPollingActive ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _inboxPollingActive = true;
+    final notifier = ref.read(inboxUnreadProvider(account).notifier);
+    _releaseInboxPolling = notifier.startPolling(
+      _inboxPollingOwner,
+      _inboxPollInterval,
+    );
+  }
+
+  void _stopInboxPolling({bool clearAccount = true}) {
+    _releaseInboxPolling?.call();
+    _releaseInboxPolling = null;
+    _inboxPollingActive = false;
+    if (clearAccount) _pollingAccount = null;
   }
 
   void _toggleChat({required bool fromUnread, String? thread}) {
@@ -77,6 +136,34 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
     final hasUnreadThreads = ref.watch(
       sessionChatUnreadThreadsProvider.select((threads) => threads.isNotEmpty),
     );
+    final auth = ref.watch(authControllerProvider);
+    final accountSlug = auth.user?.slug.value;
+    ref.watch(
+      currentSessionEventProvider.select(
+        (event) =>
+            event?.canMessageKeeperOrDefault == true ||
+            event?.canMessageParticipantsOrDefault == true,
+      ),
+    );
+
+    final serverUnreadCount = accountSlug == null
+        ? 0
+        : ref.watch(inboxUnreadProvider(accountSlug));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final latestAuth = ref.read(authControllerProvider);
+      final latestAccountSlug = latestAuth.user?.slug.value;
+      final latestEvent = ref.read(currentSessionEventProvider);
+      final canMessage =
+          latestEvent?.canMessageKeeperOrDefault == true ||
+          latestEvent?.canMessageParticipantsOrDefault == true;
+      _syncInboxPolling(
+        latestAccountSlug,
+        latestAuth.status == AuthStatus.authenticated &&
+            latestAccountSlug != null &&
+            canMessage,
+      );
+    });
 
     ref.listen(sessionMessagesProvider, (previous, next) {
       if (!mounted) return;
@@ -132,7 +219,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
           clipBehavior: Clip.none,
           children: [
             const TotemIcon(TotemIcons.chat),
-            if (hasUnreadThreads)
+            if (hasUnreadThreads || serverUnreadCount > 0)
               Container(
                 height: 4,
                 width: 4,

@@ -7,14 +7,83 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/core/repositories/user_repository.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
 
 import '../../../../auth/controllers/auth_controller_mock.dart';
+import '../../../../setup.dart';
 import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
+
+class _FakeMessagesRepository implements MessagesRepository {
+  int calls = 0;
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    calls++;
+    return const ConversationPageSchema(
+      count: 0,
+      items: [],
+      totalUnreadCount: 3,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+SessionDetailSchema _messagingSessionEvent({
+  bool canMessageKeeper = true,
+  bool canMessageParticipants = false,
+}) => SessionDetailSchema(
+  slug: 'session-1',
+  title: 'Session',
+  space: MobileSpaceDetailSchema(
+    slug: 'space-1',
+    title: 'Space',
+    imageLink: null,
+    shortDescription: '',
+    content: '',
+    author: PublicUserSchema(
+      profileAvatarType: ProfileAvatarTypeEnum.td,
+      dateCreated: DateTime(2024),
+      slug: const Omittable('keeper-1'),
+      name: const Omittable('Keeper'),
+    ),
+    category: null,
+    subscribers: 0,
+    recurring: null,
+    price: 0,
+    nextEvents: const [],
+  ),
+  content: '',
+  seatsLeft: 0,
+  duration: 60,
+  start: DateTime(2024),
+  attending: true,
+  open: true,
+  started: true,
+  cancelled: false,
+  joinable: true,
+  ended: false,
+  rsvpUrl: '',
+  joinUrl: null,
+  subscribeUrl: '',
+  calLink: '',
+  subscribed: false,
+  userTimezone: null,
+  meetingProvider: MeetingProviderEnum.livekit,
+  canMessageKeeper: canMessageKeeper,
+  canMessageParticipants: canMessageParticipants,
+);
 
 class _TestMessagesNotifier extends Notifier<List<SessionChatMessage>> {
   @override
@@ -44,6 +113,8 @@ Finder findPendingBadge() {
 }
 
 void main() {
+  setUpAll(setupAppConfig);
+
   setUp(() {
     LeakTesting.settings = LeakTesting.settings.withIgnored(
       classes: <String>['TextPainter'],
@@ -57,7 +128,19 @@ void main() {
   }) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: overrides.cast(),
+        overrides: [
+          ...overrides.cast(),
+          userProfileProvider.overrideWith(
+            (ref, slug) => Future.syncValue(
+              PublicUserSchema(
+                slug: Omittable(slug),
+                name: Omittable(slug),
+                profileAvatarType: ProfileAvatarTypeEnum.td,
+                dateCreated: DateTime(2024),
+              ),
+            ),
+          ),
+        ],
         child: MaterialApp(
           home: Scaffold(
             body: Align(
@@ -71,6 +154,71 @@ void main() {
       ),
     );
   }
+
+  testWidgets('polls server unread count while the chat panel is closed', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        sessionMessagesProvider.overrideWith((ref) => const []),
+        isCurrentUserKeeperProvider.overrideWith((ref) => false),
+        currentSessionEventProvider.overrideWith(
+          (ref) => _messagingSessionEvent(),
+        ),
+      ],
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ActionBarChatButton)),
+      listen: false,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 10));
+
+    check(repository.calls).equals(2);
+    check(container.read(inboxUnreadProvider('account-a'))).equals(3);
+    check(tester.widgetList(findPendingBadge())).length.equals(1);
+    check(container.read(sessionChatSelectedProvider)).isFalse();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('polls when either server messaging capability is enabled', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        sessionMessagesProvider.overrideWith((ref) => const []),
+        isCurrentUserKeeperProvider.overrideWith((ref) => false),
+        currentSessionEventProvider.overrideWith(
+          (ref) => _messagingSessionEvent(
+            canMessageKeeper: false,
+            canMessageParticipants: true,
+          ),
+        ),
+      ],
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+
+    check(repository.calls).equals(1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'unsending unread messages clears only the matching notification and unread state',
@@ -458,6 +606,7 @@ void main() {
           () => FakeAuthController(
             AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: 'keeper@example.com',
                 slug: const Omittable('keeper-1'),
                 name: const Omittable('Bruno Keeper'),
@@ -514,6 +663,7 @@ void main() {
           () => FakeAuthController(
             AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: 'lucas@example.com',
                 slug: const Omittable('lucas'),
                 name: const Omittable('Lucas'),

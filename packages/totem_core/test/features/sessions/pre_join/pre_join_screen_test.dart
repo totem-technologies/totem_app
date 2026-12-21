@@ -324,6 +324,7 @@ void main() {
     Future<JoinResponse> Function()? getSessionToken,
     Future<SessionDetailSchema> Function()? getSession,
     Future<bool> Function()? confirmRsvp,
+    Future<void> Function(String keeperSlug)? onMessageKeeper,
     DateTime Function()? now,
     PreJoinPreviewTrackFactory? trackFactory,
     PreJoinFlowController Function()? flowController,
@@ -341,6 +342,7 @@ void main() {
             () => FakeAuthController(
               AuthState.authenticated(
                 user: UserSchema(
+                  isMessagingKeeper: false,
                   profileAvatarType: ProfileAvatarTypeEnum.td,
                   circleCount: 0,
                   email: 'user@example.com',
@@ -413,7 +415,11 @@ void main() {
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
-            home: PreJoinScreen(sessionSlug: _slug, now: now ?? DateTime.now),
+            home: PreJoinScreen(
+              sessionSlug: _slug,
+              onMessageKeeper: onMessageKeeper,
+              now: now ?? DateTime.now,
+            ),
           ),
         ),
       ),
@@ -421,6 +427,26 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
   }
+
+  testWidgets('messages Keeper without joining and preserves pre-join state', (
+    tester,
+  ) async {
+    String? messagedKeeperSlug;
+    _FailingSessionController.cause = StateError('join failed');
+    addTearDown(() => _FailingSessionController.cause = null);
+    await pumpScreen(
+      tester,
+      failingJoin: true,
+      getSession: () async => _event().copyWith(canMessageKeeper: () => true),
+      onMessageKeeper: (slug) async => messagedKeeperSlug = slug,
+    );
+
+    await tester.tap(find.text('Message Keeper'));
+    await tester.pump();
+
+    check(messagedKeeperSlug).equals('keeper');
+    check(find.text('Message Keeper').evaluate()).length.equals(1);
+  });
 
   for (final (label, cause, note) in <(String, Object?, String)>[
     (

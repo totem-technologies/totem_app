@@ -22,6 +22,7 @@ UserSchema testUserSchema({
     name: name == null ? const Omittable.absent() : Omittable(name),
     profileAvatarType: ProfileAvatarTypeEnum.td,
     circleCount: 0,
+    isMessagingKeeper: false,
     isStaff: false,
     apiKey: null,
     profileAvatarSeed: profileAvatarSeed,

@@ -11,8 +11,13 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
+import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
@@ -92,6 +97,8 @@ class _ChatSheetHarness {
   final NotifierProvider<_TestMessagesNotifier, List<SessionChatMessage>>
   messagesProvider;
 }
+
+class _FakeMessagesRepository extends Mock implements MessagesRepository {}
 
 SessionDetailSchema _createSessionEvent() {
   return SessionDetailSchema(
@@ -177,12 +184,21 @@ List<Object?> _sharedOverrides({
   bool overrideMessages = true,
   RoomScreen currentScreen = RoomScreen.listening,
   List<ParticipantInfo>? participants,
+  bool canMessageParticipants = false,
+  bool canMessageKeeper = false,
+  List<Conversation> conversations = const [],
 }) {
   return [
     authControllerProvider.overrideWith(() => FakeAuthController(authState)),
     currentSessionProvider.overrideWith((ref) => session),
+    conversationsProvider.overrideWith((ref) async => conversations),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
-    currentSessionEventProvider.overrideWith((ref) => _createSessionEvent()),
+    currentSessionEventProvider.overrideWith(
+      (ref) => _createSessionEvent().copyWith(
+        canMessageParticipants: () => canMessageParticipants,
+        canMessageKeeper: () => canMessageKeeper,
+      ),
+    ),
     currentSessionStateProvider.overrideWithValue(
       _createSessionState(messages: messages, participants: participants),
     ),
@@ -209,6 +225,23 @@ List<Object?> _sharedOverrides({
 }
 
 void main() {
+  setUpAll(() {
+    AppConfig.instance = AppConfig(
+      environment: Environment.development,
+      apiUrl: 'https://example.com',
+      liveKitUrl: 'wss://example.com',
+      maxPinAttempts: 3,
+      vapidKey: '',
+      analyticsEnabled: false,
+      sentryDsn: null,
+      posthogApiKey: null,
+      posthogHost: '',
+      privacyPolicyUrl: Uri.parse('https://example.com/privacy'),
+      termsOfServiceUrl: Uri.parse('https://example.com/terms'),
+      communityGuidelinesUrl: Uri.parse('https://example.com/guidelines'),
+    );
+  });
+
   Future<void> pumpChatSheet(
     WidgetTester tester, {
     required bool isKeeper,
@@ -220,6 +253,10 @@ void main() {
     NotifierProvider<_TestParticipantsNotifier, List<ParticipantInfo>>?
     participantsProvider,
     bool useScaffold = true,
+    bool canMessageParticipants = false,
+    bool canMessageKeeper = false,
+    List<Conversation> conversations = const [],
+    MessagesRepository? messagesRepository,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -231,7 +268,12 @@ void main() {
             authState: authState,
             currentScreen: currentScreen,
             participants: participants,
+            canMessageParticipants: canMessageParticipants,
+            canMessageKeeper: canMessageKeeper,
+            conversations: conversations,
           ).cast(),
+          if (messagesRepository != null)
+            messagesRepositoryProvider.overrideWithValue(messagesRepository),
           if (participantsProvider != null)
             sessionParticipantsProvider.overrideWith(
               (ref) => ref.watch(participantsProvider),
@@ -354,6 +396,10 @@ void main() {
           if (input == 'touch') {
             tester.view.devicePixelRatio = 1;
             tester.view.physicalSize = const Size(390, 844);
+            addTearDown(tester.view.reset);
+          } else if (input == 'mouse') {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = const Size(1280, 900);
             addTearDown(tester.view.reset);
           }
           final participants = groupParticipants.take(2).toList();
@@ -637,6 +683,7 @@ void main() {
                 () => FakeAuthController(
                   AuthState.authenticated(
                     user: UserSchema(
+                      isMessagingKeeper: false,
                       email: 'keeper@example.com',
                       slug: const Omittable('keeper-1'),
                       name: const Omittable('Heather'),
@@ -741,6 +788,7 @@ void main() {
             session: session,
             authState: AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: '$localIdentity@example.com',
                 slug: Omittable(localIdentity),
                 name: Omittable(role),
@@ -800,6 +848,7 @@ void main() {
           session: session,
           authState: AuthState.authenticated(
             user: UserSchema(
+              isMessagingKeeper: false,
               email: '$localIdentity@example.com',
               slug: Omittable(localIdentity),
               name: Omittable(role),
@@ -860,6 +909,7 @@ void main() {
                 participants: groupParticipants,
                 authState: AuthState.authenticated(
                   user: UserSchema(
+                    isMessagingKeeper: false,
                     email: '$localIdentity@example.com',
                     slug: Omittable(localIdentity),
                     name: Omittable(role),
@@ -932,6 +982,7 @@ void main() {
             participantsProvider: participantsProvider,
             authState: AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: '$localIdentity@example.com',
                 slug: Omittable(localIdentity),
                 name: Omittable(role),
@@ -978,6 +1029,7 @@ void main() {
               participantsProvider: participantsProvider,
               authState: AuthState.authenticated(
                 user: UserSchema(
+                  isMessagingKeeper: false,
                   email: '$localIdentity@example.com',
                   slug: Omittable(localIdentity),
                   name: Omittable(role),
@@ -1036,6 +1088,7 @@ void main() {
                 participants: groupParticipants,
                 authState: AuthState.authenticated(
                   user: UserSchema(
+                    isMessagingKeeper: false,
                     email: '$localIdentity@example.com',
                     slug: Omittable(localIdentity),
                     name: Omittable(role),
@@ -1105,6 +1158,7 @@ void main() {
             participantsProvider: participantsProvider,
             authState: AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: '$localIdentity@example.com',
                 slug: Omittable(localIdentity),
                 name: Omittable(role),
@@ -1152,6 +1206,7 @@ void main() {
             participantsProvider: participantsProvider,
             authState: AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: '$localIdentity@example.com',
                 slug: Omittable(localIdentity),
                 name: Omittable(role),
@@ -1248,6 +1303,7 @@ void main() {
         session: session,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'me@example.com',
             name: const Omittable('Me'),
             profileAvatarType: ProfileAvatarTypeEnum.td,
@@ -1260,6 +1316,272 @@ void main() {
       check(tester.widgetList(find.text('My message'))).length.equals(1);
       check(tester.widgetList(find.text('Their message'))).length.equals(1);
       check(tester.widgetList(find.text('No messages yet'))).length.equals(0);
+    });
+
+    testWidgets('uses the participant Direct role from server capability', (
+      tester,
+    ) async {
+      final repository = _FakeMessagesRepository();
+      when(() => repository.openConversation('keeper-1')).thenAnswer(
+        (_) async => const ConversationSummarySchema(
+          id: 'participant-thread',
+          peer: PeerSchema(
+            name: 'Heather',
+            slug: 'keeper-1',
+            profileAvatarSeed: null,
+            profileImage: null,
+          ),
+          lastMessage: null,
+          latestActivityAt: null,
+          isUnread: false,
+          canSend: true,
+        ),
+      );
+      when(
+        () => repository.getMessagePage(
+          'participant-thread',
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+
+      await pumpChatSheet(
+        tester,
+        isKeeper: true,
+        messages: const [],
+        session: session,
+        authState: AuthState.authenticated(
+          user: UserSchema(
+            isMessagingKeeper: false,
+            email: 'keeper@example.com',
+            slug: const Omittable('keeper-1'),
+            name: const Omittable('Heather'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            circleCount: 0,
+            dateCreated: DateTime(2024),
+          ),
+        ),
+        canMessageKeeper: true,
+        messagesRepository: repository,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct').first);
+      await tester.pumpAndSettle();
+
+      verify(() => repository.openConversation('keeper-1')).called(1);
+      check(find.text('Find a recipient').evaluate()).isEmpty();
+      check(find.text('Back to conversations').evaluate()).isNotEmpty();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('keeps a separate draft for each conversation in the inbox', (
+      tester,
+    ) async {
+      final repository = _FakeMessagesRepository();
+      final conversations = [
+        Conversation(id: 'first-thread', peer: null, updatedAt: DateTime(2024)),
+        Conversation(
+          id: 'second-thread',
+          peer: null,
+          updatedAt: DateTime(2024),
+        ),
+      ];
+      for (final conversation in conversations) {
+        when(
+          () => repository.getMessagePage(
+            conversation.id,
+            page: any(named: 'page'),
+            perPage: any(named: 'perPage'),
+          ),
+        ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+      }
+
+      await pumpChatSheet(
+        tester,
+        isKeeper: true,
+        messages: const [],
+        session: session,
+        authState: AuthState.authenticated(
+          user: UserSchema(
+            isMessagingKeeper: false,
+            email: 'keeper@example.com',
+            slug: const Omittable('keeper-1'),
+            name: const Omittable('Heather'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            circleCount: 0,
+            dateCreated: DateTime(2024),
+          ),
+        ),
+        canMessageParticipants: true,
+        conversations: conversations,
+        messagesRepository: repository,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct').first);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Unknown').at(0));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'First draft');
+      await tester.tap(find.text('Back to conversations'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Unknown').at(1));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Second draft');
+      await tester.tap(find.text('Back to conversations'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Unknown').at(0));
+      await tester.pumpAndSettle();
+      check(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+      ).equals('First draft');
+      await tester.tap(find.text('Back to conversations'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown').at(1));
+      await tester.pumpAndSettle();
+      check(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+      ).equals('Second draft');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('keeper inbox sends without session context', (tester) async {
+      final repository = _FakeMessagesRepository();
+      final conversation = Conversation(
+        id: 'persistent-conversation',
+        peer: null,
+        updatedAt: DateTime(2024),
+      );
+      when(
+        () => repository.getMessagePage(
+          'persistent-conversation',
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+      when(
+        () => repository.sendMessage(
+          'persistent-conversation',
+          'Persistent hello',
+          clientMessageId: any(named: 'clientMessageId'),
+          sessionSlug: any(named: 'sessionSlug'),
+        ),
+      ).thenAnswer(
+        (invocation) async => Message(
+          id: 'sent-message',
+          conversationId: 'persistent-conversation',
+          senderId: 'keeper-1',
+          text: 'Persistent hello',
+          sentAt: DateTime(2024),
+          clientMessageId:
+              invocation.namedArguments[#clientMessageId] as String?,
+          isOwn: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ..._sharedOverrides(
+              isKeeper: true,
+              messages: const [],
+              session: session,
+              authState: AuthState.authenticated(
+                user: UserSchema(
+                  isMessagingKeeper: false,
+                  email: 'keeper@example.com',
+                  slug: const Omittable('keeper-1'),
+                  name: const Omittable('Heather'),
+                  profileAvatarType: ProfileAvatarTypeEnum.td,
+                  circleCount: 0,
+                  dateCreated: DateTime(2024),
+                ),
+              ),
+              canMessageParticipants: true,
+              conversations: [conversation],
+            ).cast(),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: const MaterialApp(
+            home: SessionKeyboardShortcuts(
+              child: Scaffold(body: SessionChatPanel()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Unknown').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Persistent hello');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('message-input-send')));
+      await tester.pumpAndSettle();
+
+      verify(
+        () => repository.sendMessage(
+          'persistent-conversation',
+          'Persistent hello',
+          clientMessageId: any(named: 'clientMessageId'),
+          sessionSlug: null,
+        ),
+      ).called(1);
+      verifyNever(
+        () => session.messaging.sendMessage(
+          any(),
+          recipientIdentity: any(named: 'recipientIdentity'),
+        ),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('switches between Everyone and Direct conversations', (
+      tester,
+    ) async {
+      const everyoneMessage = SessionChatMessage(
+        id: 'group-1',
+        sender: true,
+        message: 'Welcome everyone',
+        timestamp: 1,
+      );
+
+      await pumpChatSheet(
+        tester,
+        isKeeper: true,
+        messages: const [everyoneMessage],
+        session: session,
+        participants: groupParticipants,
+        canMessageParticipants: true,
+        authState: AuthState.authenticated(
+          user: UserSchema(
+            isMessagingKeeper: false,
+            email: 'keeper@example.com',
+            slug: const Omittable('keeper-1'),
+            name: const Omittable('Heather'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            circleCount: 0,
+            dateCreated: DateTime(2024),
+          ),
+        ),
+      );
+
+      check(find.text('Welcome everyone').evaluate()).length.equals(1);
+      await tester.tap(find.text('Direct').first);
+      await tester.pumpAndSettle();
+      check(find.text('Welcome everyone').evaluate()).isEmpty();
+      check(find.text('No direct conversations yet.').evaluate()).isNotEmpty();
+
+      await tester.tap(find.widgetWithText(TextButton, 'Everyone'));
+      await tester.pump();
+      check(find.text('Welcome everyone').evaluate()).length.equals(1);
+      check(find.text('No direct conversations yet.').evaluate()).isEmpty();
     });
 
     testWidgets('hides private messages while viewing Everyone', (
@@ -1288,6 +1610,7 @@ void main() {
         participants: groupParticipants,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'keeper@example.com',
             slug: const Omittable('keeper-1'),
             name: const Omittable('Heather'),
@@ -1312,6 +1635,7 @@ void main() {
         session: session,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'lucas@example.com',
             slug: const Omittable('lucas'),
             name: const Omittable('Lucas'),
@@ -1348,6 +1672,7 @@ void main() {
           participants: groupParticipants,
           authState: AuthState.authenticated(
             user: UserSchema(
+              isMessagingKeeper: false,
               email: 'lucas@example.com',
               slug: const Omittable('lucas'),
               name: const Omittable('Lucas'),
@@ -1526,6 +1851,7 @@ void main() {
         participants: groupParticipants,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'lucas@example.com',
             slug: const Omittable('lucas'),
             name: const Omittable('Lucas'),
@@ -1615,6 +1941,7 @@ void main() {
         participants: groupParticipants,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'keeper@example.com',
             slug: const Omittable('keeper-1'),
             name: const Omittable('Heather'),
@@ -1686,6 +2013,7 @@ void main() {
         participants: groupParticipants,
         authState: AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'keeper@example.com',
             slug: const Omittable('keeper-1'),
             name: const Omittable('Heather'),

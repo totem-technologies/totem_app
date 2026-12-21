@@ -363,10 +363,12 @@ class SessionPresentationState {
   const SessionPresentationState({
     this.panel = SessionPanel.none,
     this.revision = 0,
+    this.directChatRequest = 0,
     this.busy = false,
   });
   final SessionPanel panel;
   final int revision;
+  final int directChatRequest;
 
   /// Whether [panel] is finishing work that must not be interrupted, such as
   /// a save. Escape and back leave a busy panel open.
@@ -386,6 +388,18 @@ class SessionPresentation extends _$SessionPresentation {
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision + 1,
+      directChatRequest: state.directChatRequest,
+    );
+  }
+
+  void openDirectChat() {
+    state = SessionPresentationState(
+      panel: SessionPanel.chat,
+      revision: state.panel == SessionPanel.chat
+          ? state.revision
+          : state.revision + 1,
+      directChatRequest: state.directChatRequest + 1,
+      busy: state.busy,
     );
   }
 
@@ -395,6 +409,7 @@ class SessionPresentation extends _$SessionPresentation {
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision,
+      directChatRequest: state.directChatRequest,
       busy: busy,
     );
   }

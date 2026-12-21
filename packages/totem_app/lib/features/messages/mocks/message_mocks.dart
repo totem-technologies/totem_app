@@ -149,12 +149,11 @@ const mockRecommendedKeepers = <MockRecommendedKeeper>[
 /// Builds a stub [Conversation] for navigation when the user taps a [MockPerson].
 Conversation conversationFromMockPerson(MockPerson person) => Conversation(
   id: person.id,
-  peer: PublicUserSchema(
-    profileAvatarType: ProfileAvatarTypeEnum.td,
-    dateCreated: DateTime.now(),
-    name: Omittable(person.name),
-    slug: Omittable(person.id),
+  peer: PeerSchema(
+    name: person.name,
+    slug: person.id,
     profileAvatarSeed: person.seed,
+    profileImage: null,
   ),
   updatedAt: DateTime.now(),
 );
@@ -163,12 +162,11 @@ Conversation conversationFromMockPerson(MockPerson person) => Conversation(
 Conversation conversationFromMockParticipant(MockParticipant participant) =>
     Conversation(
       id: participant.id,
-      peer: PublicUserSchema(
-        profileAvatarType: ProfileAvatarTypeEnum.td,
-        dateCreated: DateTime.now(),
-        name: Omittable(participant.name),
-        slug: Omittable(participant.id),
+      peer: PeerSchema(
+        name: participant.name,
+        slug: participant.id,
         profileAvatarSeed: '${participant.id}-seed',
+        profileImage: null,
       ),
       updatedAt: DateTime.now(),
     );

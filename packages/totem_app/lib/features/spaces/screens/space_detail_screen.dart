@@ -15,6 +15,8 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/features/keeper/screens/meet_user_card.dart';
+import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/shared/date.dart';
 import 'package:totem_core/shared/extensions.dart';
@@ -356,10 +358,7 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                               ],
 
                           // ── Message Participants (keeper only) ─────────
-                          // Staging-only until the messaging backend ships.
-                          if (AppConfig.instance.environment ==
-                                  Environment.staging &&
-                              currentUserSlug != null &&
+                          if (currentUserSlug != null &&
                               space.author.slug.value == currentUserSlug)
                             if (sessionAsync?.value
                                 case final SessionDetailSchema event) ...[
@@ -375,6 +374,59 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                             ],
 
                           const SizedBox(height: 24),
+
+                          if (sessionAsync?.value
+                              case final SessionDetailSchema event)
+                            if (event.canMessageKeeperOrDefault &&
+                                event.space.author.slug.value != null &&
+                                event.space.author.slug.value !=
+                                    currentUserSlug) ...[
+                              const SizedBox(height: 16),
+                              Padding(
+                                padding: const EdgeInsetsDirectional.symmetric(
+                                  horizontal: 20,
+                                ),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () async {
+                                      try {
+                                        final summary = await ref
+                                            .read(messagesRepositoryProvider)
+                                            .openConversation(
+                                              event.space.author.slug.value!,
+                                            );
+                                        if (!context.mounted) return;
+                                        final conversation =
+                                            Conversation.fromApi(summary);
+                                        context.push(
+                                          RouteNames.messageThread(
+                                            conversation.id,
+                                          ),
+                                          extra: ThreadRouteExtra(
+                                            conversation,
+                                            event.slug,
+                                          ),
+                                        );
+                                      } catch (_) {
+                                        if (!context.mounted) return;
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Could not open conversation.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: const Icon(Icons.message_outlined),
+                                    label: const Text('Message Keeper'),
+                                  ),
+                                ),
+                              ),
+                            ],
 
                           // ── About this Session ─────────────────────────
                           if (sessionAsync != null)

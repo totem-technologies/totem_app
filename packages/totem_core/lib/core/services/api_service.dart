@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:degenerate_dio/degenerate_dio.dart';
 import 'package:dio/dio.dart' hide Interceptor, RequestOptions;
 import 'package:dio/dio.dart'
@@ -126,7 +128,14 @@ final _dio = Dio(BaseOptions(responseType: ResponseType.json));
 void addSharedApiInterceptors(Dio dio) {
   dio.interceptors.add(
     InterceptorsWrapper(
+      onResponse: (response, handler) {
+        _normalizeEmptyMessagingNotFound(response);
+        handler.next(response);
+      },
       onError: (error, handler) {
+        final response = error.response;
+        if (response != null) _normalizeEmptyMessagingNotFound(response);
+
         // A preceding interceptor may already have classified this failure.
         // Preserve that exception instance so RepositoryUtils can avoid
         // reporting the same failure again at another layer.
@@ -149,7 +158,7 @@ void addSharedApiInterceptors(Dio dio) {
   );
 
   if (AppConfig.instance.isDevelopment) {
-    dio.interceptors.add(LogInterceptor(requestBody: true, responseBody: true));
+    dio.interceptors.add(LogInterceptor());
   }
 
   dio.addSentry();
@@ -173,6 +182,18 @@ Dio _initDio(Ref ref) {
   addSharedApiInterceptors(_dio);
 
   return _dio;
+}
+
+void _normalizeEmptyMessagingNotFound(Response<dynamic> response) {
+  final data = response.data;
+  if (response.statusCode == 404 &&
+      response.requestOptions.path.contains('/messages/') &&
+      (data == null || data == '' || data is List<int> && data.isEmpty)) {
+    const body = '{"detail":"Not found"}';
+    response.data = response.requestOptions.responseType == ResponseType.bytes
+        ? Uint8List.fromList(body.codeUnits)
+        : body;
+  }
 }
 
 /// Handle Dio errors and convert them to app-specific exceptions

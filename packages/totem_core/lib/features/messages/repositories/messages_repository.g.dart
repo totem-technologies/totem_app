@@ -55,4 +55,4 @@ final class MessagesRepositoryProvider
 }
 
 String _$messagesRepositoryHash() =>
-    r'50a81a1835e6da14512563562b6526d9b753bf77';
+    r'0bdc470c75511166d1fdeca4e47a6840b55a773c';

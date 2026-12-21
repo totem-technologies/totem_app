@@ -558,6 +558,7 @@ ProviderContainer _container({
           () => FakeAuthController(
             AuthState.authenticated(
               user: UserSchema(
+                isMessagingKeeper: false,
                 email: 'guest@example.com',
                 slug: Omittable(userSlug),
                 name: const Omittable('Guest'),

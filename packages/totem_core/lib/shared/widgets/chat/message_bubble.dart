@@ -262,11 +262,7 @@ class _MessageBubbleState extends State<MessageBubble> {
             ),
           );
           final action = widget.action;
-          if (action == null) return bubble;
           final onLongPress = widget.onLongPress;
-          final showAction =
-              !widget.actionSuppressed &&
-              (widget.actionOpen || _hovered || _actionFocused);
           final pressableBubble = onLongPress == null
               ? bubble
               : Semantics(
@@ -290,6 +286,10 @@ class _MessageBubbleState extends State<MessageBubble> {
                     ],
                   ),
                 );
+          if (action == null) return pressableBubble;
+          final showAction =
+              !widget.actionSuppressed &&
+              (widget.actionOpen || _hovered || _actionFocused);
           return MouseRegion(
             onEnter: (event) {
               if (event.kind == PointerDeviceKind.mouse) {

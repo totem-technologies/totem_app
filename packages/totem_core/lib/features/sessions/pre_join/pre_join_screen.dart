@@ -80,11 +80,13 @@ String _joinFailureNote(Object? error) {
 class PreJoinScreen extends ConsumerStatefulWidget {
   const PreJoinScreen({
     required this.sessionSlug,
+    this.onMessageKeeper,
     this.now = DateTime.now,
     super.key,
   });
 
   final String sessionSlug;
+  final MessageKeeperCallback? onMessageKeeper;
   final ValueGetter<DateTime> now;
 
   @override
@@ -386,13 +388,39 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   }
 
   Widget _buildErrorScreen(Object? error, {SessionDetailSchema? session}) {
+    final keeperSlug = session?.space.author.slug.value;
     return RoomBackground(
       child: SessionErrorScreen(
         error: error,
         session: session,
         onRetry: _onRetry,
+        onMessageKeeper:
+            session?.canMessageKeeperOrDefault == true &&
+                keeperSlug != null &&
+                keeperSlug.isNotEmpty
+            ? () => _messageKeeper(keeperSlug)
+            : null,
       ),
     );
+  }
+
+  Future<void> _messageKeeper(String keeperSlug) async {
+    try {
+      await widget.onMessageKeeper?.call(keeperSlug);
+    } catch (error, stackTrace) {
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Could not open Keeper conversation from pre-join',
+      );
+      if (!mounted) return;
+      _notificationController.showError(
+        context,
+        icon: TotemIcons.errorOutlined,
+        title: 'Could not message Keeper',
+        message: 'Please try again later.',
+      );
+    }
   }
 
   /// The preview's [kind], for the shared turn-on and recovery flow.
@@ -480,6 +508,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       }());
     }
 
+    final keeperSlug = session.space.author.slug.value;
+
     return PreJoinView(
       key: _preJoinViewKey,
       mediaState: media,
@@ -518,6 +548,12 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         waiting: pending,
         waitingMessage: waitingMessage,
         onLeaveWaiting: leaveWaiting,
+        onMessageKeeper:
+            session.canMessageKeeperOrDefault &&
+                keeperSlug != null &&
+                keeperSlug.isNotEmpty
+            ? () => _messageKeeper(keeperSlug)
+            : null,
       ),
     );
   }
@@ -529,7 +565,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       if (isTerminalSessionJoinError(sessionData.error)) {
         _releaseTerminalPreviewMedia();
       }
-      return _buildErrorScreen(sessionData.error);
+      return _buildErrorScreen(sessionData.error, session: sessionData.value);
     }
 
     final loadingData = sessionData.isLoading && !sessionData.isRefreshing;

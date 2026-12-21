@@ -46,6 +46,7 @@ void main() {
   final user = UserSchema(
     profileAvatarType: ProfileAvatarTypeEnum.td,
     circleCount: 0,
+    isMessagingKeeper: false,
     email: 'person@example.com',
     dateCreated: DateTime.utc(2024),
   );

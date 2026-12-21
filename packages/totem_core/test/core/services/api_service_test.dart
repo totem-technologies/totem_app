@@ -1,11 +1,15 @@
 import 'dart:typed_data';
 
 import 'package:checks/checks.dart';
+import 'package:degenerate_dio/degenerate_dio.dart' hide RequestOptions;
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/repositories/auth_repository.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart'
+    as api
+    hide RequestOptions;
 import 'package:totem_core/core/api/api_client/models/token_response.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
@@ -21,6 +25,8 @@ class _MockSecureStorage extends Mock implements SecureStorage {}
 class _RecordingAdapter implements HttpClientAdapter {
   RequestOptions? request;
   DioException? failure;
+  int statusCode = 200;
+  String body = '{}';
 
   @override
   Future<ResponseBody> fetch(
@@ -30,7 +36,7 @@ class _RecordingAdapter implements HttpClientAdapter {
   ) async {
     request = options;
     if (failure != null) throw failure!;
-    return ResponseBody.fromString('{}', 200);
+    return ResponseBody.fromString(body, statusCode);
   }
 
   @override
@@ -68,6 +74,30 @@ void main() {
     when(
       () => secureStorage.delete(key: any(named: 'key')),
     ).thenAnswer((_) async {});
+  });
+
+  test('generated messaging client handles an empty 404 response', () async {
+    adapter
+      ..statusCode = 404
+      ..body = '';
+    final client = Dio(BaseOptions(baseUrl: 'https://test.example.com'))
+      ..httpClientAdapter = adapter;
+    addSharedApiInterceptors(client);
+    final messages = api.MessagesApi(
+      api.ApiConfig(
+        client: DioApiClient(
+          baseUrl: Uri.parse('https://test.example.com'),
+          inner: client,
+        ),
+      ),
+    );
+
+    final result = await messages.messagesConversations();
+
+    check(result).isA<api.ApiError<dynamic, dynamic>>();
+    check(
+      adapter.request!.path,
+    ).endsWith('/api/mobile/protected/messages/conversations');
   });
 
   test(

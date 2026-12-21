@@ -10,11 +10,15 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/controllers/user_profile_controller.dart';
 import 'package:totem_app/widgets/offline_indicator.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/logger.dart';
@@ -32,9 +36,10 @@ import '../features/home/screens/home_screen.dart';
 import '../features/home/widgets/join_ongoing_session_card.dart';
 import '../features/messages/screens/messages_screen.dart';
 import '../features/messages/screens/new_message_screen.dart';
-import '../features/messages/screens/compose_to_participants_screen.dart';
+
 import '../features/messages/screens/session_participants_screen.dart';
 import '../features/messages/screens/thread_screen.dart';
+import '../features/messages/shared_conversation_poller.dart';
 import '../features/profile/screens/profile_details_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
 import '../features/spaces/screens/session_deep_link_screen.dart';
@@ -54,17 +59,18 @@ class BottomNavScaffold extends ConsumerWidget {
 
   static const double bottomNavHeight = 80;
 
-  static List<HomeRoutes> get _visibleRoutes => HomeRoutes.values
-      .where(
-        (r) =>
-            AppConfig.instance.environment != Environment.production ||
-            r != HomeRoutes.messages,
-      )
-      .toList();
+  static List<HomeRoutes> get _visibleRoutes => HomeRoutes.values;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final auth = ref.watch(authControllerProvider);
+    final accountSlug = auth.status == AuthStatus.authenticated
+        ? auth.user?.slug.value
+        : null;
+    final unreadCount = accountSlug == null
+        ? 0
+        : ref.watch(inboxUnreadProvider(accountSlug));
     final visibleRoutes = _visibleRoutes;
     final currentRoute = visibleRoutes.firstWhere(
       (route) => currentPath.startsWith(route.path),
@@ -138,16 +144,22 @@ class BottomNavScaffold extends ConsumerWidget {
                       ),
                       label: 'Blog',
                     ),
-                    if (AppConfig.instance.environment !=
-                        Environment.production)
-                      const NavigationDestination(
-                        icon: TotemIcon(TotemIcons.messages),
-                        selectedIcon: TotemIcon(
+                    NavigationDestination(
+                      icon: Badge(
+                        isLabelVisible: unreadCount > 0,
+                        label: Text('$unreadCount'),
+                        child: TotemIcon(TotemIcons.messages),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: unreadCount > 0,
+                        label: Text('$unreadCount'),
+                        child: TotemIcon(
                           TotemIcons.messagesFilled,
                           fillColor: false,
                         ),
-                        label: 'Messages',
                       ),
+                      label: 'Messages',
+                    ),
                     const NavigationDestination(
                       icon: TotemIcon(TotemIcons.profile),
                       selectedIcon: TotemIcon(
@@ -200,12 +212,16 @@ String _loginWithNext(String? next) {
 
 class AppTotemRouter extends TotemRouter {
   final _navigatorKey = GlobalKey<NavigatorState>();
+  final _shellHeroController = MaterialApp.createMaterialHeroController();
   GoRouter? _router;
   String? _deferredNotificationLocation;
   Future<bool> Function()? _activeSessionNotificationHandler;
+  VoidCallback? _activeSessionChatHandler;
+  String? _activeSessionChatSlug;
   String? _activeSessionNotificationSlug;
   bool _sessionNotificationRequiresConfirmation = false;
   bool _sessionNotificationConfirmationPending = false;
+  bool _deferredMessageNotification = false;
   int _sessionNotificationGeneration = 0;
   int _routeGeneration = 0;
   Uri? _observedRouteUri;
@@ -306,9 +322,13 @@ class AppTotemRouter extends TotemRouter {
     _deferredNotificationLocation = null;
     _sessionNotificationRequiresConfirmation = false;
     _sessionNotificationConfirmationPending = false;
+    _deferredMessageNotification = false;
     _sessionNotificationGeneration++;
+    _activeSessionChatHandler = null;
+    _activeSessionChatSlug = null;
     _observedRouteUri = null;
     _observedRoutePageKeys = const [];
+    _shellHeroController.dispose();
   }
 
   @override
@@ -330,6 +350,31 @@ class AppTotemRouter extends TotemRouter {
   }
 
   @override
+  void setActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
+  ) {
+    _activeSessionChatSlug = sessionSlug;
+    _activeSessionChatHandler = handler;
+    if (_deferredMessageNotification && _hasActiveSessionPanels) {
+      _deferredMessageNotification = false;
+      handler();
+    }
+  }
+
+  @override
+  void clearActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
+  ) {
+    if (_activeSessionChatSlug == sessionSlug &&
+        _activeSessionChatHandler == handler) {
+      _activeSessionChatHandler = null;
+      _activeSessionChatSlug = null;
+    }
+  }
+
+  @override
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
     Future<bool> Function() handler,
@@ -343,6 +388,7 @@ class AppTotemRouter extends TotemRouter {
         _sessionNotificationRequiresConfirmation = false;
         _sessionNotificationGeneration++;
       }
+      _onRouteChanged();
     }
   }
 
@@ -376,6 +422,26 @@ class AppTotemRouter extends TotemRouter {
     }
 
     _goToNotificationLocation(router, location);
+  }
+
+  void handleMessageNotification() {
+    final chatHandler = _activeSessionChatHandler;
+    if (_hasActiveSessionPanels &&
+        _activeSessionChatSlug == _activeSessionNotificationSlug &&
+        chatHandler != null) {
+      chatHandler();
+      return;
+    }
+    final router = _router;
+    if (router == null || router.routerDelegate.currentConfiguration.isEmpty) {
+      _deferredMessageNotification = true;
+      return;
+    }
+    if (_hasActiveSessionPanels) {
+      _deferredMessageNotification = true;
+      return;
+    }
+    _goToNotificationLocation(router, RouteNames.messages);
   }
 
   bool get _hasActiveSessionPanels =>
@@ -440,6 +506,11 @@ class AppTotemRouter extends TotemRouter {
     }
     _observedRouteUri = router.state.uri;
     _observedRoutePageKeys = pageKeys;
+    if (_deferredMessageNotification && !_hasActiveSessionPanels) {
+      _deferredMessageNotification = false;
+      _goToNotificationLocation(router, RouteNames.messages);
+      return;
+    }
     final location = _deferredNotificationLocation;
     if (location == null) return;
     if (_sessionNotificationRequiresConfirmation ||
@@ -593,10 +664,12 @@ class AppTotemRouter extends TotemRouter {
           parentNavigatorKey: navigatorKey,
           builder: (context, state, child) {
             return HeroControllerScope(
-              controller: MaterialApp.createMaterialHeroController(),
-              child: BottomNavScaffold(
-                currentPath: state.matchedLocation,
-                child: child,
+              controller: _shellHeroController,
+              child: SharedConversationPoller(
+                child: BottomNavScaffold(
+                  currentPath: state.matchedLocation,
+                  child: child,
+                ),
               ),
             );
           },
@@ -653,27 +726,26 @@ class AppTotemRouter extends TotemRouter {
                 ),
               ],
             ),
-            if (AppConfig.instance.environment != Environment.production)
-              StatefulShellBranch(
-                routes: <RouteBase>[
-                  GoRoute(
-                    path: RouteNames.messages,
-                    name: RouteNames.messages,
-                    pageBuilder: (context, state) => CustomTransitionPage(
-                      key: state.pageKey,
-                      child: const SentryDisplayWidget(child: MessagesScreen()),
-                      transitionsBuilder:
-                          (context, animation, secondaryAnimation, child) {
-                            return FadeTransition(
-                              opacity: animation,
-                              child: child,
-                            );
-                          },
-                      transitionDuration: const Duration(milliseconds: 200),
-                    ),
+            StatefulShellBranch(
+              routes: <RouteBase>[
+                GoRoute(
+                  path: RouteNames.messages,
+                  name: RouteNames.messages,
+                  pageBuilder: (context, state) => CustomTransitionPage(
+                    key: state.pageKey,
+                    child: const SentryDisplayWidget(child: MessagesScreen()),
+                    transitionsBuilder:
+                        (context, animation, secondaryAnimation, child) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: child,
+                          );
+                        },
+                    transitionDuration: const Duration(milliseconds: 200),
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
             StatefulShellBranch(
               routes: <RouteBase>[
                 GoRoute(
@@ -737,29 +809,27 @@ class AppTotemRouter extends TotemRouter {
         ),
 
         GoRoute(
-          path: RouteNames.composeToParticipants(':sessionSlug'),
-          name: RouteNames.composeToParticipants(':sessionSlug'),
-          builder: (context, state) {
-            final extra = state.extra;
-            if (extra is! SessionDetailSchema) {
-              return const ErrorScreen();
-            }
-            return ComposeToParticipantsScreen(session: extra);
-          },
-        ),
-
-        GoRoute(
           path: RouteNames.messageThread(':conversationId'),
           name: RouteNames.messageThread(':conversationId'),
           builder: (context, state) {
             final conversationId = state.pathParameters['conversationId'] ?? '';
             final extra = state.extra;
-            if (extra is! Conversation) {
-              return const ErrorScreen();
-            }
-            return ThreadScreen(
+            final conversation = switch (extra) {
+              Conversation value => value,
+              ThreadRouteExtra value => value.conversation,
+              _ => null,
+            };
+            if (conversation == null) return const ErrorScreen();
+            final sessionSlug = extra is ThreadRouteExtra
+                ? extra.sessionSlug
+                : null;
+            return SharedConversationPoller(
               conversationId: conversationId,
-              conversation: extra,
+              child: ThreadScreen(
+                conversationId: conversationId,
+                conversation: conversation,
+                sessionSlug: sessionSlug,
+              ),
             );
           },
         ),
@@ -823,7 +893,22 @@ class AppTotemRouter extends TotemRouter {
           name: RouteNames.session(':slug'),
           builder: (context, state) {
             final slug = state.pathParameters['slug'] ?? '';
-            return SentryDisplayWidget(child: PreJoinScreen(sessionSlug: slug));
+            return SentryDisplayWidget(
+              child: PreJoinScreen(
+                sessionSlug: slug,
+                onMessageKeeper: (recipientSlug) async {
+                  final summary = await ref
+                      .read(messagesRepositoryProvider)
+                      .openConversation(recipientSlug);
+                  if (!context.mounted) return;
+                  final conversation = Conversation.fromApi(summary);
+                  context.push(
+                    RouteNames.messageThread(conversation.id),
+                    extra: ThreadRouteExtra(conversation, slug),
+                  );
+                },
+              ),
+            );
           },
         ),
       ],

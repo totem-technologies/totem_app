@@ -497,6 +497,7 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
       () => FakeAuthController(
         AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             profileAvatarType: ProfileAvatarTypeEnum.im,
             circleCount: 0,
             email: 'test@totem.org',

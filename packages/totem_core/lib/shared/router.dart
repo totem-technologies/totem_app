@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:totem_core/features/messages/models/conversation.dart';
 
 class RouteNames {
   const RouteNames._();
@@ -63,6 +64,13 @@ class RouteNames {
   ];
 }
 
+class ThreadRouteExtra {
+  const ThreadRouteExtra(this.conversation, this.sessionSlug);
+
+  final Conversation conversation;
+  final String sessionSlug;
+}
+
 enum HomeRoutes {
   home(RouteNames.home),
   spaces(RouteNames.spaces),
@@ -118,6 +126,16 @@ abstract class TotemRouter {
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
     Future<bool> Function() handler,
+  ) {}
+
+  void setActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
+  ) {}
+
+  void clearActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
   ) {}
 
   /// Runs [onExit] when the page is being unloaded, such as when the user

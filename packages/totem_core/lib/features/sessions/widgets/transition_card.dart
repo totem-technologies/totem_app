@@ -376,6 +376,7 @@ class JoinTransitionCard extends StatelessWidget {
     this.waiting = false,
     this.waitingMessage,
     this.onLeaveWaiting,
+    this.onMessageKeeper,
     super.key,
   });
 
@@ -389,6 +390,7 @@ class JoinTransitionCard extends StatelessWidget {
   final bool waiting;
   final String? waitingMessage;
   final VoidCallback? onLeaveWaiting;
+  final VoidCallback? onMessageKeeper;
 
   @override
   Widget build(BuildContext context) {
@@ -449,6 +451,12 @@ class JoinTransitionCard extends StatelessWidget {
                       height: SessionButtonStyle.heroHeight,
                     ),
             ),
+            if (onMessageKeeper != null)
+              TextButton.icon(
+                onPressed: onMessageKeeper,
+                icon: const Icon(Icons.message_outlined),
+                label: const Text('Message Keeper'),
+              ),
           ],
         );
       },

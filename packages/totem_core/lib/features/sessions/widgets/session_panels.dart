@@ -194,6 +194,10 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           widget.connectionState == RoomConnectionState.connecting ||
           widget.connectionState == RoomConnectionState.connected);
 
+  void _openSessionChat() {
+    ref.read(sessionPresentationProvider.notifier).openDirectChat();
+  }
+
   void _syncNotificationHandler() {
     final nextSlug = _canHandleSessionNotifications ? widget.sessionSlug : null;
     final previousSlug = _registeredNotificationSessionSlug;
@@ -205,10 +209,20 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       );
     }
     _registeredNotificationSessionSlug = nextSlug;
+    if (previousSlug != null) {
+      TotemRouter.instance.clearActiveSessionChatHandlerForSession(
+        previousSlug,
+        _openSessionChat,
+      );
+    }
     if (nextSlug != null) {
       TotemRouter.instance.setActiveSessionNotificationHandlerForSession(
         nextSlug,
         _handleActiveSessionNotification,
+      );
+      TotemRouter.instance.setActiveSessionChatHandlerForSession(
+        nextSlug,
+        _openSessionChat,
       );
     }
   }
@@ -254,6 +268,10 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       TotemRouter.instance.clearActiveSessionNotificationHandlerForSession(
         registeredSlug,
         _handleActiveSessionNotification,
+      );
+      TotemRouter.instance.clearActiveSessionChatHandlerForSession(
+        registeredSlug,
+        _openSessionChat,
       );
     }
     _registeredNotificationSessionSlug = null;

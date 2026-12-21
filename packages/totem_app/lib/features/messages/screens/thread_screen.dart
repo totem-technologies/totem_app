@@ -1,85 +1,48 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
-import 'package:totem_core/features/messages/providers/thread_provider.dart';
+
 import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/widgets/user_avatar.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
 import '../widgets/day_separator.dart';
-import '../widgets/message_bubble.dart';
-import '../widgets/message_input_bar.dart';
 
-class ThreadScreen extends ConsumerWidget {
+class ThreadScreen extends StatelessWidget {
   const ThreadScreen({
     super.key,
     required this.conversationId,
     required this.conversation,
+    this.sessionSlug,
   });
 
   final String conversationId;
   final Conversation conversation;
+  final String? sessionSlug;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final asyncMessages = ref.watch(threadProvider(conversationId));
-
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.cream,
       body: Column(
         children: [
           _ThreadHeader(conversation: conversation),
           Expanded(
-            child: asyncMessages.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) =>
-                  const Center(child: Text('Could not load messages.')),
-              data: (messages) => _MessageList(messages: messages),
+            child: PrivateThreadContent(
+              conversationId: conversationId,
+              canSend: conversation.canSend,
+              sessionSlug: sessionSlug,
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
+              itemSpacing: 19,
+              footer: const DaySeparator(label: 'Today'),
             ),
-          ),
-          MessageInputBar(
-            onSend: (text) async {
-              await ref
-                  .read(threadProvider(conversationId).notifier)
-                  .send(text);
-              return true;
-            },
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MessageList extends StatelessWidget {
-  const _MessageList({required this.messages});
-
-  final List<Message> messages;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.builder(
-      reverse: true,
-      padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
-      itemCount: messages.length + 1,
-      itemBuilder: (context, index) {
-        if (index == messages.length) {
-          return const DaySeparator(label: 'Today');
-        }
-        final msg = messages[index];
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(bottom: 19),
-          child: MessageBubble(
-            text: msg.text,
-            timestamp: DateFormat.jm().format(msg.sentAt),
-            isOwn: msg.isOwn,
-          ),
-        );
-      },
     );
   }
 }
@@ -113,14 +76,14 @@ class _ThreadHeader extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               UserAvatar.custom(
-                seed: peer.profileAvatarSeed,
+                seed: peer?.profileAvatarSeed,
                 radius: 23,
                 borderWidth: 0,
               ),
               const SizedBox(width: 15),
               Expanded(
                 child: Text(
-                  peer.name.value ?? 'Unknown',
+                  peer?.name ?? 'Unknown',
                   style: const TextStyle(
                     color: AppTheme.textHeading,
                     fontSize: 17,
