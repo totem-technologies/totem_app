@@ -10,6 +10,7 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/shared/widgets/user_feedback.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:url_launcher/link.dart';
 
 import 'delete_account.dart';
@@ -32,142 +33,155 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return Scaffold(
       body: Builder(
         builder: (context) {
-          return ListView(
-            padding: const EdgeInsetsDirectional.only(
-              start: 20,
-              end: 20,
-              top: 20,
-              bottom: 8, // each tile already has a bottom padding of 12
-            ).add(MediaQuery.paddingOf(context)),
-            children: [
-              Card(
-                margin: EdgeInsetsDirectional.zero,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.all(20),
-                  child: Row(
-                    spacing: 10,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 146),
-                        child: Column(
-                          spacing: 10,
-                          children: [
-                            UserAvatar.currentUser(
-                              onTap: () =>
-                                  context.pushNamed(RouteNames.profileDetail),
+          return Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: ViewportResolver.getViewportKind(context).isSmall
+                    ? double.infinity
+                    : 720,
+              ),
+              child: ListView(
+                padding: const EdgeInsetsDirectional.only(
+                  start: 20,
+                  end: 20,
+                  top: 20,
+                  bottom: 8, // each tile already has a bottom padding of 12
+                ).add(MediaQuery.paddingOf(context)),
+                children: [
+                  Card(
+                    margin: EdgeInsetsDirectional.zero,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.all(20),
+                      child: Row(
+                        spacing: 10,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(minWidth: 146),
+                            child: Column(
+                              spacing: 10,
+                              children: [
+                                UserAvatar.currentUser(
+                                  onTap: () => context.pushNamed(
+                                    RouteNames.profileDetail,
+                                  ),
+                                ),
+                                GestureDetector(
+                                  onTap: () => context.pushNamed(
+                                    RouteNames.profileDetail,
+                                  ),
+                                  child: AutoSizeText(
+                                    user.name.value ?? 'You',
+                                    style: theme.textTheme.headlineMedium,
+                                    maxLines: 1,
+                                  ),
+                                ),
+                              ],
                             ),
-                            GestureDetector(
-                              onTap: () =>
-                                  context.pushNamed(RouteNames.profileDetail),
-                              child: AutoSizeText(
-                                user.name.value ?? 'You',
-                                style: theme.textTheme.headlineMedium,
-                                maxLines: 1,
-                              ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${user.circleCount}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const Text('Sessions joined'),
+                                const SizedBox(height: 20),
+                                Text(
+                                  DateFormat(
+                                    'MMM, yyyy',
+                                  ).format(user.dateCreated),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const Text('Member Since'),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              '${user.circleCount}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const Text('Sessions joined'),
-                            const SizedBox(height: 20),
-                            Text(
-                              DateFormat('MMM, yyyy').format(user.dateCreated),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const Text('Member Since'),
-                          ],
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Account',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.profile),
+                    title: 'Profile',
+                    onTap: () => context.pushNamed(RouteNames.profileDetail),
+                  ),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.subscribedSpaces),
+                    title: 'Subscribed Spaces',
+                    onTap: () => context.pushNamed(RouteNames.subscribedSpaces),
+                  ),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.history),
+                    title: 'Session history',
+                    onTap: () => context.pushNamed(RouteNames.sessionHistory),
+                  ),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.logout),
+                    title: 'Sign out',
+                    onTap: () => showLogoutDialog(context),
+                  ),
+                  Text(
+                    'Help',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.feedback),
+                    title: 'Feedback',
+                    onTap: () => showUserFeedbackPopup(context),
+                  ),
+                  Link(
+                    target: LinkTarget.blank,
+                    uri: AppConfig.instance.privacyPolicyUrl,
+                    builder: (context, launch) => ProfileTile(
+                      icon: const TotemIcon(TotemIcons.lock),
+                      title: 'Privacy Policy',
+                      onTap: () => launch?.call(),
+                    ),
+                  ),
+                  Link(
+                    target: LinkTarget.blank,
+                    uri: AppConfig.instance.termsOfServiceUrl,
+                    builder: (context, launch) => ProfileTile(
+                      icon: const TotemIcon(TotemIcons.safe),
+                      title: 'Terms',
+                      onTap: () => launch?.call(),
+                    ),
+                  ),
+                  Link(
+                    target: LinkTarget.blank,
+                    uri: AppConfig.instance.communityGuidelinesUrl,
+                    builder: (context, launch) => ProfileTile(
+                      icon: const TotemIcon(TotemIcons.community),
+                      title: 'Community Guidelines',
+                      onTap: () => launch?.call(),
+                    ),
+                  ),
+                  ProfileTile(
+                    icon: const TotemIcon(TotemIcons.closeRounded),
+                    title: 'Delete account',
+                    onTap: () => showDeleteAccountDialog(context),
+                  ),
+                ],
               ),
-              const SizedBox(height: 20),
-              Text(
-                'Account',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.profile),
-                title: 'Profile',
-                onTap: () => context.pushNamed(RouteNames.profileDetail),
-              ),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.subscribedSpaces),
-                title: 'Subscribed Spaces',
-                onTap: () => context.pushNamed(RouteNames.subscribedSpaces),
-              ),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.history),
-                title: 'Session history',
-                onTap: () => context.pushNamed(RouteNames.sessionHistory),
-              ),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.logout),
-                title: 'Sign out',
-                onTap: () => showLogoutDialog(context),
-              ),
-              Text(
-                'Help',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 12),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.feedback),
-                title: 'Feedback',
-                onTap: () => showUserFeedbackPopup(context),
-              ),
-              Link(
-                target: LinkTarget.blank,
-                uri: AppConfig.instance.privacyPolicyUrl,
-                builder: (context, launch) => ProfileTile(
-                  icon: const TotemIcon(TotemIcons.lock),
-                  title: 'Privacy Policy',
-                  onTap: () => launch?.call(),
-                ),
-              ),
-              Link(
-                target: LinkTarget.blank,
-                uri: AppConfig.instance.termsOfServiceUrl,
-                builder: (context, launch) => ProfileTile(
-                  icon: const TotemIcon(TotemIcons.safe),
-                  title: 'Terms',
-                  onTap: () => launch?.call(),
-                ),
-              ),
-              Link(
-                target: LinkTarget.blank,
-                uri: AppConfig.instance.communityGuidelinesUrl,
-                builder: (context, launch) => ProfileTile(
-                  icon: const TotemIcon(TotemIcons.community),
-                  title: 'Community Guidelines',
-                  onTap: () => launch?.call(),
-                ),
-              ),
-              ProfileTile(
-                icon: const TotemIcon(TotemIcons.closeRounded),
-                title: 'Delete account',
-                onTap: () => showDeleteAccountDialog(context),
-              ),
-            ],
+            ),
           );
         },
       ),

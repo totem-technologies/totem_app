@@ -158,18 +158,32 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        SessionMetadataItem(
-          icon: TotemIcons.calendar,
-          text: formattedDate,
-          textStyle: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.slate,
+        Flexible(
+          child: SessionMetadataItem(
+            icon: TotemIcons.calendar,
+            text: formattedDate,
+            textStyle: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.slate,
+            ),
+            ellipsize: true,
           ),
         ),
 
-        SessionTimeMetadata(time: formattedTime, period: formattedTimePeriod),
-        SessionSeatsMetadata(seatsLeft: widget.data.seatsLeft),
+        Flexible(
+          child: SessionTimeMetadata(
+            time: formattedTime,
+            period: formattedTimePeriod,
+            ellipsize: true,
+          ),
+        ),
+        Flexible(
+          child: SessionSeatsMetadata(
+            seatsLeft: widget.data.seatsLeft,
+            ellipsize: true,
+          ),
+        ),
       ],
     );
   }

@@ -9,6 +9,7 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/session_metadata.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// A card widget displaying the user's next session with vertical layout.
 class NextSessionCard extends StatelessWidget {
@@ -19,6 +20,13 @@ class NextSessionCard extends StatelessWidget {
 
   static const double _borderRadius = 20;
   static const double _imageAspectRatio = 16 / 9;
+
+  /// Tablet cards keep the image at a fixed height instead of 16:9 of the
+  /// full width, so the card and the sessions below it fit on screen.
+  static const double _tabletImageHeight = 280;
+  static const double _tabletLandscapeHeight = 280;
+  static const int _tabletLandscapeImageFlex = 45;
+  static const int _tabletLandscapeDetailsFlex = 55;
 
   @override
   Widget build(BuildContext context) {
@@ -33,6 +41,81 @@ class NextSessionCard extends StatelessWidget {
       if (session.attending) 'Attending' else '${session.seatsLeft} seats left',
       'with ${session.space.author.name.value ?? ''}',
     ].join(', ');
+
+    final viewportKind = ViewportResolver.getViewportKind(context);
+    final isTablet = !viewportKind.isSmall;
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+
+    final details = Padding(
+      padding: const EdgeInsetsDirectional.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildMetadataRow(
+            formattedDate: formattedDate,
+            formattedTime: formattedTime,
+            formattedTimePeriod: formattedTimePeriod,
+          ),
+          const SizedBox(height: 12),
+          _buildSpaceTitle(),
+          const SizedBox(height: 4),
+          _buildSessionTitle(),
+          const SizedBox(height: 12),
+          _buildAuthorRow(),
+        ],
+      ),
+    );
+
+    final Widget content;
+    if (isTablet && isLandscape) {
+      // Wide tablets: image beside the details.
+      content = SizedBox(
+        height: _tabletLandscapeHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: _tabletLandscapeImageFlex,
+              child: TotemImage(imageUrl: session.space.imageLink),
+            ),
+            Expanded(
+              flex: _tabletLandscapeDetailsFlex,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: details,
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (isTablet) {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: _tabletImageHeight,
+            width: double.infinity,
+            child: TotemImage(imageUrl: session.space.imageLink),
+          ),
+          details,
+        ],
+      );
+    } else {
+      content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AspectRatio(
+            aspectRatio: _imageAspectRatio,
+            child: TotemImage(imageUrl: session.space.imageLink),
+          ),
+          details,
+        ],
+      );
+    }
 
     return Semantics(
       button: true,
@@ -49,35 +132,7 @@ class NextSessionCard extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap ?? () => _navigateToSession(context),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AspectRatio(
-                  aspectRatio: _imageAspectRatio,
-                  child: TotemImage(imageUrl: session.space.imageLink),
-                ),
-                Padding(
-                  padding: const EdgeInsetsDirectional.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildMetadataRow(
-                        formattedDate: formattedDate,
-                        formattedTime: formattedTime,
-                        formattedTimePeriod: formattedTimePeriod,
-                      ),
-                      const SizedBox(height: 12),
-                      _buildSpaceTitle(),
-                      const SizedBox(height: 4),
-                      _buildSessionTitle(),
-                      const SizedBox(height: 12),
-                      _buildAuthorRow(),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+            child: content,
           ),
         ),
       ),
@@ -104,45 +159,63 @@ class NextSessionCard extends StatelessWidget {
 
     return Row(
       children: [
-        SessionMetadataItem(
-          icon: TotemIcons.calendar,
-          text: formattedDate,
-          iconSize: iconSize,
-          spacing: spacing,
-          textStyle: textStyle,
+        Flexible(
+          child: SessionMetadataItem(
+            icon: TotemIcons.calendar,
+            text: formattedDate,
+            iconSize: iconSize,
+            spacing: spacing,
+            textStyle: textStyle,
+            ellipsize: true,
+          ),
         ),
         const SizedBox(width: 24),
-        SessionTimeMetadata(
-          time: formattedTime,
-          period: formattedTimePeriod,
-          iconSize: iconSize,
-          iconSpacing: spacing,
-          periodSpacing: spacing,
-          timeStyle: textStyle,
-          periodStyle: periodStyle,
+        Flexible(
+          child: SessionTimeMetadata(
+            time: formattedTime,
+            period: formattedTimePeriod,
+            iconSize: iconSize,
+            iconSpacing: spacing,
+            periodSpacing: spacing,
+            timeStyle: textStyle,
+            periodStyle: periodStyle,
+            ellipsize: true,
+          ),
         ),
         const SizedBox(width: 24),
         if (session.attending)
-          const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TotemIcon(
-                TotemIcons.checkmark,
-                size: iconSize,
-                color: AppTheme.gray,
-              ),
-              SizedBox(width: spacing),
-              Text('Attending', style: textStyle),
-            ],
+          const Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TotemIcon(
+                  TotemIcons.checkmark,
+                  size: iconSize,
+                  color: AppTheme.gray,
+                ),
+                SizedBox(width: spacing),
+                Flexible(
+                  child: Text(
+                    'Attending',
+                    style: textStyle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           )
         else
-          SessionSeatsMetadata(
-            seatsLeft: session.seatsLeft,
-            iconSize: iconSize,
-            iconSpacing: spacing,
-            labelSpacing: spacing,
-            countStyle: textStyle,
-            labelStyle: periodStyle,
+          Flexible(
+            child: SessionSeatsMetadata(
+              seatsLeft: session.seatsLeft,
+              iconSize: iconSize,
+              iconSpacing: spacing,
+              labelSpacing: spacing,
+              countStyle: textStyle,
+              labelStyle: periodStyle,
+              ellipsize: true,
+            ),
           ),
       ],
     );

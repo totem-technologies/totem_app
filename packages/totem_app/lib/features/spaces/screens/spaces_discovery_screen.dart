@@ -8,6 +8,7 @@ import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/empty_indicator.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../widgets/filter.dart';
 import '../widgets/session_card.dart';
@@ -126,6 +127,18 @@ List<SessionDateGroup> _groupSessions(List<UpcomingSessionData> sessions) {
 
 /// Threshold in pixels of scroll before the header collapses.
 const _collapseScrollThreshold = 30.0;
+
+/// Tablet grid: cards up to this width, so portrait tablets show 2 columns
+/// and landscape tablets (1024px and wider) show 3.
+const _tabletMaxCardWidth = 400.0;
+
+/// Tablet card height: 160px image, 12px padding above and below the text,
+/// metadata, space title, a two-line session title, the keeper row and the
+/// gaps between them.
+const _tabletCardHeight = 306.0;
+
+const _tabletPortraitPadding = 24.0;
+const _tabletLandscapePadding = 32.0;
 
 class SpacesDiscoveryScreen extends ConsumerStatefulWidget {
   const SpacesDiscoveryScreen({super.key});
@@ -317,22 +330,28 @@ class _SpacesDiscoveryScreenState extends ConsumerState<SpacesDiscoveryScreen> {
     List<SessionDateGroup> groupedSessions,
     DateTime today,
   ) {
-    final isLargeScreen = MediaQuery.widthOf(context) > 600;
+    final isTablet = !ViewportResolver.getViewportKind(context).isSmall;
 
-    if (isLargeScreen) {
-      // On large screens, intentionally skip date grouping in favour of a
-      // compact 2-column grid. The sticky date column would consume too much
-      // horizontal space at wide widths.
+    if (isTablet) {
+      // On tablets, intentionally skip date grouping in favour of a grid.
+      // The sticky date column would consume too much horizontal space at
+      // wide widths. Columns follow the available width, and each card gets
+      // a fixed height that fits its image and text, so cards neither
+      // overflow nor leave empty space.
       final allSessions = groupedSessions.expand((g) => g.sessions).toList();
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
       return GridView.builder(
-        padding: const EdgeInsetsDirectional.symmetric(
-          horizontal: 100,
+        padding: EdgeInsetsDirectional.symmetric(
+          horizontal: isLandscape
+              ? _tabletLandscapePadding
+              : _tabletPortraitPadding,
         ).copyWith(bottom: 20),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: _tabletMaxCardWidth,
           mainAxisSpacing: 16,
           crossAxisSpacing: 16,
-          childAspectRatio: 16 / 14,
+          mainAxisExtent: _tabletCardHeight,
         ),
         itemCount: allSessions.length,
         itemBuilder: (_, index) => SessionCard(data: allSessions[index]),

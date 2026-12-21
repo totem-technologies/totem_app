@@ -42,6 +42,34 @@ abstract final class TotemViewports {
     platform: TargetPlatform.iOS,
   );
 
+  /// Portrait tablets for the TOT-1586 tablet review. The shared Tablet
+  /// viewport above is a short 768 × 760 Figma window, not a real portrait
+  /// tablet.
+  static const tabletPortrait = ViewportData(
+    name: 'Tablet Portrait (768×1024)',
+    width: 768,
+    height: 1024,
+    pixelRatio: 2,
+    platform: TargetPlatform.iOS,
+  );
+
+  static const largeTabletPortrait = ViewportData(
+    name: 'Large Tablet Portrait (800×1280)',
+    width: 800,
+    height: 1280,
+    pixelRatio: 2,
+    platform: TargetPlatform.android,
+  );
+
+  /// 2560 × 1600 tablet screenshots at 2× density.
+  static const largeTabletLandscape = ViewportData(
+    name: 'Large Tablet Landscape (1280×800)',
+    width: 1280,
+    height: 800,
+    pixelRatio: 2,
+    platform: TargetPlatform.android,
+  );
+
   static const desktop = ViewportData(
     name: 'Desktop',
     width: 1280,

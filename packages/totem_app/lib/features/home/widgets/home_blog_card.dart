@@ -8,6 +8,7 @@ import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../../blog/widgets/badge.dart';
 
@@ -19,6 +20,8 @@ class HomeBlogCard extends StatelessWidget {
   final BlogPostListSchema data;
 
   static const _borderRadius = 16.0;
+  static const _tabletCardHeight = 220.0;
+  static const _tabletImageWidth = 300.0;
 
   @override
   Widget build(BuildContext context) {
@@ -46,16 +49,12 @@ class HomeBlogCard extends StatelessWidget {
           child: InkWell(
             onTap: () => context.push(RouteNames.blogPost(slug)),
             borderRadius: BorderRadius.circular(_borderRadius),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _BlogImage(
-                  imageUrl: data.headerImageUrl.value,
-                  readTime: data.readTimeOrDefault,
-                  height: 200,
-                ),
-                Padding(
+            child: Builder(
+              builder: (context) {
+                final isTablet = !ViewportResolver.getViewportKind(
+                  context,
+                ).isSmall;
+                final details = Padding(
                   padding: const EdgeInsetsDirectional.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -106,8 +105,48 @@ class HomeBlogCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                ),
-              ],
+                );
+
+                if (isTablet) {
+                  // Tablets: image beside the text, so the image does not
+                  // stretch across the full tablet width.
+                  return SizedBox(
+                    height: _tabletCardHeight,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: _tabletImageWidth,
+                          child: _BlogImage(
+                            imageUrl: data.headerImageUrl.value,
+                            readTime: data.readTimeOrDefault,
+                            height: _tabletCardHeight,
+                          ),
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: details,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _BlogImage(
+                      imageUrl: data.headerImageUrl.value,
+                      readTime: data.readTimeOrDefault,
+                      height: 200,
+                    ),
+                    details,
+                  ],
+                );
+              },
             ),
           ),
         ),

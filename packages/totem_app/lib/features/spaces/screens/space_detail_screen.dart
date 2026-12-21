@@ -24,6 +24,7 @@ import 'package:totem_core/shared/network.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/routing.dart';
 import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/circle_icon_button.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
@@ -142,7 +143,7 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                         space.title;
                     return [
                       SliverAppBar(
-                        expandedHeight: 262,
+                        expandedHeight: _heroHeight(context),
                         pinned: true,
                         automaticallyImplyLeading: false,
                         backgroundColor: theme.scaffoldBackgroundColor,
@@ -232,276 +233,305 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                     child: SafeArea(
                       top: false,
                       bottom: false,
-                      child: ListView(
-                        padding: EdgeInsetsDirectional.only(
-                          bottom: MediaQuery.paddingOf(context).bottom + 24,
-                        ),
-                        children: [
-                          const SizedBox(height: 10),
-
-                          // ── Title section ──────────────────────────────
-                          Padding(
-                            padding: const EdgeInsetsDirectional.symmetric(
-                              horizontal: 20,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth:
+                                ViewportResolver.getViewportKind(
+                                  context,
+                                ).isSmall
+                                ? double.infinity
+                                : 800,
+                          ),
+                          child: ListView(
+                            padding: EdgeInsetsDirectional.only(
+                              bottom: MediaQuery.paddingOf(context).bottom + 24,
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 10,
-                              children: [
-                                // Space title — shown as a label only when
-                                // a session title will appear below it
-                                if (sessionAsync != null &&
-                                    space.title.trim().isNotEmpty)
-                                  Text(
-                                    space.title,
-                                    style: theme.textTheme.bodyLarge?.copyWith(
-                                      color: AppTheme.slate.withValues(
-                                        alpha: 0.7,
-                                      ),
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                            children: [
+                              const SizedBox(height: 10),
 
-                                // Session title (or space title when no session)
-                                Text(
-                                  sessionAsync?.maybeWhen(
-                                        data: (session) => session.title,
-                                        orElse: () => null,
-                                      ) ??
-                                      space.title,
-                                  style: theme.textTheme.headlineSmall
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 21,
-                                        color: AppTheme.slate,
-                                      ),
+                              // ── Title section ──────────────────────────────
+                              Padding(
+                                padding: const EdgeInsetsDirectional.symmetric(
+                                  horizontal: 20,
                                 ),
-
-                                // "with [Author]" row
-                                Row(
-                                  spacing: 4,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 10,
                                   children: [
-                                    UserAvatar.fromUserSchema(
-                                      space.author,
-                                      radius: 19,
-                                      onTap: space.author.slug.value != null
-                                          ? () => context.push(
-                                              RouteNames.keeperProfile(
-                                                space.author.slug.value!,
+                                    // Space title — shown as a label only when
+                                    // a session title will appear below it
+                                    if (sessionAsync != null &&
+                                        space.title.trim().isNotEmpty)
+                                      Text(
+                                        space.title,
+                                        style: theme.textTheme.bodyLarge
+                                            ?.copyWith(
+                                              color: AppTheme.slate.withValues(
+                                                alpha: 0.7,
                                               ),
-                                            )
-                                          : null,
-                                    ),
+                                            ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+
+                                    // Session title (or space title when no session)
                                     Text(
-                                      'with ',
-                                      style: theme.textTheme.bodyLarge,
-                                    ),
-                                    Text(
-                                      space.author.name.value ?? '',
-                                      style: theme.textTheme.bodyLarge
+                                      sessionAsync?.maybeWhen(
+                                            data: (session) => session.title,
+                                            orElse: () => null,
+                                          ) ??
+                                          space.title,
+                                      style: theme.textTheme.headlineSmall
                                           ?.copyWith(
                                             fontWeight: FontWeight.w600,
-                                            fontSize: 18,
+                                            fontSize: 21,
+                                            color: AppTheme.slate,
                                           ),
+                                    ),
+
+                                    // "with [Author]" row
+                                    Row(
+                                      spacing: 4,
+                                      children: [
+                                        UserAvatar.fromUserSchema(
+                                          space.author,
+                                          radius: 19,
+                                          onTap: space.author.slug.value != null
+                                              ? () => context.push(
+                                                  RouteNames.keeperProfile(
+                                                    space.author.slug.value!,
+                                                  ),
+                                                )
+                                              : null,
+                                        ),
+                                        Text(
+                                          'with ',
+                                          style: theme.textTheme.bodyLarge,
+                                        ),
+                                        Text(
+                                          space.author.name.value ?? '',
+                                          style: theme.textTheme.bodyLarge
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 18,
+                                              ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
-                              ],
-                            ),
-                          ),
+                              ),
 
-                          const SizedBox(height: 16),
+                              const SizedBox(height: 16),
 
-                          // ── Session info card ──────────────────────────
-                          Padding(
-                            padding: const EdgeInsetsDirectional.symmetric(
-                              horizontal: 20,
-                            ),
-                            child: _SessionInfoCard(
-                              space: space,
-                              sessionAsync: sessionAsync,
-                              sessionSlug: effectiveSessionSlug,
-                              continueToPrejoin:
-                                  widget.continueToPrejoin &&
-                                  widget.sessionSlug == effectiveSessionSlug,
-                            ),
-                          ),
+                              // ── Session info card ──────────────────────────
+                              Padding(
+                                padding: const EdgeInsetsDirectional.symmetric(
+                                  horizontal: 20,
+                                ),
+                                child: _SessionInfoCard(
+                                  space: space,
+                                  sessionAsync: sessionAsync,
+                                  sessionSlug: effectiveSessionSlug,
+                                  continueToPrejoin:
+                                      widget.continueToPrejoin &&
+                                      widget.sessionSlug ==
+                                          effectiveSessionSlug,
+                                ),
+                              ),
 
-                          if (currentUserSlug != null &&
-                              space.author.slug.value == currentUserSlug)
-                            if (sessionAsync?.value
-                                case final SessionDetailSchema event)
-                              if (!event.started && !event.ended) ...[
-                                const SizedBox(height: 16),
+                              if (currentUserSlug != null &&
+                                  space.author.slug.value == currentUserSlug)
+                                if (sessionAsync?.value
+                                    case final SessionDetailSchema event)
+                                  if (!event.started && !event.ended) ...[
+                                    const SizedBox(height: 16),
+                                    Padding(
+                                      padding:
+                                          const EdgeInsetsDirectional.symmetric(
+                                            horizontal: 20,
+                                          ),
+                                      child: Align(
+                                        alignment:
+                                            AlignmentDirectional.centerStart,
+                                        child: OutlinedButton.icon(
+                                          onPressed: () =>
+                                              showSessionPromptsModal(
+                                                context,
+                                                sessionSlug: event.slug,
+                                              ),
+                                          icon: const Icon(
+                                            Icons.format_list_numbered,
+                                          ),
+                                          label: const Text(
+                                            'Discussion Prompts',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+
+                              // ── Message Participants (keeper only) ─────────
+                              // Staging-only until the messaging backend ships.
+                              if (AppConfig.instance.environment ==
+                                      Environment.staging &&
+                                  currentUserSlug != null &&
+                                  space.author.slug.value == currentUserSlug)
+                                if (sessionAsync?.value
+                                    case final SessionDetailSchema event) ...[
+                                  const SizedBox(height: 24),
+                                  Padding(
+                                    padding:
+                                        const EdgeInsetsDirectional.symmetric(
+                                          horizontal: 20,
+                                        ),
+                                    child: KeeperMessageParticipantsCard(
+                                      session: event,
+                                    ),
+                                  ),
+                                ],
+
+                              const SizedBox(height: 24),
+
+                              // ── About this Session ─────────────────────────
+                              if (sessionAsync != null)
                                 Padding(
                                   padding:
                                       const EdgeInsetsDirectional.symmetric(
                                         horizontal: 20,
                                       ),
-                                  child: Align(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    child: OutlinedButton.icon(
-                                      onPressed: () => showSessionPromptsModal(
-                                        context,
-                                        sessionSlug: event.slug,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    spacing: 16,
+                                    children: [
+                                      Text(
+                                        'About this session',
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.black.withValues(
+                                                alpha: 0.7,
+                                              ),
+                                              fontSize: 14,
+                                            ),
                                       ),
-                                      icon: const Icon(
-                                        Icons.format_list_numbered,
+                                      sessionAsync.when(
+                                        data: (session) => Html(
+                                          data: session.content,
+                                          shrinkWrap: true,
+                                          style: {
+                                            ...AppTheme.compactHtmlStyle,
+                                            'body': Style(margin: Margins.zero),
+                                          },
+                                          extensions: [
+                                            TotemImageHtmlExtension(),
+                                          ],
+                                          onLinkTap: (url, _, _) =>
+                                              RoutingUtils.handleLinkTap(
+                                                context,
+                                                url,
+                                              ),
+                                          onAnchorTap: (url, _, _) =>
+                                              RoutingUtils.handleLinkTap(
+                                                context,
+                                                url,
+                                              ),
+                                        ),
+                                        loading: () =>
+                                            const SizedBox(height: 80),
+                                        error: (_, _) =>
+                                            const SizedBox.shrink(),
                                       ),
-                                      label: const Text('Discussion Prompts'),
-                                    ),
+                                    ],
                                   ),
                                 ),
-                              ],
 
-                          // ── Message Participants (keeper only) ─────────
-                          // Staging-only until the messaging backend ships.
-                          if (AppConfig.instance.environment ==
-                                  Environment.staging &&
-                              currentUserSlug != null &&
-                              space.author.slug.value == currentUserSlug)
-                            if (sessionAsync?.value
-                                case final SessionDetailSchema event) ...[
                               const SizedBox(height: 24),
+
+                              // ── Upcoming Similar Sessions ──────────────────
+                              _UpcomingSessionsSection(
+                                space: space,
+                                currentSessionSlug: effectiveSessionSlug,
+                                onRefresh: () {
+                                  if (!mounted) return;
+                                  ref.invalidate(spacesSummaryProvider);
+                                  ref.invalidate(spaceProvider(widget.slug));
+                                  if (effectiveSessionSlug != null) {
+                                    ref.invalidate(
+                                      sessionProvider(effectiveSessionSlug),
+                                    );
+                                  }
+                                },
+                              ),
+
+                              const SizedBox(height: 24),
+
+                              // ── Meet The Keeper ────────────────────────────
                               Padding(
                                 padding: const EdgeInsetsDirectional.symmetric(
                                   horizontal: 20,
                                 ),
-                                child: KeeperMessageParticipantsCard(
-                                  session: event,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 16,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Meet The Keeper',
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 16,
+                                                  color: Colors.black,
+                                                ),
+                                          ),
+                                        ),
+                                        if (space.author.slug.value != null)
+                                          GestureDetector(
+                                            onTap: () => context.push(
+                                              RouteNames.keeperProfile(
+                                                space.author.slug.value!,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              spacing: 2,
+                                              children: [
+                                                Text(
+                                                  'View Profile',
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodySmall
+                                                      ?.copyWith(
+                                                        color: AppTheme.slate
+                                                            .withValues(
+                                                              alpha: 0.7,
+                                                            ),
+                                                      ),
+                                                ),
+                                                const TotemIcon(
+                                                  TotemIcons.arrowForward,
+                                                  size: 12,
+                                                  color: AppTheme.gray,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    MeetKeeperCard(
+                                      user: space.author,
+                                      margin: EdgeInsetsDirectional.zero,
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
-
-                          const SizedBox(height: 24),
-
-                          // ── About this Session ─────────────────────────
-                          if (sessionAsync != null)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.symmetric(
-                                horizontal: 20,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                spacing: 16,
-                                children: [
-                                  Text(
-                                    'About this session',
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.black.withValues(
-                                            alpha: 0.7,
-                                          ),
-                                          fontSize: 14,
-                                        ),
-                                  ),
-                                  sessionAsync.when(
-                                    data: (session) => Html(
-                                      data: session.content,
-                                      shrinkWrap: true,
-                                      style: {
-                                        ...AppTheme.compactHtmlStyle,
-                                        'body': Style(margin: Margins.zero),
-                                      },
-                                      extensions: [TotemImageHtmlExtension()],
-                                      onLinkTap: (url, _, _) =>
-                                          RoutingUtils.handleLinkTap(
-                                            context,
-                                            url,
-                                          ),
-                                      onAnchorTap: (url, _, _) =>
-                                          RoutingUtils.handleLinkTap(
-                                            context,
-                                            url,
-                                          ),
-                                    ),
-                                    loading: () => const SizedBox(height: 80),
-                                    error: (_, _) => const SizedBox.shrink(),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                          const SizedBox(height: 24),
-
-                          // ── Upcoming Similar Sessions ──────────────────
-                          _UpcomingSessionsSection(
-                            space: space,
-                            currentSessionSlug: effectiveSessionSlug,
-                            onRefresh: () {
-                              if (!mounted) return;
-                              ref.invalidate(spacesSummaryProvider);
-                              ref.invalidate(spaceProvider(widget.slug));
-                              if (effectiveSessionSlug != null) {
-                                ref.invalidate(
-                                  sessionProvider(effectiveSessionSlug),
-                                );
-                              }
-                            },
                           ),
-
-                          const SizedBox(height: 24),
-
-                          // ── Meet The Keeper ────────────────────────────
-                          Padding(
-                            padding: const EdgeInsetsDirectional.symmetric(
-                              horizontal: 20,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 16,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Meet The Keeper',
-                                        style: theme.textTheme.titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 16,
-                                              color: Colors.black,
-                                            ),
-                                      ),
-                                    ),
-                                    if (space.author.slug.value != null)
-                                      GestureDetector(
-                                        onTap: () => context.push(
-                                          RouteNames.keeperProfile(
-                                            space.author.slug.value!,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          spacing: 2,
-                                          children: [
-                                            Text(
-                                              'View Profile',
-                                              style: theme.textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color: AppTheme.slate
-                                                        .withValues(alpha: 0.7),
-                                                  ),
-                                            ),
-                                            const TotemIcon(
-                                              TotemIcons.arrowForward,
-                                              size: 12,
-                                              color: AppTheme.gray,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                MeetKeeperCard(
-                                  user: space.author,
-                                  margin: EdgeInsetsDirectional.zero,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -1452,4 +1482,11 @@ class AboutSpaceSheet extends StatelessWidget {
       },
     );
   }
+}
+
+/// Space detail hero height. Phones keep 262. Tablets grow with the width,
+/// between 320 and 420, so the image is not cropped to a thin banner.
+double _heroHeight(BuildContext context) {
+  if (ViewportResolver.getViewportKind(context).isSmall) return 262;
+  return (MediaQuery.sizeOf(context).width * 0.36).clamp(320.0, 420.0);
 }

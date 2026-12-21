@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// A welcome card displayed to new users who haven't attended any sessions.
 class WelcomeCard extends StatelessWidget {
@@ -9,12 +10,10 @@ class WelcomeCard extends StatelessWidget {
   static const double _borderRadius = 20;
   static const double _aspectRatio = 1;
   static const double _tabletMaxWidth = 400;
-  static const double _tabletBreakpoint = 600;
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isTablet = screenWidth >= _tabletBreakpoint;
+    final isTablet = !ViewportResolver.getViewportKind(context).isSmall;
 
     Widget card = AspectRatio(
       aspectRatio: _aspectRatio,

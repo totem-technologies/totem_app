@@ -12,6 +12,7 @@ import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/empty_indicator.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/upcoming_session_card.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../../blog/repositories/blog_repository.dart';
 import '../widgets/home_blog_card.dart';
@@ -129,8 +130,9 @@ class HomeScreen extends ConsumerWidget {
                     ),
                     Builder(
                       builder: (context) {
-                        final screenWidth = MediaQuery.sizeOf(context).width;
-                        final isTablet = screenWidth >= 600;
+                        final isTablet = !ViewportResolver.getViewportKind(
+                          context,
+                        ).isSmall;
                         final sessionLimit = isTablet ? 10 : 5;
                         final upcomingSessions =
                             UpcomingSessionData.fromSummary(
@@ -147,8 +149,8 @@ class HomeScreen extends ConsumerWidget {
                             ),
                             sliver: SliverGrid(
                               gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 2,
+                                  const SliverGridDelegateWithMaxCrossAxisExtent(
+                                    maxCrossAxisExtent: 420,
                                     mainAxisSpacing: 20,
                                     crossAxisSpacing: 16,
                                     mainAxisExtent: 140,

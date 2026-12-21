@@ -1,3 +1,4 @@
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:material_ui/material_ui.dart';
 
 class SpacesFilterBar extends StatelessWidget {
@@ -12,12 +13,23 @@ class SpacesFilterBar extends StatelessWidget {
   final String? selectedCategory;
   final ValueChanged<String?> onCategorySelected;
 
+  /// Matches the list padding: 16 on phones, 24 on portrait tablets and
+  /// 32 on landscape tablets.
+  static double _startMargin(BuildContext context) {
+    if (ViewportResolver.getViewportKind(context).isSmall) return 16;
+    return MediaQuery.orientationOf(context) == Orientation.landscape ? 32 : 24;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 56,
       constraints: const BoxConstraints(maxWidth: 500),
-      margin: const EdgeInsetsDirectional.only(top: 8, bottom: 8, start: 16),
+      margin: EdgeInsetsDirectional.only(
+        top: 8,
+        bottom: 8,
+        start: _startMargin(context),
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [

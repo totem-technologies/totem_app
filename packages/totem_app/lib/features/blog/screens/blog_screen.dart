@@ -17,6 +17,7 @@ import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../repositories/blog_repository.dart';
 
@@ -110,114 +111,130 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                         return const SizedBox.shrink();
                       }
                     },
-                    child: ListView(
-                      padding: const EdgeInsetsDirectional.symmetric(
-                        horizontal: 20,
-                      ),
-                      children: [
-                        const SizedBox(height: 20),
-                        Text(
-                          blog.title,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth:
+                              ViewportResolver.getViewportKind(context).isSmall
+                              ? double.infinity
+                              : 720,
                         ),
-                        const SizedBox(height: 20),
-                        SelectionContainer.disabled(
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 17,
-                                backgroundColor: Colors.white,
-                                child: UserAvatar.fromUserSchema(
-                                  blog.author.value,
-                                  radius: 15,
+                        child: ListView(
+                          padding: const EdgeInsetsDirectional.symmetric(
+                            horizontal: 20,
+                          ),
+                          children: [
+                            const SizedBox(height: 20),
+                            Text(
+                              blog.title,
+                              style: theme.textTheme.headlineMedium?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            SelectionContainer.disabled(
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 17,
+                                    backgroundColor: Colors.white,
+                                    child: UserAvatar.fromUserSchema(
+                                      blog.author.value,
+                                      radius: 15,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          author?.name.value ??
+                                              'Unknown Author',
+                                          style: theme.textTheme.bodyLarge
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                        ),
+                                        if (blog.datePublished != null)
+                                          Text(
+                                            DateFormat(
+                                              'MMM d, yyyy',
+                                            ).format(blog.datePublished!),
+                                            style: theme.textTheme.bodyMedium,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  Chip(
+                                    label: Text('${blog.readTime} min read'),
+                                    backgroundColor: Colors.grey.shade200,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            if (blog.headerImageUrl.value != null)
+                              SelectionContainer.disabled(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: TotemImage(
+                                    imageUrl: blog.headerImageUrl.value,
+                                    memCacheWidth:
+                                        ((screenWidth - 40) * pixelRatio)
+                                            .round(),
+                                  ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Expanded(
+                            Html(
+                              data: blog.contentHtml.value,
+                              onLinkTap: (url, _, _) async {
+                                RoutingUtils.handleLinkTap(context, url);
+                              },
+                              onAnchorTap: (url, _, _) async {
+                                RoutingUtils.handleLinkTap(context, url);
+                              },
+                              style: AppTheme.htmlStyle,
+                              extensions: [TotemImageHtmlExtension()],
+                            ),
+                            if (author != null && authorSlug != null)
+                              SelectionContainer.disabled(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      author?.name.value ?? 'Unknown Author',
-                                      style: theme.textTheme.bodyLarge
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
+                                    Padding(
+                                      padding:
+                                          const EdgeInsetsDirectional.symmetric(
+                                            vertical: 20,
                                           ),
-                                    ),
-                                    if (blog.datePublished != null)
-                                      Text(
-                                        DateFormat(
-                                          'MMM d, yyyy',
-                                        ).format(blog.datePublished!),
-                                        style: theme.textTheme.bodyMedium,
+                                      child: Text(
+                                        'Meet the author',
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                       ),
+                                    ),
+                                    MeetKeeperCard(
+                                      user: author,
+                                      margin: EdgeInsetsDirectional.zero,
+                                    ),
+                                    const SizedBox(height: 20),
+                                    KeeperSpaces(
+                                      title: authorSpacesText,
+                                      keeperSlug: authorSlug,
+                                      horizontalPadding:
+                                          EdgeInsetsDirectional.zero,
+                                    ),
+                                    const SizedBox(height: 14),
                                   ],
                                 ),
                               ),
-                              Chip(
-                                label: Text('${blog.readTime} min read'),
-                                backgroundColor: Colors.grey.shade200,
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
-                        const SizedBox(height: 20),
-                        if (blog.headerImageUrl.value != null)
-                          SelectionContainer.disabled(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
-                              child: TotemImage(
-                                imageUrl: blog.headerImageUrl.value,
-                                memCacheWidth: ((screenWidth - 40) * pixelRatio)
-                                    .round(),
-                              ),
-                            ),
-                          ),
-                        Html(
-                          data: blog.contentHtml.value,
-                          onLinkTap: (url, _, _) async {
-                            RoutingUtils.handleLinkTap(context, url);
-                          },
-                          onAnchorTap: (url, _, _) async {
-                            RoutingUtils.handleLinkTap(context, url);
-                          },
-                          style: AppTheme.htmlStyle,
-                          extensions: [TotemImageHtmlExtension()],
-                        ),
-                        if (author != null && authorSlug != null)
-                          SelectionContainer.disabled(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Padding(
-                                  padding:
-                                      const EdgeInsetsDirectional.symmetric(
-                                        vertical: 20,
-                                      ),
-                                  child: Text(
-                                    'Meet the author',
-                                    style: theme.textTheme.titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                MeetKeeperCard(
-                                  user: author,
-                                  margin: EdgeInsetsDirectional.zero,
-                                ),
-                                const SizedBox(height: 20),
-                                KeeperSpaces(
-                                  title: authorSpacesText,
-                                  keeperSlug: authorSlug,
-                                  horizontalPadding: EdgeInsetsDirectional.zero,
-                                ),
-                                const SizedBox(height: 14),
-                              ],
-                            ),
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

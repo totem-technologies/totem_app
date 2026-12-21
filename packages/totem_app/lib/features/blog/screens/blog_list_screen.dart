@@ -5,6 +5,7 @@ import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/empty_indicator.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../../home/widgets/home_blog_card.dart';
 import '../repositories/blog_repository.dart';
@@ -31,34 +32,43 @@ class BlogListScreen extends ConsumerWidget {
 
           return LayoutBuilder(
             builder: (context, constraints) {
-              return CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: FeaturedBlogPost.fromBlogPostSchema(
-                      data.items.first,
-                    ),
+              return Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: ViewportResolver.getViewportKind(context).isSmall
+                        ? double.infinity
+                        : 800,
                   ),
-                  SliverSafeArea(
-                    top: false,
-                    sliver: SliverPadding(
-                      padding: const EdgeInsetsDirectional.only(
-                        top: 20,
-                        bottom: 20,
-                      ),
-                      sliver: SliverList.builder(
-                        itemCount: data.items.length - 1,
-                        itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsetsDirectional.only(
-                            start: 20,
-                            end: 20,
-                            bottom: 16,
-                          ),
-                          child: HomeBlogCard(data: data.items[index + 1]),
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: FeaturedBlogPost.fromBlogPostSchema(
+                          data.items.first,
                         ),
                       ),
-                    ),
+                      SliverSafeArea(
+                        top: false,
+                        sliver: SliverPadding(
+                          padding: const EdgeInsetsDirectional.only(
+                            top: 20,
+                            bottom: 20,
+                          ),
+                          sliver: SliverList.builder(
+                            itemCount: data.items.length - 1,
+                            itemBuilder: (context, index) => Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: 20,
+                                end: 20,
+                                bottom: 16,
+                              ),
+                              child: HomeBlogCard(data: data.items[index + 1]),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               );
             },
           );

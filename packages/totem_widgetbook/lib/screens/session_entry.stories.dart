@@ -100,6 +100,10 @@ List<PreJoinViewScenario> _scenarios() => [
     TotemViewports.phone,
     TotemViewports.phoneLandscape,
     TotemViewports.tablet,
+    TotemViewports.tabletPortrait,
+    TotemViewports.largeTabletPortrait,
+    TotemViewports.tabletLandscape,
+    TotemViewports.largeTabletLandscape,
     TotemViewports.desktop,
   ])
     _Scenario(name: viewport.name, modes: [ViewportMode(viewport)]),

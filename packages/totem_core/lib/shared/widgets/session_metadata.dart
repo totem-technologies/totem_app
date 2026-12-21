@@ -31,6 +31,7 @@ class SessionMetadataItem extends StatelessWidget {
     this.iconSize = 10,
     this.iconColor = AppTheme.gray,
     this.spacing = 2.4,
+    this.ellipsize = false,
   });
 
   final String icon;
@@ -40,23 +41,32 @@ class SessionMetadataItem extends StatelessWidget {
   final Color iconColor;
   final double spacing;
 
+  /// Lets the text shrink with an ellipsis when the item sits in a
+  /// [Flexible] inside a narrow row. Leave false when the item gets
+  /// unbounded width, where a flexible text cannot lay out.
+  final bool ellipsize;
+
   @override
   Widget build(BuildContext context) {
+    final label = Text(
+      text,
+      style:
+          textStyle ??
+          const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            color: AppTheme.slate,
+          ),
+      maxLines: ellipsize ? 1 : null,
+      overflow: ellipsize ? TextOverflow.ellipsis : null,
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         SessionMetadataIcon(icon: icon, size: iconSize, color: iconColor),
         SizedBox(width: spacing),
-        Text(
-          text,
-          style:
-              textStyle ??
-              const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.slate,
-              ),
-        ),
+        if (ellipsize) Flexible(child: label) else label,
       ],
     );
   }
@@ -74,6 +84,7 @@ class SessionTimeMetadata extends StatelessWidget {
     this.iconColor = AppTheme.gray,
     this.iconSpacing = 2.4,
     this.periodSpacing = 2,
+    this.ellipsize = false,
   });
 
   final String time;
@@ -85,8 +96,36 @@ class SessionTimeMetadata extends StatelessWidget {
   final double iconSpacing;
   final double periodSpacing;
 
+  /// See [SessionMetadataItem.ellipsize].
+  final bool ellipsize;
+
   @override
   Widget build(BuildContext context) {
+    final timeText = Text(
+      time,
+      style:
+          timeStyle ??
+          const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.slate,
+          ),
+      maxLines: ellipsize ? 1 : null,
+      overflow: ellipsize ? TextOverflow.ellipsis : null,
+    );
+    final periodText = Text(
+      period,
+      style:
+          periodStyle ??
+          const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w400,
+            color: AppTheme.gray,
+          ),
+      maxLines: ellipsize ? 1 : null,
+      overflow: ellipsize ? TextOverflow.ellipsis : null,
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -96,27 +135,9 @@ class SessionTimeMetadata extends StatelessWidget {
           color: iconColor,
         ),
         SizedBox(width: iconSpacing),
-        Text(
-          time,
-          style:
-              timeStyle ??
-              const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.slate,
-              ),
-        ),
+        if (ellipsize) Flexible(child: timeText) else timeText,
         SizedBox(width: periodSpacing),
-        Text(
-          period,
-          style:
-              periodStyle ??
-              const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w400,
-                color: AppTheme.gray,
-              ),
-        ),
+        if (ellipsize) Flexible(child: periodText) else periodText,
       ],
     );
   }
@@ -133,6 +154,7 @@ class SessionSeatsMetadata extends StatelessWidget {
     this.iconColor = AppTheme.gray,
     this.iconSpacing = 2.4,
     this.labelSpacing = 2,
+    this.ellipsize = false,
   });
 
   final int seatsLeft;
@@ -143,8 +165,25 @@ class SessionSeatsMetadata extends StatelessWidget {
   final double iconSpacing;
   final double labelSpacing;
 
+  /// See [SessionMetadataItem.ellipsize]. The count stays fully visible;
+  /// only the "seats left" label shortens.
+  final bool ellipsize;
+
   @override
   Widget build(BuildContext context) {
+    final labelText = Text(
+      'seats left',
+      style:
+          labelStyle ??
+          const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w400,
+            color: AppTheme.gray,
+          ),
+      maxLines: ellipsize ? 1 : null,
+      overflow: ellipsize ? TextOverflow.ellipsis : null,
+    );
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -165,16 +204,7 @@ class SessionSeatsMetadata extends StatelessWidget {
               ),
         ),
         SizedBox(width: labelSpacing),
-        Text(
-          'seats left',
-          style:
-              labelStyle ??
-              const TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.w400,
-                color: AppTheme.gray,
-              ),
-        ),
+        if (ellipsize) Flexible(child: labelText) else labelText,
       ],
     );
   }
