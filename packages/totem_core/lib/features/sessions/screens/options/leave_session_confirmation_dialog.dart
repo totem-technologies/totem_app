@@ -29,7 +29,7 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
       content: canEnd
           ? 'Would you like to end the session for everyone or leave without ending it?'
           : 'Are you sure you want to leave this session?',
-      confirmButtonText: canEnd ? 'End for everyone' : 'Leave session',
+      confirmButtonText: canEnd ? 'End session for everyone' : 'Leave session',
       // Ending owns its backend deadline; a dialog timeout would race it.
       actionTimeout: null,
       onConfirm: () async {
@@ -58,7 +58,7 @@ class LeaveSessionConfirmationDialog extends ConsumerWidget {
               Navigator.of(context).pop(SessionExitAction.leave);
             },
             type: ConfirmationDialogType.destructive,
-            child: const Text('Leave without ending'),
+            child: const Text('Leave session'),
           ),
       ],
     );

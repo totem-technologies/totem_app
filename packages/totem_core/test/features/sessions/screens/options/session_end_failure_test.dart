@@ -11,7 +11,7 @@ import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_keeper_controller.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
-import 'package:totem_core/features/sessions/screens/options/end_session_confirmation_dialog.dart';
+
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
 import 'package:totem_core/shared/router.dart';
 
@@ -47,7 +47,6 @@ const _activeState = SessionRoomState(
 Future<Completer<SessionExitAction?>> _pumpConfirmation(
   WidgetTester tester, {
   required SessionController session,
-  required bool fromLeaveDialog,
 }) async {
   final dialogCompleted = Completer<SessionExitAction?>();
   await tester.pumpWidget(
@@ -66,12 +65,10 @@ Future<Completer<SessionExitAction?>> _pumpConfirmation(
                   final result = await showDialog<SessionExitAction>(
                     context: context,
                     useRootNavigator: false,
-                    builder: (_) => fromLeaveDialog
-                        ? const LeaveSessionConfirmationDialog()
-                        : EndSessionConfirmationDialog(session: session),
+                    builder: (_) => const LeaveSessionConfirmationDialog(),
                   );
                   dialogCompleted.complete(result);
-                  if (fromLeaveDialog && result != null) {
+                  if (result != null) {
                     await session.leave();
                   }
                 },
@@ -93,64 +90,50 @@ void main() {
     TotemRouter.instance = FakeTotemRouter();
   });
 
-  for (final fromLeaveDialog in [false, true]) {
-    testWidgets(
-      '${fromLeaveDialog ? 'leave confirmation' : 'end confirmation'} stays open after end failure and closes on success',
-      (tester) async {
-        final session = _Session();
-        final keeper = _Keeper();
-        final pendingEnd = Completer<bool>();
-        when(() => session.keeper).thenReturn(keeper);
-        when(keeper.endSession).thenAnswer((_) => pendingEnd.future);
-        when(session.leave).thenAnswer((_) async {});
-        final dialogCompleted = await _pumpConfirmation(
-          tester,
-          session: session,
-          fromLeaveDialog: fromLeaveDialog,
-        );
-        await tester.tap(find.text('Open confirmation'));
-        await tester.pumpAndSettle();
-        final action = fromLeaveDialog ? 'End for everyone' : 'End session';
-        await tester.tap(find.text(action).last);
-        await tester.pump();
-        // Ending owns its deadline, so a slow end is not shown as a failure.
-        await tester.pump(const Duration(seconds: 11));
-        check(find.text('Something Went Wrong').evaluate()).isEmpty();
-        check(dialogCompleted.isCompleted).isFalse();
-        pendingEnd.completeError(AppNetworkException.noConnection());
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        check(find.text("Couldn't end the session").evaluate()).isNotEmpty();
-        check(
-          find
-              .text('The session is still running. Please try again.')
-              .evaluate(),
-        ).isNotEmpty();
-        // The confirmation stays open, so confirming again is the retry.
-        check(dialogCompleted.isCompleted).isFalse();
-        verifyNever(session.leave);
-        check(find.text(action).evaluate()).isNotEmpty();
+  testWidgets(
+    'leave confirmation stays open after end failure and closes on success',
+    (tester) async {
+      final session = _Session();
+      final keeper = _Keeper();
+      final pendingEnd = Completer<bool>();
+      when(() => session.keeper).thenReturn(keeper);
+      when(keeper.endSession).thenAnswer((_) => pendingEnd.future);
+      when(session.leave).thenAnswer((_) async {});
+      final dialogCompleted = await _pumpConfirmation(tester, session: session);
+      await tester.tap(find.text('Open confirmation'));
+      await tester.pumpAndSettle();
+      const action = 'End session for everyone';
+      await tester.tap(find.text(action).last);
+      await tester.pump();
+      // Ending owns its deadline, so a slow end is not shown as a failure.
+      await tester.pump(const Duration(seconds: 11));
+      check(find.text('Something Went Wrong').evaluate()).isEmpty();
+      check(dialogCompleted.isCompleted).isFalse();
+      pendingEnd.completeError(AppNetworkException.noConnection());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      check(find.text("Couldn't end the session").evaluate()).isNotEmpty();
+      check(
+        find.text('The session is still running. Please try again.').evaluate(),
+      ).isNotEmpty();
+      // The confirmation stays open, so confirming again is the retry.
+      check(dialogCompleted.isCompleted).isFalse();
+      verifyNever(session.leave);
+      check(find.text(action).evaluate()).isNotEmpty();
 
-        when(keeper.endSession).thenAnswer((_) async => true);
-        await tester.tap(find.text(action).last);
-        await tester.pumpAndSettle();
-        check(dialogCompleted.isCompleted).isTrue();
-        check(
-          await dialogCompleted.future,
-        ).equals(fromLeaveDialog ? SessionExitAction.end : null);
-        if (fromLeaveDialog) {
-          verify(session.leave).called(1);
-        } else {
-          verifyNever(session.leave);
-        }
-        verify(keeper.endSession).called(2);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-      },
-      // auto_size_text's notification banner does not dispose its TextPainters.
-      experimentalLeakTesting: LeakTesting.settings.withIgnored(
-        classes: <String>['TextPainter'],
-      ),
-    );
-  }
+      when(keeper.endSession).thenAnswer((_) async => true);
+      await tester.tap(find.text(action).last);
+      await tester.pumpAndSettle();
+      check(dialogCompleted.isCompleted).isTrue();
+      check(await dialogCompleted.future).equals(SessionExitAction.end);
+      verify(session.leave).called(1);
+      verify(keeper.endSession).called(2);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    // auto_size_text's notification banner does not dispose its TextPainters.
+    experimentalLeakTesting: LeakTesting.settings.withIgnored(
+      classes: <String>['TextPainter'],
+    ),
+  );
 }

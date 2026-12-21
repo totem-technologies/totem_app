@@ -11,6 +11,7 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared_main.dart';
 import 'package:totem_web/auth/controllers/auth_controller.dart';
 import 'package:totem_web/core/navigation/web_router.dart';
+import 'package:totem_web/core/rendering/emoji_glyph_warming.dart';
 import 'package:totem_web/core/services/web_api_service.dart';
 import 'package:web/web.dart' as web;
 
@@ -92,6 +93,8 @@ class TotemWebApp extends ConsumerStatefulWidget {
 
 class _TotemWebAppState extends ConsumerState<TotemWebApp> {
   late final GoRouter _router;
+  bool _emojiGlyphWarmingScheduled = false;
+  bool _emojiGlyphsWarmed = false;
 
   @override
   void initState() {
@@ -115,6 +118,23 @@ class _TotemWebAppState extends ConsumerState<TotemWebApp> {
       themeMode: ThemeMode.light,
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
+        if (!_emojiGlyphsWarmed && !_emojiGlyphWarmingScheduled) {
+          _emojiGlyphWarmingScheduled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            try {
+              if (!context.mounted || _emojiGlyphsWarmed) return;
+              warmEmojiGlyphs(
+                Directionality.maybeOf(context) ?? TextDirection.ltr,
+              );
+              _emojiGlyphsWarmed = true;
+            } catch (_) {
+              // Warming is best-effort and must never block app startup.
+            } finally {
+              _emojiGlyphWarmingScheduled = false;
+            }
+          });
+        }
         return MediaQuery.withClampedTextScaling(
           minScaleFactor: 0.8,
           maxScaleFactor: 1.5,

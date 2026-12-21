@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 /// One pair of low-frequency schedules and one coalesced fetch per connection.
 class SessionPollScheduler {
   Timer? _sync;
@@ -12,7 +14,7 @@ class SessionPollScheduler {
   void start({
     required Duration syncInterval,
     required Duration pollInterval,
-    required void Function() synchronize,
+    required VoidCallback synchronize,
     required Future<void> Function(bool reconcile) fetch,
   }) {
     stop();

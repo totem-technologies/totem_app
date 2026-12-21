@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:auto_size_text/auto_size_text.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -371,10 +372,10 @@ class SessionDisconnectedView extends StatefulWidget {
 
   /// Sends a thumbs up. The feedback bar shows only when [onLike] and
   /// [onDislike] are set.
-  final Future<void> Function()? onLike;
+  final AsyncCallback? onLike;
 
   /// Sends a thumbs down with the message the participant wrote.
-  final Future<void> Function(String message)? onDislike;
+  final AsyncValueSetter<String>? onDislike;
 
   /// Leaves the screen for home: the close button and "See all upcoming
   /// sessions".
@@ -1067,8 +1068,8 @@ class _InteractiveFeedbackWidget extends StatefulWidget {
     super.key,
   });
 
-  final Future<void> Function() onLike;
-  final Future<void> Function(String message) onDislike;
+  final AsyncCallback onLike;
+  final AsyncValueSetter<String> onDislike;
 
   /// Max width of the feedback bar in layouts wider than a phone in portrait.
   static const double maxWidth = 420;

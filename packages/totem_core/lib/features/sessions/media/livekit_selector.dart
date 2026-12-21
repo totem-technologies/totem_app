@@ -16,7 +16,7 @@ class LiveKitSelector<T> extends StatefulWidget {
   });
 
   final Stream<void> changes;
-  final T Function() read;
+  final ValueGetter<T> read;
   final Widget Function(BuildContext context, T value) builder;
 
   @override
