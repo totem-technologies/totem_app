@@ -243,11 +243,10 @@ final class ClientSecurity {
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),
       ];
-  static final totemMessagingEveryoneMessageRequirements =
-      <ApiSecurityRequirement>[
-        const ApiSecurityRequirement({'JWTAuth': []}),
-        const ApiSecurityRequirement({'SessionAuth': []}),
-      ];
+  static final messagesEveryoneRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
 
   static ApiConfig applyJWTAuth(ApiConfig config, String token) =>
       config.copyWith(

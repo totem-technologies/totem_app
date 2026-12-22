@@ -97,6 +97,59 @@ void main() {
   );
 
   test(
+    'messaging change notifications require LiveKit server-origin markers',
+    () async {
+      final participant = MockLocalParticipant('local');
+      when(participant.unpublishAllTracks).thenAnswer((_) async {});
+      final room = _Room(participant);
+      final transport = LiveKitSessionTransport(
+        room: room,
+        cameraOptions: const sdk.CameraCaptureOptions(),
+      );
+      final events = <SessionTransportEvent>[];
+      final subscription = transport.events.listen(events.add);
+      try {
+        final remote = MockRemoteParticipant('keeper', 'Keeper');
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: remote,
+            participantIdentity: 'keeper',
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: 'totem.messaging.changed',
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            participantIdentity: 'keeper',
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: 'totem.messaging.changed',
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: 'totem.messaging.changed',
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).length.equals(1);
+      } finally {
+        await subscription.cancel();
+        await transport.dispose();
+        await room.transportEvents.dispose();
+      }
+    },
+  );
+
+  test(
     'LiveKit adapter delivers translated packets and disconnects without leaking SDK events',
     () async {
       final participant = MockLocalParticipant('local');

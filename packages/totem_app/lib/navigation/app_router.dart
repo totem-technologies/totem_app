@@ -40,7 +40,7 @@ import '../features/messages/screens/new_message_screen.dart';
 import '../features/messages/screens/compose_to_participants_screen.dart';
 import '../features/messages/screens/session_participants_screen.dart';
 import '../features/messages/screens/thread_screen.dart';
-import '../features/messages/shared_conversation_poller.dart';
+
 import '../features/profile/screens/profile_details_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
 import '../features/spaces/screens/session_deep_link_screen.dart';
@@ -666,11 +666,9 @@ class AppTotemRouter extends TotemRouter {
           builder: (context, state, child) {
             return HeroControllerScope(
               controller: _shellHeroController,
-              child: SharedConversationPoller(
-                child: BottomNavScaffold(
-                  currentPath: state.matchedLocation,
-                  child: child,
-                ),
+              child: BottomNavScaffold(
+                currentPath: state.matchedLocation,
+                child: child,
               ),
             );
           },
@@ -831,22 +829,12 @@ class AppTotemRouter extends TotemRouter {
           builder: (context, state) {
             final conversationId = state.pathParameters['conversationId'] ?? '';
             final extra = state.extra;
-            final conversation = switch (extra) {
-              ConversationSummarySchema value => value,
-              ThreadRouteExtra value => value.conversation,
-              _ => null,
-            };
-            if (conversation == null) return const ErrorScreen();
             final sessionSlug = extra is ThreadRouteExtra
                 ? extra.sessionSlug
                 : null;
-            return SharedConversationPoller(
+            return ThreadScreen(
               conversationId: conversationId,
-              child: ThreadScreen(
-                conversationId: conversationId,
-                conversation: conversation,
-                sessionSlug: sessionSlug,
-              ),
+              sessionSlug: sessionSlug,
             );
           },
         ),
@@ -920,7 +908,7 @@ class AppTotemRouter extends TotemRouter {
                   if (!context.mounted) return;
                   context.push(
                     RouteNames.messageThread(summary.id),
-                    extra: ThreadRouteExtra(summary, slug),
+                    extra: ThreadRouteExtra(slug),
                   );
                 },
               ),

@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:go_router/go_router.dart';
@@ -9,39 +10,94 @@ import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 
+import '../providers/message_conversation_provider.dart';
 import '../widgets/day_separator.dart';
 
-class ThreadScreen extends StatelessWidget {
+class ThreadScreen extends ConsumerStatefulWidget {
   const ThreadScreen({
     super.key,
     required this.conversationId,
-    required this.conversation,
     this.sessionSlug,
   });
 
   final String conversationId;
-  final ConversationSummarySchema conversation;
   final String? sessionSlug;
 
   @override
+  ConsumerState<ThreadScreen> createState() => _ThreadScreenState();
+}
+
+class _ThreadScreenState extends ConsumerState<ThreadScreen> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reportVisibility();
+  }
+
+  @override
+  void didUpdateWidget(covariant ThreadScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      _reportVisibility();
+    }
+  }
+
+  void _reportVisibility() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final isVisible = ModalRoute.of(context)?.isCurrent == true;
+      ref
+          .read(messageSyncProvider.notifier)
+          .setVisibleConversation(isVisible ? widget.conversationId : null);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.cream,
-      body: Column(
-        children: [
-          _ThreadHeader(conversation: conversation),
-          Expanded(
-            child: PrivateThreadContent(
-              conversationId: conversationId,
-              canSend: conversation.canSend,
-              sessionSlug: sessionSlug,
-              padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
-              itemSpacing: 19,
-              footer: const DaySeparator(label: 'Today'),
-            ),
+    final conversation = ref.watch(
+      messageConversationProvider(widget.conversationId),
+    );
+    return conversation.when(
+      loading: () => const Scaffold(
+        backgroundColor: AppTheme.cream,
+        body: Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, stackTrace) => Scaffold(
+        backgroundColor: AppTheme.cream,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load conversation.'),
+              TextButton(
+                onPressed: () => ref.invalidate(
+                  messageConversationProvider(widget.conversationId),
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
           ),
-        ],
+        ),
+      ),
+      data: (conversation) => Scaffold(
+        backgroundColor: AppTheme.cream,
+        body: Column(
+          children: [
+            _ThreadHeader(conversation: conversation),
+            Expanded(
+              child: PrivateThreadContent(
+                conversationId: widget.conversationId,
+                canSend: conversation.canSend,
+                sessionSlug: widget.sessionSlug,
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
+                itemSpacing: 19,
+                footer: const DaySeparator(label: 'Today'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

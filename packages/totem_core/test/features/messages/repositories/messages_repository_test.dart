@@ -28,6 +28,38 @@ void main() {
   setupAppConfig();
 
   group('ApiMessagesRepository', () {
+    test('loads conversation metadata by id', () async {
+      final client = RecordingClient(
+        nextResponse: ApiResponse(
+          statusCode: 200,
+          body: jsonEncode({
+            'id': 'conversation-1',
+            'peer': {
+              'name': 'Peer',
+              'slug': 'peer-1',
+              'profile_avatar_seed': 'seed',
+              'profile_image': null,
+            },
+            'last_message': null,
+            'latest_activity_at': null,
+            'is_unread': true,
+            'can_send': true,
+          }),
+        ),
+      );
+      final repository = ApiMessagesRepository(_api(client));
+
+      final conversation = await repository.getConversation('conversation/1');
+
+      check(conversation.id).equals('conversation-1');
+      check(conversation.isUnread).isTrue();
+      check(conversation.canSend).isTrue();
+      check(client.requests.single.method).equals('GET');
+      check(
+        client.requests.single.path,
+      ).equals('/api/mobile/protected/messages/conversations/conversation%2F1');
+    });
+
     test('requests the requested message page and maps messages', () async {
       final client = RecordingClient(
         nextResponse: ApiResponse(

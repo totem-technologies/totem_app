@@ -12,11 +12,11 @@ import 'package:totem_app/firebase_options.dart';
 import 'package:totem_app/navigation/app_router.dart';
 import 'package:totem_app/widgets/update_alert.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/auth/models/auth_state.dart';
+
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
 
-import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
@@ -96,16 +96,7 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
   }
 
   void _refreshMessages() {
-    final auth = ref.read(authControllerProvider);
-    final accountSlug = auth.user?.slug.value;
-    if (auth.status == AuthStatus.authenticated && accountSlug != null) {
-      unawaited(
-        ref
-            .read(inboxUnreadProvider(accountSlug).notifier)
-            .refresh(force: true)
-            .catchError((Object _) {}),
-      );
-    }
+    unawaited(ref.read(messageSyncProvider.notifier).refreshFromNotification());
   }
 
   @override
@@ -145,6 +136,7 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(messageSyncProvider);
     ref.listen(authControllerProvider, (previous, next) {
       _router.refresh();
     });

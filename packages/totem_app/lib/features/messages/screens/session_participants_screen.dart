@@ -107,7 +107,7 @@ class _SessionParticipantsScreenState
           .read(messagesRepositoryProvider)
           .openConversation(slug);
       if (!mounted) return;
-      context.push(RouteNames.messageThread(summary.id), extra: summary);
+      context.push(RouteNames.messageThread(summary.id));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

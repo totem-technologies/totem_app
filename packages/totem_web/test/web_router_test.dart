@@ -123,6 +123,7 @@ class _FakeAuthController extends AuthController {
 final _fakeUser = UserSchema(
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
+  isMessagingKeeper: false,
   email: 'test@totem.org',
   dateCreated: DateTime(2024),
 );

@@ -20,6 +20,7 @@ class PendingMessage {
     required this.conversationId,
     required this.text,
     required this.sentAt,
+    this.sessionSlug,
     this.failed = false,
   });
 
@@ -27,6 +28,7 @@ class PendingMessage {
   final String conversationId;
   final String text;
   final DateTime sentAt;
+  final String? sessionSlug;
   final bool failed;
 
   PendingMessage markFailed() => PendingMessage(
@@ -34,6 +36,7 @@ class PendingMessage {
     conversationId: conversationId,
     text: text,
     sentAt: sentAt,
+    sessionSlug: sessionSlug,
     failed: true,
   );
 }
@@ -48,8 +51,6 @@ class ThreadNotifier extends _$ThreadNotifier {
   final _changedDuringRefresh = <String>{};
   final Map<String, Future<void>> _messageMutations = {};
   final Map<String, PendingMessage> _pendingMessages = {};
-
-  final Map<String, ({String text, String? sessionSlug})> _retryMessages = {};
   bool _revoked = false;
   bool _loadingMore = false;
   bool _refreshing = false;
@@ -69,7 +70,6 @@ class ThreadNotifier extends _$ThreadNotifier {
     _hasMore = true;
     _changedDuringRefresh.clear();
     _revoked = false;
-    _retryMessages.clear();
     _pendingMessages.clear();
     final repository = ref.watch(messagesRepositoryProvider);
     return _loadInitial(repository, scope);
@@ -89,7 +89,6 @@ class ThreadNotifier extends _$ThreadNotifier {
     } catch (error) {
       if (_isCurrent(scope) && _isRevocation(error)) {
         _revoked = true;
-        _retryMessages.clear();
         _pendingMessages.clear();
       }
       rethrow;
@@ -186,29 +185,28 @@ class ThreadNotifier extends _$ThreadNotifier {
     if (_revoked) throw StateError('Cannot send to a revoked thread');
     if (!ref.mounted) throw StateError('Thread is no longer mounted');
     final clientMessageId = const Uuid().v4();
-    _retryMessages[clientMessageId] = (text: text, sessionSlug: sessionSlug);
     _pendingMessages[clientMessageId] = PendingMessage(
       clientMessageId: clientMessageId,
       conversationId: conversationId,
       text: text,
       sentAt: DateTime.now(),
+      sessionSlug: sessionSlug,
     );
     state = AsyncData([...?state.value]);
     await _send(clientMessageId);
   }
 
   Future<void> retry([String? clientMessageId]) async {
-    if (clientMessageId != null) {
-      await _send(clientMessageId);
-      return;
-    }
-    for (final id in _retryMessages.keys.toList()) {
+    final ids = clientMessageId == null
+        ? _pendingMessages.keys.toList()
+        : [clientMessageId];
+    for (final id in ids) {
       await _send(id);
     }
   }
 
   Future<void> _send(String clientMessageId) async {
-    final request = _retryMessages[clientMessageId];
+    final request = _pendingMessages[clientMessageId];
     if (_revoked || request == null || !ref.mounted) return;
     final scope = _scope;
     try {
@@ -221,7 +219,6 @@ class ThreadNotifier extends _$ThreadNotifier {
             sessionSlug: request.sessionSlug,
           );
       if (!_isCurrent(scope) || _revoked) return;
-      _retryMessages.remove(clientMessageId);
       _pendingMessages.remove(clientMessageId);
       _upsertMessage(message);
       _preserveLocalMessage(message);
@@ -260,7 +257,6 @@ class ThreadNotifier extends _$ThreadNotifier {
           message.clientMessageId == clientMessageId && _isOwn(message),
     )) {
       _pendingMessages.remove(clientMessageId);
-      _retryMessages.remove(clientMessageId);
     } else {
       final pending = _pendingMessages[clientMessageId];
       if (pending != null) {
@@ -428,7 +424,6 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   void _revoke() {
     _revoked = true;
-    _retryMessages.clear();
     _pendingMessages.clear();
     state = const AsyncData([]);
   }

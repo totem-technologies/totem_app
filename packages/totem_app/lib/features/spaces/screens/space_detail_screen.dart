@@ -399,10 +399,7 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                                         if (!context.mounted) return;
                                         context.push(
                                           RouteNames.messageThread(summary.id),
-                                          extra: ThreadRouteExtra(
-                                            summary,
-                                            event.slug,
-                                          ),
+                                          extra: ThreadRouteExtra(event.slug),
                                         );
                                       } catch (_) {
                                         if (!context.mounted) return;

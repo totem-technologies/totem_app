@@ -155,7 +155,7 @@ void main() {
     );
   }
 
-  testWidgets('polls server unread count while the chat panel is closed', (
+  testWidgets('shows provider unread state without owning inbox polling', (
     tester,
   ) async {
     final repository = _FakeMessagesRepository();
@@ -179,46 +179,20 @@ void main() {
       tester.element(find.byType(ActionBarChatButton)),
       listen: false,
     );
+    await tester.pumpAndSettle();
+    await container.read(inboxUnreadProvider('account-a').notifier).refresh();
+    await tester.pump();
+    final callsBeforeIdle = repository.calls;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     await tester.pump(const Duration(seconds: 10));
 
-    check(repository.calls).equals(2);
+    check(repository.calls).equals(callsBeforeIdle);
     check(
       container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
     ).equals(3);
     check(tester.widgetList(findPendingBadge())).length.equals(1);
     check(container.read(sessionChatSelectedProvider)).isFalse();
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('polls when either server messaging capability is enabled', (
-    tester,
-  ) async {
-    final repository = _FakeMessagesRepository();
-    await pumpWidget(
-      tester,
-      child: const ActionBarChatButton(),
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
-        ),
-        messagesRepositoryProvider.overrideWithValue(repository),
-        sessionMessagesProvider.overrideWith((ref) => const []),
-        isCurrentUserKeeperProvider.overrideWith((ref) => false),
-        currentSessionEventProvider.overrideWith(
-          (ref) => _messagingSessionEvent(
-            canMessageKeeper: false,
-            canMessageParticipants: true,
-          ),
-        ),
-      ],
-    );
-
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
-
-    check(repository.calls).equals(1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -1,6 +1,9 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
 
 void main() {
@@ -8,7 +11,11 @@ void main() {
     late ProviderContainer container;
 
     setUp(() {
-      container = ProviderContainer();
+      container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+        ],
+      );
     });
 
     tearDown(() => container.dispose());
@@ -59,4 +66,27 @@ void main() {
       ).deepEquals({'b'});
     });
   });
+}
+
+class _TestAuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.unauthenticated();
+
+  @override
+  bool get isAuthenticated => false;
+
+  @override
+  UserSchema? get user => null;
+
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+
+  @override
+  Future<void> checkExistingAuth() async {}
+
+  @override
+  Future<void> deleteAccount() async {}
+
+  @override
+  Future<void> logout() async {}
 }

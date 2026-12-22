@@ -242,7 +242,6 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
                                 isOwnLastMessage: isOwn,
                                 onTap: () => context.push(
                                   RouteNames.messageThread(conv.id),
-                                  extra: conv,
                                 ),
                               );
                             },

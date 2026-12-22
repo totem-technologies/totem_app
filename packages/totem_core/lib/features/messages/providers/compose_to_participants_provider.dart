@@ -2,34 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/models/bulk_message_recipient_schema.dart';
+import 'package:totem_core/core/api/api_client/models/bulk_send_message_schema.dart';
 import 'package:totem_core/core/api/api_client/models/session_participant_schema.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:uuid/uuid.dart';
 
 part 'compose_to_participants_provider.g.dart';
-
-class _BulkSendAttempt {
-  const _BulkSendAttempt({
-    required this.text,
-    required this.recipients,
-    required this.clientMessageIds,
-  });
-
-  final String text;
-  final List<String> recipients;
-  final Map<String, String> clientMessageIds;
-
-  bool matches(String text, List<String> recipients) {
-    if (this.text != text || this.recipients.length != recipients.length) {
-      return false;
-    }
-    for (var index = 0; index < recipients.length; index++) {
-      if (this.recipients[index] != recipients[index]) return false;
-    }
-    return true;
-  }
-}
 
 enum SelectAllParticipantsResult { selected, limitExceeded, loadFailed }
 
@@ -91,8 +71,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
   var _didSeed = false;
   var _participantRequestActive = false;
   Future<bool>? _sending;
-  _BulkSendAttempt? _activeAttempt;
-  _BulkSendAttempt? _failedAttempt;
+  BulkSendMessageSchema? _retryRequest;
 
   @override
   ComposeToParticipantsState build(String sessionSlug) {
@@ -114,8 +93,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
     _participantRequestActive = false;
     _didSeed = false;
     _sending = null;
-    _activeAttempt = null;
-    _failedAttempt = null;
+    _retryRequest = null;
     return const ComposeToParticipantsState(selected: {});
   }
 
@@ -233,53 +211,47 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
         recipients.length > maxRecipients) {
       return Future.syncValue(false);
     }
-    final pending = _sending;
-    final activeAttempt = _activeAttempt;
-    if (pending != null) {
-      return activeAttempt?.matches(message, recipients) ?? false
-          ? pending
-          : Future.syncValue(false);
-    }
-    final attempt = _newAttempt(message, recipients);
-    _failedAttempt = attempt;
-    return _startSend(attempt);
+    if (_sending case final pending?) return pending;
+    final request = _newRequest(message, recipients);
+    _retryRequest = request;
+    return _startSend(request);
   }
 
-  /// Retries the most recent failed action with its original text, selection,
-  /// and client UUIDs, regardless of edits made to the current compose state.
+  /// Retries the last failed request, including its original client IDs.
   Future<bool> retryLastSend() {
-    final pending = _sending;
-    if (pending != null) return pending;
-    final attempt = _failedAttempt;
-    if (attempt == null) return Future.syncValue(false);
-    return _startSend(attempt);
+    if (_sending case final pending?) return pending;
+    final request = _retryRequest;
+    if (request == null) return Future.syncValue(false);
+    return _startSend(request);
   }
 
-  _BulkSendAttempt _newAttempt(String text, List<String> recipients) {
-    final ids = {for (final id in recipients) id: const Uuid().v4()};
-    return _BulkSendAttempt(
-      text: text,
-      recipients: List.unmodifiable(recipients),
-      clientMessageIds: Map.unmodifiable(ids),
-    );
-  }
+  BulkSendMessageSchema _newRequest(String text, List<String> recipients) =>
+      BulkSendMessageSchema(
+        text: text,
+        recipients: [
+          for (final id in recipients)
+            BulkMessageRecipientSchema(
+              recipientSlug: id,
+              clientMessageId: const Uuid().v4(),
+            ),
+        ],
+      );
 
-  Future<bool> _startSend(_BulkSendAttempt attempt) {
+  Future<bool> _startSend(BulkSendMessageSchema request) {
     final isBuildActive = _isBuildActive!;
     late final Future<bool> future;
     future = _send(
-      attempt,
+      request,
       _accountSlug,
       isBuildActive,
       () => identical(_sending, future),
     );
-    _activeAttempt = attempt;
     _sending = future;
     return future;
   }
 
   Future<bool> _send(
-    _BulkSendAttempt attempt,
+    BulkSendMessageSchema request,
     String? accountSlug,
     bool Function() isBuildActive,
     bool Function() isCurrentSend,
@@ -289,8 +261,13 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
     try {
       final response = await ref
           .read(messagesRepositoryProvider)
-          .sendBulkMessage(sessionSlug, attempt.text, attempt.clientMessageIds);
-      final requestedIds = attempt.clientMessageIds.values.toSet();
+          .sendBulkMessage(sessionSlug, request.text, {
+            for (final recipient in request.recipients)
+              recipient.recipientSlug: recipient.clientMessageId,
+          });
+      final requestedIds = request.recipients
+          .map((recipient) => recipient.clientMessageId)
+          .toSet();
       final responseIds = response.items
           .map((item) => item.clientMessageId)
           .toSet();
@@ -302,7 +279,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
           !responseIds.containsAll(requestedIds)) {
         return false;
       }
-      _failedAttempt = null;
+      _retryRequest = null;
       if (accountSlug != null) {
         try {
           await ref
@@ -316,7 +293,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
           isBuildActive() &&
           _accountSlug == accountSlug &&
           isCurrentSend()) {
-        _failedAttempt = attempt;
+        _retryRequest = request;
       }
       return false;
     } finally {
@@ -325,7 +302,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
           _accountSlug == accountSlug &&
           isCurrentSend()) {
         _sending = null;
-        _activeAttempt = null;
+
         state = state.copyWith(isSending: false);
       }
     }

@@ -155,6 +155,11 @@ class _FakeMessagesRepository implements MessagesRepository {
 
   @override
   Future<void> markAsRead(String conversationId) async {}
+
+  @override
+  Future<ConversationSummarySchema> getConversation(String conversationId) {
+    throw UnimplementedError();
+  }
 }
 
 final class _SignedInAuthController extends AuthController {

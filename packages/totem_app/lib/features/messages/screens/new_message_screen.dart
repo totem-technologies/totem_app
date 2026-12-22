@@ -107,10 +107,7 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
           .read(messagesRepositoryProvider)
           .openConversation(slug);
       if (!mounted) return;
-      context.pushReplacement(
-        RouteNames.messageThread(summary.id),
-        extra: summary,
-      );
+      context.pushReplacement(RouteNames.messageThread(summary.id));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -12,18 +12,15 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
-import 'package:totem_core/core/api/api_client/models/recipient_schema.dart';
 
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
 import 'package:totem_core/features/messages/providers/conversations_provider.dart';
-import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
-import 'package:totem_core/features/messages/providers/thread_provider.dart';
-import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
-
+import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
@@ -103,8 +100,6 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
   var _dropdownOpen = false;
   var _directMode = false;
   var _lastDirectChatRequest = 0;
-  var _openingDirect = false;
-  ConversationSummarySchema? _directConversation;
   SessionChatMessage? _openMessageMenu;
   SessionChatMessage? _hoveredMessage;
 
@@ -212,6 +207,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
   }
 
   void _closePanel() {
+    ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
     _setDropdownOpen(false);
     if (widget.embedded || ref.read(currentSessionProvider) != null) {
       ref
@@ -300,6 +296,32 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     final directEnabled = canMessageParticipants || canMessageKeeper;
     final directIsKeeper = canMessageParticipants;
     final directMode = _directMode && directEnabled;
+    final directPanel = ref.watch(sessionDirectPanelProvider);
+    ref.listen(
+      sessionDirectPanelProvider.select((state) => state.conversation?.id),
+      (previous, next) {
+        if (directMode) {
+          ref.read(messageSyncProvider.notifier).setVisibleConversation(next);
+        }
+      },
+    );
+    ref.listen(sessionChatSelectedProvider, (previous, isOpen) {
+      if (!isOpen) {
+        ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
+      }
+    });
+    ref.listen(
+      currentSessionEventProvider.select(
+        (event) =>
+            event?.canMessageKeeperOrDefault == true ||
+            event?.canMessageParticipantsOrDefault == true,
+      ),
+      (previous, canMessage) {
+        if (!canMessage) {
+          ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
+        }
+      },
+    );
     final directChatRequest = ref.watch(
       sessionPresentationProvider.select((state) => state.directChatRequest),
     );
@@ -380,7 +402,12 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                   _SessionModeButton(
                     label: 'Everyone',
                     selected: !directMode,
-                    onTap: () => setState(() => _directMode = false),
+                    onTap: () {
+                      setState(() => _directMode = false);
+                      ref
+                          .read(messageSyncProvider.notifier)
+                          .setVisibleConversation(null);
+                    },
                   ),
                   if (directEnabled) ...[
                     const SizedBox(width: 8),
@@ -390,23 +417,29 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                       onTap: () async {
                         setState(() => _directMode = true);
                         if (directIsKeeper) {
-                          setState(() => _directConversation = null);
+                          ref
+                              .read(sessionDirectPanelProvider.notifier)
+                              .clearConversation();
+                          ref
+                              .read(messageSyncProvider.notifier)
+                              .setVisibleConversation(null);
                           return;
                         }
+                        ref
+                            .read(messageSyncProvider.notifier)
+                            .setVisibleConversation(
+                              directPanel.conversation?.id,
+                            );
                         if (authorSlug == null ||
                             authorSlug.isEmpty ||
-                            _directConversation != null ||
-                            _openingDirect) {
+                            directPanel.conversation != null ||
+                            directPanel.openingConversation) {
                           return;
                         }
-                        setState(() => _openingDirect = true);
                         try {
-                          final summary = await ref
-                              .read(messagesRepositoryProvider)
+                          await ref
+                              .read(sessionDirectPanelProvider.notifier)
                               .openConversation(authorSlug);
-                          if (mounted) {
-                            setState(() => _directConversation = summary);
-                          }
                         } catch (_) {
                           if (context.mounted) {
                             ErrorHandler.showErrorSnackBar(
@@ -414,8 +447,6 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                               'Could not open conversation.',
                             );
                           }
-                        } finally {
-                          if (mounted) setState(() => _openingDirect = false);
                         }
                       },
                     ),
@@ -595,14 +626,12 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                     enabled: directMode,
                     child: _SessionDirectPanel(
                       isKeeper: directIsKeeper,
-                      conversation: _directConversation,
-                      opening: _openingDirect,
+                      conversation: directPanel.conversation,
+                      opening: directPanel.openingConversation,
                       sessionSlug: directIsKeeper ? null : sessionEvent?.slug,
-                      active: directMode,
-                      onSelect: (conversation) =>
-                          setState(() => _directConversation = conversation),
-                      onBackToInbox: () =>
-                          setState(() => _directConversation = null),
+                      onBackToInbox: () => ref
+                          .read(sessionDirectPanelProvider.notifier)
+                          .clearConversation(),
                     ),
                   ),
                 ],
@@ -915,8 +944,6 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
     required this.conversation,
     required this.opening,
     required this.sessionSlug,
-    required this.active,
-    required this.onSelect,
     required this.onBackToInbox,
   });
 
@@ -924,8 +951,6 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
   final ConversationSummarySchema? conversation;
   final bool opening;
   final String? sessionSlug;
-  final bool active;
-  final ValueChanged<ConversationSummarySchema> onSelect;
   final VoidCallback onBackToInbox;
 
   @override
@@ -933,21 +958,13 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
       _SessionDirectPanelState();
 }
 
-class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
-    with WidgetsBindingObserver {
-  Timer? _pollTimer;
-  var _refreshing = false;
-  var _loadingRecipients = false;
-  var _openingRecipient = false;
-  List<RecipientSchema>? _recipients;
+class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   final _threadConversations = <String, ConversationSummarySchema>{};
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _rememberConversation(widget.conversation);
-    _syncPolling();
   }
 
   void _rememberConversation(ConversationSummarySchema? conversation) {
@@ -960,91 +977,41 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
   void didUpdateWidget(covariant _SessionDirectPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _rememberConversation(widget.conversation);
-    if (oldWidget.conversation?.id != widget.conversation?.id ||
-        oldWidget.active != widget.active) {
-      _syncPolling();
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _syncPolling();
-
-  void _syncPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = null;
-    if (!widget.active ||
-        widget.conversation == null ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-      return;
-    }
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) => unawaited(_refreshSelectedThread()),
-    );
   }
 
   Future<void> _loadRecipients() async {
-    setState(() => _loadingRecipients = true);
     try {
-      final page = await ref.read(messagesRepositoryProvider).getRecipients();
-      if (mounted) setState(() => _recipients = page.items);
+      await ref.read(sessionDirectPanelProvider.notifier).loadRecipients();
     } catch (_) {
       if (mounted) {
         ErrorHandler.showErrorSnackBar(context, 'Could not load recipients.');
       }
-    } finally {
-      if (mounted) setState(() => _loadingRecipients = false);
     }
   }
 
   Future<void> _openRecipient(String? slug) async {
-    if (slug == null || slug.isEmpty || _openingRecipient) return;
-    setState(() => _openingRecipient = true);
+    if (slug == null || slug.isEmpty) return;
     try {
-      final summary = await ref
-          .read(messagesRepositoryProvider)
+      await ref
+          .read(sessionDirectPanelProvider.notifier)
           .openConversation(slug);
-      if (mounted) widget.onSelect(summary);
     } catch (_) {
       if (mounted) {
         ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
       }
-    } finally {
-      if (mounted) setState(() => _openingRecipient = false);
     }
   }
 
-  Future<void> _refreshSelectedThread() async {
-    final id = widget.conversation?.id;
-    if (!mounted || _refreshing || id == null) return;
-    _refreshing = true;
+  Future<void> _selectConversation(String conversationId) async {
     try {
-      await ref.read(threadProvider(id).notifier).refresh();
-      if (!_isSelectedAndForeground(id)) return;
-      await ref.read(messagesRepositoryProvider).markAsRead(id);
-      if (_isSelectedAndForeground(id)) {
-        final account = ref.read(authControllerProvider).user?.slug.value;
-        if (account != null) {
-          await ref.read(inboxUnreadProvider(account).notifier).refresh();
-        }
-      }
+      await ref
+          .read(sessionDirectPanelProvider.notifier)
+          .selectConversation(conversationId);
     } catch (_) {
-      // Keep showing the last successfully loaded messages while offline.
-    } finally {
-      _refreshing = false;
+      if (mounted) {
+        ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
+      }
     }
-  }
-
-  bool _isSelectedAndForeground(String id) =>
-      mounted &&
-      widget.conversation?.id == id &&
-      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-
-  @override
-  void dispose() {
-    _pollTimer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   @override
@@ -1052,44 +1019,49 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
     final isKeeper = widget.isKeeper;
     final conversation = widget.conversation;
     final opening = widget.opening;
-    final onSelect = widget.onSelect;
     final selected = conversation;
     final conversationIds = _threadConversations.keys.toList();
     final inboxItems = ref.watch(conversationsProvider);
+    final directState = ref.watch(sessionDirectPanelProvider);
+    final recipients = directState.recipients;
     final inbox = isKeeper && selected == null
         ? ListView(
             children: [
-              if (_recipients == null)
+              if (recipients == null)
                 ListTile(
                   title: const Text('Find a recipient'),
-                  trailing: _loadingRecipients
+                  trailing: directState.loadingRecipients
                       ? const SizedBox.square(
                           dimension: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.person_search),
-                  onTap: _loadingRecipients ? null : _loadRecipients,
+                  onTap: directState.loadingRecipients ? null : _loadRecipients,
                 )
               else ...[
                 ListTile(
                   title: const Text('Back to conversations'),
                   leading: const Icon(Icons.arrow_back),
-                  onTap: () => setState(() => _recipients = null),
+                  onTap: () => ref
+                      .read(sessionDirectPanelProvider.notifier)
+                      .clearRecipients(),
                 ),
-                for (final recipient in _recipients!)
+                for (final recipient in recipients)
                   ListTile(
                     title: Text(recipient.name),
+                    enabled: !directState.openingConversation,
                     onTap: () => _openRecipient(recipient.slug),
                   ),
               ],
-              if (_recipients == null) ...[
+              if (recipients == null) ...[
                 if (inboxItems.isEmpty)
                   const ListTile(title: Text('No direct conversations yet.')),
                 for (final item in inboxItems)
                   ListTile(
                     title: Text(item.peer.name),
                     subtitle: Text(item.lastMessage?.text ?? ''),
-                    onTap: () => onSelect(item),
+                    enabled: !directState.openingConversation,
+                    onTap: () => unawaited(_selectConversation(item.id)),
                   ),
               ],
             ],

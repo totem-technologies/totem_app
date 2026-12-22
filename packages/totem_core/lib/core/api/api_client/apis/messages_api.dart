@@ -513,7 +513,7 @@ final class MessagesApi with ApiExecutor {
   /// Keeper-only, ephemeral Everyone message event delivered via LiveKit.
   ///
   /// `POST /api/mobile/protected/messages/sessions/{session_slug}/everyone`
-  Future<ApiResult<void, RoomErrorResponse>> totemMessagingEveryoneMessage({
+  Future<ApiResult<void, RoomErrorResponse>> messagesEveryone({
     required String sessionSlug,
     required EveryoneMessageRequest body,
     RequestOptions? options,

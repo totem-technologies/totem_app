@@ -10,6 +10,7 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
@@ -1091,6 +1092,8 @@ class SessionController extends _$SessionController {
         }
       case TransportPacketReceived():
         break;
+      case TransportMessagingChanged():
+        ref.read(messageSyncProvider.notifier).refresh();
       case TransportParticipantChanged(:final participant, :final present):
         if (present) {
           _onParticipantConnected(participant);

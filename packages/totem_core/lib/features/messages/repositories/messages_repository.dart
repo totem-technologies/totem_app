@@ -13,6 +13,8 @@ abstract class MessagesRepository {
 
   Future<ConversationSummarySchema> openConversation(String recipientSlug);
 
+  Future<ConversationSummarySchema> getConversation(String conversationId);
+
   Future<PagedRecipientSchema> getRecipients({
     String? search,
     int limit = 50,
@@ -79,6 +81,15 @@ class ApiMessagesRepository implements MessagesRepository {
       );
 
   @override
+  Future<ConversationSummarySchema> getConversation(String conversationId) =>
+      RepositoryUtils.handleApiCall(
+        apiCall: () => _api.messages.messagesConversationDetail(
+          conversationId: conversationId,
+        ),
+        operationName: 'load conversation',
+      );
+
+  @override
   Future<PagedRecipientSchema> getRecipients({
     String? search,
     int limit = 50,
@@ -135,17 +146,14 @@ class ApiMessagesRepository implements MessagesRepository {
     String conversationId, {
     int page = 1,
     int perPage = 50,
-  }) async {
-    final response = await RepositoryUtils.handleApiCall(
-      apiCall: () => _api.messages.messagesHistory(
-        conversationId: conversationId,
-        page: page,
-        perPage: perPage,
-      ),
-      operationName: 'load message history',
-    );
-    return response;
-  }
+  }) => RepositoryUtils.handleApiCall(
+    apiCall: () => _api.messages.messagesHistory(
+      conversationId: conversationId,
+      page: page,
+      perPage: perPage,
+    ),
+    operationName: 'load message history',
+  );
 
   @override
   Future<MessageSchema> sendMessage(
@@ -153,54 +161,45 @@ class ApiMessagesRepository implements MessagesRepository {
     String text, {
     String? clientMessageId,
     String? sessionSlug,
-  }) async {
-    final response = await RepositoryUtils.handleApiCall(
-      apiCall: () => _api.messages.messagesSend(
-        conversationId: conversationId,
-        body: SendMessageSchema(
-          text: text,
-          clientMessageId: clientMessageId ?? const Uuid().v4(),
-          sessionSlug: sessionSlug == null
-              ? const Omittable.absent()
-              : Omittable(sessionSlug),
-        ),
+  }) => RepositoryUtils.handleApiCall(
+    apiCall: () => _api.messages.messagesSend(
+      conversationId: conversationId,
+      body: SendMessageSchema(
+        text: text,
+        clientMessageId: clientMessageId ?? const Uuid().v4(),
+        sessionSlug: sessionSlug == null
+            ? const Omittable.absent()
+            : Omittable(sessionSlug),
       ),
-      operationName: 'send message',
-    );
-    return response;
-  }
+    ),
+    operationName: 'send message',
+  );
 
   @override
   Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
-  ) async {
-    final response = await RepositoryUtils.handleApiCall<MessageSchema>(
-      apiCall: () => _api.messages.messagesEdit(
-        conversationId: conversationId,
-        messageId: messageId,
-        body: EditMessageSchema(text: text),
-      ),
-      operationName: 'edit message',
-    );
-    return response;
-  }
+  ) => RepositoryUtils.handleApiCall<MessageSchema>(
+    apiCall: () => _api.messages.messagesEdit(
+      conversationId: conversationId,
+      messageId: messageId,
+      body: EditMessageSchema(text: text),
+    ),
+    operationName: 'edit message',
+  );
 
   @override
   Future<MessageSchema> deleteMessage(
     String conversationId,
     String messageId,
-  ) async {
-    final response = await RepositoryUtils.handleApiCall<MessageSchema>(
-      apiCall: () => _api.messages.messagesDelete(
-        conversationId: conversationId,
-        messageId: messageId,
-      ),
-      operationName: 'delete message',
-    );
-    return response;
-  }
+  ) => RepositoryUtils.handleApiCall<MessageSchema>(
+    apiCall: () => _api.messages.messagesDelete(
+      conversationId: conversationId,
+      messageId: messageId,
+    ),
+    operationName: 'delete message',
+  );
 
   @override
   Future<void> markAsRead(String conversationId) async {

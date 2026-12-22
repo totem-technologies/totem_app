@@ -1409,6 +1409,9 @@ void main() {
       ];
       for (final conversation in conversations) {
         when(
+          () => repository.getConversation(conversation.id),
+        ).thenAnswer((_) async => conversation);
+        when(
           () => repository.getMessagePage(
             conversation.id,
             page: any(named: 'page'),
@@ -1485,6 +1488,9 @@ void main() {
         isUnread: false,
         canSend: true,
       );
+      when(
+        () => repository.getConversation('persistent-conversation'),
+      ).thenAnswer((_) async => conversation);
       when(
         () => repository.getMessagePage(
           'persistent-conversation',
