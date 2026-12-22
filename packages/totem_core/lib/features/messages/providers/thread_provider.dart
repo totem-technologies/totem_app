@@ -54,6 +54,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   bool _revoked = false;
   bool _loadingMore = false;
   bool _refreshing = false;
+  Future<void>? _refreshFuture;
   late _ThreadBuildScope _scope;
 
   bool get isRevoked => _revoked;
@@ -64,6 +65,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     ref.onDispose(() => scope.active = false);
     _loadingMore = false;
     _refreshing = false;
+    _refreshFuture = null;
     _page = 1;
     _loadedCount = 0;
     _totalCount = 0;
@@ -97,12 +99,18 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   bool _isCurrent(_ThreadBuildScope scope) => ref.mounted && scope.active;
 
-  Future<void> refresh() async {
-    if (_revoked || _refreshing || !ref.mounted) return;
+  Future<void> refresh() {
+    if (_revoked || !ref.mounted) return Future<void>.value();
+    return _refreshFuture ??= _refresh();
+  }
+
+  Future<void> _refresh() async {
     _refreshing = true;
     final scope = _scope;
     _changedDuringRefresh.clear();
     try {
+      if (state.isLoading) await future;
+      if (!_isCurrent(scope) || _revoked) return;
       final repository = ref.read(messagesRepositoryProvider);
       final previous = state.value ?? const <MessageSchema>[];
       final previousTailId = previous.isEmpty ? null : previous.last.id;
@@ -161,16 +169,18 @@ class ThreadNotifier extends _$ThreadNotifier {
     } finally {
       if (_isCurrent(scope)) {
         _refreshing = false;
+        _refreshFuture = null;
         _changedDuringRefresh.clear();
       }
     }
   }
 
-  Future<void> acknowledgeRead() async {
-    if (_revoked || !ref.mounted) return;
+  Future<bool> acknowledgeRead() async {
+    if (_revoked || !ref.mounted) return false;
     final scope = _scope;
     try {
       await ref.read(messagesRepositoryProvider).markAsRead(conversationId);
+      return true;
     } catch (error) {
       if (ref.mounted && _isCurrent(scope) && _isRevocation(error)) {
         _revoke();

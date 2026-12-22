@@ -30,6 +30,8 @@ class ThreadScreen extends ConsumerStatefulWidget {
 }
 
 class _ThreadScreenState extends ConsumerState<ThreadScreen> {
+  MessageSync? _messageSync;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -44,13 +46,22 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _messageSync?.clearVisibleConversation(widget.conversationId);
+    super.dispose();
+  }
+
   void _reportVisibility() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final isVisible = ModalRoute.of(context)?.isCurrent == true;
-      ref
-          .read(messageSyncProvider.notifier)
-          .setVisibleConversation(isVisible ? widget.conversationId : null);
+      final messageSync = ref.read(messageSyncProvider.notifier);
+      _messageSync = messageSync;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        messageSync.setVisibleConversation(widget.conversationId);
+      } else {
+        messageSync.clearVisibleConversation(widget.conversationId);
+      }
     });
   }
 

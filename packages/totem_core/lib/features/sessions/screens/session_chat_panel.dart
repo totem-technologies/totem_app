@@ -97,6 +97,8 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
   ScrollController get scrollController =>
       widget.scrollController ?? (_localController ??= ScrollController());
 
+  MessageSync? _messageSync;
+  String? _visibleDirectConversationId;
   var _dropdownOpen = false;
   var _directMode = false;
   var _lastDirectChatRequest = 0;
@@ -148,6 +150,10 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
 
   @override
   void dispose() {
+    final conversationId = _visibleDirectConversationId;
+    if (conversationId != null) {
+      _messageSync?.clearVisibleConversation(conversationId);
+    }
     _dropdownController.dispose();
     _localController?.dispose();
     super.dispose();
@@ -220,6 +226,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
 
   @override
   Widget build(BuildContext context) {
+    _messageSync ??= ref.read(messageSyncProvider.notifier);
     ref
       // Scroll on arrival rather than on a length change during build: a thread
       // switch no longer counts as an arrival, and two threads of equal length
@@ -297,10 +304,12 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     final directIsKeeper = canMessageParticipants;
     final directMode = _directMode && directEnabled;
     final directPanel = ref.watch(sessionDirectPanelProvider);
+    _visibleDirectConversationId = directPanel.conversation?.id;
     ref.listen(
       sessionDirectPanelProvider.select((state) => state.conversation?.id),
       (previous, next) {
         if (directMode) {
+          _visibleDirectConversationId = next;
           ref.read(messageSyncProvider.notifier).setVisibleConversation(next);
         }
       },

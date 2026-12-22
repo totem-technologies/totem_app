@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
-import 'package:fake_async/fake_async.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -46,26 +46,6 @@ class _MutableAuthController extends AuthController {
   Future<void> deleteAccount() async {}
   @override
   Future<void> logout() async {}
-}
-
-class _CountingMessagesRepository implements MessagesRepository {
-  int requests = 0;
-
-  @override
-  Future<ConversationPageSchema> getInbox({
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    requests++;
-    return const ConversationPageSchema(
-      count: 0,
-      items: [],
-      totalUnreadCount: 0,
-    );
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _MessagesRepository implements MessagesRepository {
@@ -127,49 +107,6 @@ void main() {
       ).equals(7);
     },
   );
-
-  test('uses one timer at the shortest active host interval', () {
-    fakeAsync((async) {
-      final repository = _CountingMessagesRepository();
-      final container = ProviderContainer(
-        overrides: [
-          messagesRepositoryProvider.overrideWithValue(repository),
-          authControllerProvider.overrideWith(_MutableAuthController.new),
-        ],
-      );
-      final subscription = container.listen(
-        inboxUnreadProvider('account-a'),
-        (_, _) {},
-      );
-      final notifier = container.read(
-        inboxUnreadProvider('account-a').notifier,
-      );
-      final shell = Object();
-      final session = Object();
-
-      notifier.startPolling(shell, const Duration(seconds: 60));
-      async.flushMicrotasks();
-      notifier.startPolling(session, const Duration(seconds: 10));
-      async.flushMicrotasks();
-      (container.read(authControllerProvider.notifier)
-              as _MutableAuthController)
-          .emitSameAccount();
-      async.flushMicrotasks();
-      check(repository.requests).equals(1);
-
-      async
-        ..elapse(const Duration(seconds: 10))
-        ..flushMicrotasks();
-      check(repository.requests).equals(2);
-
-      notifier
-        ..stopPolling(session)
-        ..stopPolling(shell);
-      subscription.close();
-      container.dispose();
-      async.flushMicrotasks();
-    });
-  });
 
   test('queues one forced refresh behind an in-flight request', () async {
     final repository = _MessagesRepository();

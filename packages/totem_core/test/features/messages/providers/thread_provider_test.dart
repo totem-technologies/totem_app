@@ -114,6 +114,47 @@ MessageSchema _message(
 );
 
 void main() {
+  test('concurrent refresh callers await the active refresh', () async {
+    final gate = Completer<void>();
+    final refreshStarted = Completer<void>();
+    final repository = _MessagesRepository()
+      ..beforeRead = (page, read) async {
+        if (read == 2) {
+          refreshStarted.complete();
+          await gate.future;
+        }
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+
+    repository.messages = [_message('refreshed')];
+    final notifier = container.read(provider.notifier);
+    final firstRefresh = notifier.refresh();
+    final secondRefresh = notifier.refresh();
+    var secondCompleted = false;
+    secondRefresh.then((_) => secondCompleted = true);
+
+    await refreshStarted.future;
+    check(repository.reads).equals(2);
+    check(secondCompleted).isFalse();
+
+    gate.complete();
+    await Future.wait([firstRefresh, secondRefresh]);
+    check(secondCompleted).isTrue();
+    check(
+      container.read(provider).requireValue.single.text,
+    ).equals('refreshed');
+  });
+
   test('refresh and edit replace messages with the same id', () async {
     final repository = _MessagesRepository();
     final container = ProviderContainer(

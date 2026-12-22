@@ -11,6 +11,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
 
@@ -24,6 +25,25 @@ UserSchema _user() => UserSchema(
   slug: const Omittable('account-a'),
   isStaff: false,
 );
+
+class _SessionScopeSignal extends ConsumerStatefulWidget {
+  const _SessionScopeSignal();
+
+  @override
+  ConsumerState<_SessionScopeSignal> createState() =>
+      _SessionScopeSignalState();
+}
+
+class _SessionScopeSignalState extends ConsumerState<_SessionScopeSignal> {
+  @override
+  void initState() {
+    super.initState();
+    ref.read(messageSyncProvider.notifier).setSessionActive(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
 
 class _MessagesRepository implements MessagesRepository {
   _MessagesRepository({this.holdFirst = false});
@@ -83,6 +103,43 @@ void main() {
         ..flushMicrotasks();
       check(repository.inboxRequests).equals(2);
     });
+  });
+
+  testWidgets('stops the root timer while a nested session is active', (
+    tester,
+  ) async {
+    final repository = _MessagesRepository();
+    final root = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(root.dispose);
+    final rootSubscription = root.listen(messageSyncProvider, (_, _) {});
+    addTearDown(rootSubscription.close);
+    root
+        .read(messageSyncProvider.notifier)
+        .didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+    check(repository.inboxRequests).equals(1);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: root,
+        child: ProviderScope(
+          overrides: [sessionScopeProvider.overrideWithValue(null)],
+          // Simulate the session controller forwarding its lifecycle from
+          // the nested session scope without starting a session controller.
+          child: const _SessionScopeSignal(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 60));
+    await tester.pump();
+    check(repository.inboxRequests).equals(1);
   });
 
   test(

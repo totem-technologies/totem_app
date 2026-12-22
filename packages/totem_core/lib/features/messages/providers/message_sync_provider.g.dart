@@ -20,16 +20,9 @@ final class MessageSyncProvider extends $NotifierProvider<MessageSync, void> {
         retry: null,
         name: r'messageSyncProvider',
         isAutoDispose: false,
-        dependencies: <ProviderOrFamily>[currentSessionStateProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
-          MessageSyncProvider.$allTransitiveDependencies0,
-          MessageSyncProvider.$allTransitiveDependencies1,
-        ],
+        dependencies: null,
+        $allTransitiveDependencies: null,
       );
-
-  static final $allTransitiveDependencies0 = currentSessionStateProvider;
-  static final $allTransitiveDependencies1 =
-      CurrentSessionStateProvider.$allTransitiveDependencies0;
 
   @override
   String debugGetCreateSourceHash() => _$messageSyncHash();
@@ -47,7 +40,7 @@ final class MessageSyncProvider extends $NotifierProvider<MessageSync, void> {
   }
 }
 
-String _$messageSyncHash() => r'1bf15d0c06bfaf47109746ff420be58156bb8ad1';
+String _$messageSyncHash() => r'fcc0a7df63f4724cd413cb89fa44282232e8b4e0';
 
 abstract class _$MessageSync extends $Notifier<void> {
   void build();

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -56,9 +54,6 @@ class InboxUnread extends _$InboxUnread {
   bool _refreshAgain = false;
   bool _accountActive = false;
   bool Function()? _isBuildActive;
-  final Map<Object, Duration> _pollingOwners = {};
-  Timer? _pollTimer;
-  void Function()? _closePollKeepAlive;
 
   @override
   InboxState build(String accountSlug) {
@@ -69,10 +64,6 @@ class InboxUnread extends _$InboxUnread {
       buildActive = false;
       _refreshing = null;
       _refreshAgain = false;
-      _pollingOwners.clear();
-      _stopPollTimer();
-      _closePollKeepAlive?.call();
-      _closePollKeepAlive = null;
     });
     final auth = ref.watch(
       authControllerProvider.select(
@@ -86,10 +77,6 @@ class InboxUnread extends _$InboxUnread {
     if (_accountActive != active) {
       _accountActive = active;
       if (!active) {
-        _pollingOwners.clear();
-        _stopPollTimer();
-        _closePollKeepAlive?.call();
-        _closePollKeepAlive = null;
         _refreshAgain = false;
         _refreshing = null;
       }
@@ -114,7 +101,17 @@ class InboxUnread extends _$InboxUnread {
       if (force) _refreshAgain = true;
       return pending;
     }
-    return _refreshing = _load(clear, isBuildActive);
+    return _refreshing = _runRefresh(clear, isBuildActive);
+  }
+
+  Future<void> _runRefresh(bool clear, bool Function() isBuildActive) async {
+    var clearNext = clear;
+    do {
+      _refreshAgain = false;
+      await _load(clearNext, isBuildActive);
+      clearNext = false;
+    } while (_refreshAgain && isBuildActive() && _isCurrentAccount);
+    if (isBuildActive()) _refreshing = null;
   }
 
   Future<void> _load(bool clear, bool Function() isBuildActive) async {
@@ -170,13 +167,6 @@ class InboxUnread extends _$InboxUnread {
       }
     } finally {
       keepAlive.close();
-      if (isBuildActive()) {
-        _refreshing = null;
-        if (_refreshAgain && _isCurrentAccount) {
-          _refreshAgain = false;
-          unawaited(refresh(force: true));
-        }
-      }
     }
   }
 
@@ -215,39 +205,18 @@ class InboxUnread extends _$InboxUnread {
     }
   }
 
-  void Function() startPolling(Object owner, Duration interval) {
-    if (!_isCurrentAccount) return () {};
-    final wasEmpty = _pollingOwners.isEmpty;
-    _pollingOwners[owner] = interval;
-    _closePollKeepAlive ??= ref.keepAlive().close;
-    _restartPollTimer();
-    if (wasEmpty) unawaited(refresh().catchError((Object _) {}));
-    return () => stopPolling(owner);
-  }
-
-  void stopPolling(Object owner) {
-    _pollingOwners.remove(owner);
-    if (_pollingOwners.isEmpty) {
-      _stopPollTimer();
-      _closePollKeepAlive?.call();
-      _closePollKeepAlive = null;
-    } else {
-      _restartPollTimer();
-    }
-  }
-
-  void _restartPollTimer() {
-    _stopPollTimer();
-    if (_pollingOwners.isEmpty || !_isCurrentAccount) return;
-    final interval = _pollingOwners.values.reduce((a, b) => a < b ? a : b);
-    _pollTimer = Timer.periodic(
-      interval,
-      (_) => unawaited(refresh().catchError((Object _) {})),
+  void markRead(String conversationId) {
+    if (!_isCurrentAccount) return;
+    final index = state.items.indexWhere((item) => item.id == conversationId);
+    if (index < 0 || !state.items[index].isUnread) return;
+    final items = [...state.items];
+    items[index] = items[index].copyWith(isUnread: false);
+    state = state.copyWith(
+      items: items,
+      totalUnreadCount: (state.totalUnreadCount - 1).clamp(
+        0,
+        state.totalUnreadCount,
+      ),
     );
-  }
-
-  void _stopPollTimer() {
-    _pollTimer?.cancel();
-    _pollTimer = null;
   }
 }

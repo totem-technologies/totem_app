@@ -6,19 +6,19 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
-import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
-import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 part 'message_sync_provider.g.dart';
 
-@Riverpod(keepAlive: true, dependencies: [currentSessionState])
+@Riverpod(keepAlive: true)
 class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   static const _interval = Duration(seconds: 60);
 
   Timer? _timer;
   bool? _foreground;
   bool _refreshRequested = false;
+  bool _notificationRequested = false;
   bool _observing = false;
+  bool _sessionActive = false;
   String? _accountSlug;
   String? _visibleConversationId;
   Future<void>? _outstanding;
@@ -30,7 +30,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         ? auth.user?.slug.value
         : null;
     _accountSlug = account;
-    final session = ref.read(currentSessionStateProvider);
+
     ref.listen(authControllerProvider, (_, next) {
       final nextAccount = next.status == AuthStatus.authenticated
           ? next.user?.slug.value
@@ -40,11 +40,6 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       _visibleConversationId = null;
       _cancelTimer();
       if (_foreground == true && nextAccount != null) refresh();
-    });
-    ref.listen(currentSessionStateProvider, (previous, next) {
-      _cancelTimer();
-      if (_sessionConnectionChanged(previous, next)) refresh();
-      _scheduleIfAllowed();
     });
 
     if (!_observing) {
@@ -65,7 +60,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         if (ref.mounted && _accountSlug == account) refresh();
       });
     }
-    if (_foreground! && account != null && !_sessionBlocksTimer(session)) {
+    if (_foreground! && account != null && !_sessionActive) {
       _schedule();
     } else {
       _cancelTimer();
@@ -76,6 +71,17 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     if (_visibleConversationId == conversationId) return;
     _visibleConversationId = conversationId;
     if (conversationId != null) refresh();
+  }
+
+  void clearVisibleConversation(String conversationId) {
+    if (_visibleConversationId == conversationId) setVisibleConversation(null);
+  }
+
+  void setSessionActive(bool active) {
+    if (!ref.mounted || _sessionActive == active) return;
+    _sessionActive = active;
+    _cancelTimer();
+    if (!active) refresh();
   }
 
   Future<void> refresh() {
@@ -96,9 +102,10 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   }
 
   Future<void> refreshFromNotification() {
-    if (_sessionBlocksTimer(ref.read(currentSessionStateProvider))) {
+    if (_sessionActive) {
       return Future<void>.value();
     }
+    _notificationRequested = true;
     return refresh();
   }
 
@@ -114,24 +121,30 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   }
 
   Future<void> _drain() async {
-    while (_refreshRequested && ref.mounted && _foreground == true) {
+    while (_refreshRequested &&
+        ref.mounted &&
+        (_foreground == true || _notificationRequested)) {
       _refreshRequested = false;
+      _notificationRequested = false;
       final account = _accountSlug;
       if (account == null) continue;
       try {
         ref.read(inboxUnreadProvider(account));
-        await ref
-            .read(inboxUnreadProvider(account).notifier)
-            .refresh(force: true);
+        await ref.read(inboxUnreadProvider(account).notifier).refresh();
         final conversationId = _visibleConversationId;
         if (!_isCurrent(account) || conversationId == null) continue;
         await ref.read(threadProvider(conversationId).notifier).refresh();
         if (_isCurrent(account) &&
             _visibleConversationId == conversationId &&
             _foreground == true) {
-          await ref
+          final acknowledged = await ref
               .read(threadProvider(conversationId).notifier)
               .acknowledgeRead();
+          if (acknowledged && _isCurrent(account)) {
+            ref
+                .read(inboxUnreadProvider(account).notifier)
+                .markRead(conversationId);
+          }
         }
       } catch (_) {
         // The next explicit trigger or foreground timer retries failed requests.
@@ -145,22 +158,8 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       _accountSlug == account &&
       ref.read(authControllerProvider).user?.slug.value == account;
 
-  bool _sessionConnectionChanged(
-    SessionRoomState? previous,
-    SessionRoomState? next,
-  ) =>
-      (previous == null) != (next == null) ||
-      previous?.connection.state != next?.connection.state ||
-      previous?.connection.isReconnecting != next?.connection.isReconnecting;
-
-  bool _sessionBlocksTimer(SessionRoomState? session) =>
-      session != null &&
-      (session.connection.state == RoomConnectionState.connecting ||
-          session.connection.state == RoomConnectionState.connected ||
-          session.connection.isReconnecting);
-
   void _scheduleIfAllowed() {
-    if (_sessionBlocksTimer(ref.read(currentSessionStateProvider))) return;
+    if (_sessionActive) return;
     _schedule();
   }
 
@@ -171,7 +170,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         _accountSlug == null) {
       return;
     }
-    if (_sessionBlocksTimer(ref.read(currentSessionStateProvider))) return;
+    if (_sessionActive) return;
     _timer = Timer(_interval, () {
       _timer = null;
       unawaited(refresh());

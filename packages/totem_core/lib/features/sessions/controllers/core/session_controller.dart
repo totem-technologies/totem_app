@@ -97,6 +97,7 @@ enum SessionDisconnectedReason {
 @riverpod
 class SessionController extends _$SessionController {
   SessionRoomState get admissionState => state;
+  MessageSync? _messageSync;
   SessionRuntime? _runtime;
   SessionRuntime get runtime =>
       _runtime ?? (throw StateError('Session runtime is not initialized'));
@@ -343,6 +344,12 @@ class SessionController extends _$SessionController {
     (RoomConnectionState, RoomStatus, String, bool?, String?, bool)?
     admissionInputs;
     listenSelf((_, next) {
+      final messageSync = ref.read(messageSyncProvider.notifier);
+      _messageSync = messageSync;
+      messageSync.setSessionActive(
+        next.connection.state == RoomConnectionState.connected ||
+            next.connection.isReconnecting,
+      );
       devices.syncWithSession();
       final connection = transport;
       final inputs = (
@@ -371,6 +378,7 @@ class SessionController extends _$SessionController {
     }, fireImmediately: true);
 
     ref.onDispose(() {
+      _messageSync?.setSessionActive(false);
       unawaited(
         ownedRuntime.dispose().catchError((
           Object error,
