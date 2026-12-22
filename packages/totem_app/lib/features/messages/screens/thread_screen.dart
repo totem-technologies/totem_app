@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 
 import 'package:totem_core/shared/totem_icons.dart';
 
@@ -21,7 +21,7 @@ class ThreadScreen extends StatelessWidget {
   });
 
   final String conversationId;
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
   final String? sessionSlug;
 
   @override
@@ -50,7 +50,7 @@ class ThreadScreen extends StatelessWidget {
 class _ThreadHeader extends StatelessWidget {
   const _ThreadHeader({required this.conversation});
 
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
 
   @override
   Widget build(BuildContext context) {
@@ -76,14 +76,14 @@ class _ThreadHeader extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               UserAvatar.custom(
-                seed: peer?.profileAvatarSeed,
+                seed: peer.profileAvatarSeed,
                 radius: 23,
                 borderWidth: 0,
               ),
               const SizedBox(width: 15),
               Expanded(
                 child: Text(
-                  peer?.name ?? 'Unknown',
+                  peer.name,
                   style: const TextStyle(
                     color: AppTheme.textHeading,
                     fontSize: 17,

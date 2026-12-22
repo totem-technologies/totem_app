@@ -184,7 +184,9 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
 
     check(repository.calls).equals(2);
-    check(container.read(inboxUnreadProvider('account-a'))).equals(3);
+    check(
+      container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+    ).equals(3);
     check(tester.widgetList(findPendingBadge())).length.equals(1);
     check(container.read(sessionChatSelectedProvider)).isFalse();
     await tester.pumpWidget(const SizedBox.shrink());

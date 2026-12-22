@@ -148,7 +148,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton>
 
     final serverUnreadCount = accountSlug == null
         ? 0
-        : ref.watch(inboxUnreadProvider(accountSlug));
+        : ref.watch(inboxUnreadProvider(accountSlug)).totalUnreadCount;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final latestAuth = ref.read(authControllerProvider);

@@ -16,7 +16,7 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
@@ -70,7 +70,7 @@ class BottomNavScaffold extends ConsumerWidget {
         : null;
     final unreadCount = accountSlug == null
         ? 0
-        : ref.watch(inboxUnreadProvider(accountSlug));
+        : ref.watch(inboxUnreadProvider(accountSlug)).totalUnreadCount;
     final visibleRoutes = _visibleRoutes;
     final currentRoute = visibleRoutes.firstWhere(
       (route) => currentPath.startsWith(route.path),
@@ -815,7 +815,7 @@ class AppTotemRouter extends TotemRouter {
             final conversationId = state.pathParameters['conversationId'] ?? '';
             final extra = state.extra;
             final conversation = switch (extra) {
-              Conversation value => value,
+              ConversationSummarySchema value => value,
               ThreadRouteExtra value => value.conversation,
               _ => null,
             };
@@ -901,10 +901,9 @@ class AppTotemRouter extends TotemRouter {
                       .read(messagesRepositoryProvider)
                       .openConversation(recipientSlug);
                   if (!context.mounted) return;
-                  final conversation = Conversation.fromApi(summary);
                   context.push(
-                    RouteNames.messageThread(conversation.id),
-                    extra: ThreadRouteExtra(conversation, slug),
+                    RouteNames.messageThread(summary.id),
+                    extra: ThreadRouteExtra(summary, slug),
                   );
                 },
               ),

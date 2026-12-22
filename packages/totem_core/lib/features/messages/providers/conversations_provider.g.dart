@@ -15,13 +15,11 @@ final conversationsProvider = ConversationsProvider._();
 final class ConversationsProvider
     extends
         $FunctionalProvider<
-          AsyncValue<List<Conversation>>,
-          List<Conversation>,
-          FutureOr<List<Conversation>>
+          List<ConversationSummarySchema>,
+          List<ConversationSummarySchema>,
+          List<ConversationSummarySchema>
         >
-    with
-        $FutureModifier<List<Conversation>>,
-        $FutureProvider<List<Conversation>> {
+    with $Provider<List<ConversationSummarySchema>> {
   ConversationsProvider._()
     : super(
         from: null,
@@ -38,14 +36,24 @@ final class ConversationsProvider
 
   @$internal
   @override
-  $FutureProviderElement<List<Conversation>> $createElement(
+  $ProviderElement<List<ConversationSummarySchema>> $createElement(
     $ProviderPointer pointer,
-  ) => $FutureProviderElement(pointer);
+  ) => $ProviderElement(pointer);
 
   @override
-  FutureOr<List<Conversation>> create(Ref ref) {
+  List<ConversationSummarySchema> create(Ref ref) {
     return conversations(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(List<ConversationSummarySchema> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<List<ConversationSummarySchema>>(
+        value,
+      ),
+    );
   }
 }
 
-String _$conversationsHash() => r'0579fdeb203cb819462bce09604c1c46fcdfe6b7';
+String _$conversationsHash() => r'a48d14853ffb158aa87a37b242fbb33cb14ee16f';

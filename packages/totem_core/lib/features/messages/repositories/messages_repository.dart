@@ -3,15 +3,12 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/services/api_service.dart';
 import 'package:totem_core/core/services/repository_utils.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+
 import 'package:uuid/uuid.dart';
 
 part 'messages_repository.g.dart';
 
 abstract class MessagesRepository {
-  Future<List<Conversation>> getConversations({int page = 1, int perPage = 50});
-
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50});
 
   Future<ConversationSummarySchema> openConversation(String recipientSlug);
@@ -29,64 +26,34 @@ abstract class MessagesRepository {
     int offset = 0,
   });
 
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
   });
 
-  Future<({List<Message> messages, int count})> getMessagePage(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    final messages = await getMessages(
-      conversationId,
-      page: page,
-      perPage: perPage,
-    );
-    return (messages: messages, count: messages.length);
-  }
-
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
     String? sessionSlug,
   });
 
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   );
 
-  Future<Message> deleteMessage(String conversationId, String messageId);
+  Future<MessageSchema> deleteMessage(String conversationId, String messageId);
 
   Future<void> markAsRead(String conversationId);
 }
 
 class ApiMessagesRepository implements MessagesRepository {
-  ApiMessagesRepository(this._api, {required this.currentUserSlug});
+  ApiMessagesRepository(this._api);
 
   final ClientApi _api;
-  final String? Function() currentUserSlug;
-
-  @override
-  Future<List<Conversation>> getConversations({
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    final response = await RepositoryUtils.handleApiCall(
-      apiCall: () =>
-          _api.messages.messagesConversations(page: page, perPage: perPage),
-      operationName: 'load conversations',
-    );
-    final userSlug = currentUserSlug();
-    return response.items
-        .map((item) => Conversation.fromApi(item, currentUserSlug: userSlug))
-        .toList();
-  }
 
   @override
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) =>
@@ -136,18 +103,7 @@ class ApiMessagesRepository implements MessagesRepository {
   );
 
   @override
-  Future<List<Message>> getMessages(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async => (await getMessagePage(
-    conversationId,
-    page: page,
-    perPage: perPage,
-  )).messages;
-
-  @override
-  Future<({List<Message> messages, int count})> getMessagePage(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
@@ -160,17 +116,11 @@ class ApiMessagesRepository implements MessagesRepository {
       ),
       operationName: 'load message history',
     );
-    final userSlug = currentUserSlug();
-    return (
-      messages: response.items
-          .map((item) => Message.fromApi(item, currentUserSlug: userSlug))
-          .toList(),
-      count: response.count,
-    );
+    return response;
   }
 
   @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
@@ -189,11 +139,11 @@ class ApiMessagesRepository implements MessagesRepository {
       ),
       operationName: 'send message',
     );
-    return Message.fromApi(response, currentUserSlug: currentUserSlug());
+    return response;
   }
 
   @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
@@ -206,11 +156,14 @@ class ApiMessagesRepository implements MessagesRepository {
       ),
       operationName: 'edit message',
     );
-    return Message.fromApi(response, currentUserSlug: currentUserSlug());
+    return response;
   }
 
   @override
-  Future<Message> deleteMessage(String conversationId, String messageId) async {
+  Future<MessageSchema> deleteMessage(
+    String conversationId,
+    String messageId,
+  ) async {
     final response = await RepositoryUtils.handleApiCall<MessageSchema>(
       apiCall: () => _api.messages.messagesDelete(
         conversationId: conversationId,
@@ -218,7 +171,7 @@ class ApiMessagesRepository implements MessagesRepository {
       ),
       operationName: 'delete message',
     );
-    return Message.fromApi(response, currentUserSlug: currentUserSlug());
+    return response;
   }
 
   @override
@@ -233,8 +186,5 @@ class ApiMessagesRepository implements MessagesRepository {
 @riverpod
 MessagesRepository messagesRepository(Ref ref) {
   ref.watch(authControllerProvider);
-  return ApiMessagesRepository(
-    ref.watch(apiServiceProvider),
-    currentUserSlug: () => ref.read(authControllerProvider).user?.slug.value,
-  );
+  return ApiMessagesRepository(ref.watch(apiServiceProvider));
 }

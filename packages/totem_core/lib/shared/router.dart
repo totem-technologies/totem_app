@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show AsyncValueGetter;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 
 class RouteNames {
   const RouteNames._();
@@ -68,7 +68,7 @@ class RouteNames {
 class ThreadRouteExtra {
   const ThreadRouteExtra(this.conversation, this.sessionSlug);
 
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
   final String sessionSlug;
 }
 

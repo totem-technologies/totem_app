@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -107,10 +107,9 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
           .read(messagesRepositoryProvider)
           .openConversation(slug);
       if (!mounted) return;
-      final conversation = Conversation.fromApi(summary);
       context.pushReplacement(
-        RouteNames.messageThread(conversation.id),
-        extra: conversation,
+        RouteNames.messageThread(summary.id),
+        extra: summary,
       );
     } catch (_) {
       if (mounted) {

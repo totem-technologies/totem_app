@@ -15,7 +15,7 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/features/keeper/screens/meet_user_card.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/shared/date.dart';
@@ -397,14 +397,10 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                                               event.space.author.slug.value!,
                                             );
                                         if (!context.mounted) return;
-                                        final conversation =
-                                            Conversation.fromApi(summary);
                                         context.push(
-                                          RouteNames.messageThread(
-                                            conversation.id,
-                                          ),
+                                          RouteNames.messageThread(summary.id),
                                           extra: ThreadRouteExtra(
-                                            conversation,
+                                            summary,
                                             event.slug,
                                           ),
                                         );

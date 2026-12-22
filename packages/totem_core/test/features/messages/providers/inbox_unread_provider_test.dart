@@ -32,6 +32,7 @@ class _MutableAuthController extends AuthController {
       state = AuthState.authenticated(user: _user(slug));
 
   void emitSameAccount() => state = AuthState.authenticated(user: state.user!);
+  void signOut() => state = AuthState.unauthenticated();
 
   @override
   bool get isAuthenticated => state.status == AuthStatus.authenticated;
@@ -70,6 +71,7 @@ class _CountingMessagesRepository implements MessagesRepository {
 class _MessagesRepository implements MessagesRepository {
   int requests = 0;
   final responses = [
+    Completer<ConversationPageSchema>(),
     Completer<ConversationPageSchema>(),
     Completer<ConversationPageSchema>(),
   ];
@@ -120,7 +122,9 @@ void main() {
       );
       await Future.wait([firstRefresh, secondRefresh]);
 
-      check(container.read(inboxUnreadProvider('account-a'))).equals(7);
+      check(
+        container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+      ).equals(7);
     },
   );
 
@@ -201,7 +205,107 @@ void main() {
     );
     await Future.wait([ordinaryRefresh, notificationRefresh]);
 
-    check(container.read(inboxUnreadProvider('account-a'))).equals(4);
+    check(
+      container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+    ).equals(4);
+  });
+
+  test(
+    'same-account reauthentication discards an old load without clearing the new refresh',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          authControllerProvider.overrideWith(_MutableAuthController.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = inboxUnreadProvider('account-a');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final oldRefresh = container.read(provider.notifier).refresh();
+
+      final auth =
+          container.read(authControllerProvider.notifier)
+              as _MutableAuthController;
+      final signOut = auth.signOut;
+      signOut();
+      check(container.read(provider).totalUnreadCount).equals(0);
+      auth.changeAccount('account-a');
+      final notifier = container.read(provider.notifier);
+      final newRefresh = notifier.refresh();
+      check(repository.requests).equals(2);
+
+      repository.responses[0].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 9),
+      );
+      await oldRefresh;
+      final followUpRefresh = notifier.refresh();
+      check(repository.requests).equals(2);
+      check(container.read(provider).totalUnreadCount).equals(0);
+
+      repository.responses[1].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 4),
+      );
+      await Future.wait([newRefresh, followUpRefresh]);
+      check(container.read(provider).totalUnreadCount).equals(4);
+    },
+  );
+
+  test('same-account reauthentication discards a pending next page', () async {
+    final repository = _MessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        messagesRepositoryProvider.overrideWithValue(repository),
+        authControllerProvider.overrideWith(_MutableAuthController.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = inboxUnreadProvider('account-a');
+    final subscription = container.listen(provider, (_, _) {});
+    addTearDown(subscription.close);
+    final notifier = container.read(provider.notifier);
+    final initialLoad = notifier.refresh(clear: true);
+    repository.responses[0].complete(
+      ConversationPageSchema(
+        count: 100,
+        items: List.generate(
+          50,
+          (index) => ConversationSummarySchema(
+            id: 'page-one-$index',
+            peer: PeerSchema(
+              name: 'Peer $index',
+              slug: 'peer-$index',
+              profileAvatarSeed: 'seed',
+              profileImage: null,
+            ),
+            lastMessage: null,
+            latestActivityAt: DateTime(2024),
+            isUnread: false,
+            canSend: true,
+          ),
+        ),
+        totalUnreadCount: 0,
+      ),
+    );
+    await initialLoad;
+
+    final loadMore = notifier.loadMore();
+    final auth =
+        container.read(authControllerProvider.notifier)
+            as _MutableAuthController;
+    final signOut = auth.signOut;
+    signOut();
+    check(container.read(provider).items).isEmpty();
+    auth.changeAccount('account-a');
+    check(container.read(provider).items).isEmpty();
+
+    repository.responses[1].complete(
+      const ConversationPageSchema(count: 100, items: [], totalUnreadCount: 9),
+    );
+    await loadMore;
+    check(container.read(provider).items).length.equals(0);
   });
 
   test(
@@ -232,7 +336,9 @@ void main() {
       );
       await refresh;
 
-      check(container.read(inboxUnreadProvider('account-a'))).equals(0);
+      check(
+        container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+      ).equals(0);
     },
   );
 }

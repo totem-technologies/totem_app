@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 
@@ -60,7 +60,11 @@ class _SharedConversationPollerState
       }
       final id = widget.conversationId;
       if (accountChanged) {
-        ref.invalidate(conversationsProvider);
+        if (_userSlug != null) {
+          unawaited(
+            ref.read(inboxUnreadProvider(_userSlug!).notifier).refresh(),
+          );
+        }
         if (id != null) ref.invalidate(threadProvider(id));
       }
       _authenticated = authenticated;
@@ -140,14 +144,16 @@ class _SharedConversationPollerState
       final id = widget.conversationId;
       final account = _userSlug;
       if (id == null) {
-        ref.invalidate(conversationsProvider);
+        if (account != null) {
+          await ref.read(inboxUnreadProvider(account).notifier).refresh();
+        }
         return;
       }
       await ref.read(threadProvider(id).notifier).refresh();
       if (!_isCurrentVisibleThread(account, id)) return;
       await ref.read(threadProvider(id).notifier).acknowledgeRead();
       if (_isCurrentVisibleThread(account, id)) {
-        ref.invalidate(conversationsProvider);
+        await ref.read(inboxUnreadProvider(account!).notifier).refresh();
       }
     } catch (_) {
       // The providers retain their current state and the next poll retries.

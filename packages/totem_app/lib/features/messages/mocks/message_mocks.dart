@@ -1,9 +1,6 @@
 // TODO(backend): Remove this file once real API endpoints are available.
 // All data here is stub data used until the backend ships the messaging APIs.
 
-import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-
 /// Person row shown in [NewMessageScreen] (keeper or participant).
 typedef MockPerson = ({String id, String name, String seed, String? subtitle});
 
@@ -145,28 +142,3 @@ const mockRecommendedKeepers = <MockRecommendedKeeper>[
   (name: 'Omar Khalil', seed: 'omar-khalil'),
   (name: 'Dr. Aisha Patel', seed: 'aisha-patel'),
 ];
-
-/// Builds a stub [Conversation] for navigation when the user taps a [MockPerson].
-Conversation conversationFromMockPerson(MockPerson person) => Conversation(
-  id: person.id,
-  peer: PeerSchema(
-    name: person.name,
-    slug: person.id,
-    profileAvatarSeed: person.seed,
-    profileImage: null,
-  ),
-  updatedAt: DateTime.now(),
-);
-
-/// Builds a stub [Conversation] for navigation when the user taps a [MockParticipant].
-Conversation conversationFromMockParticipant(MockParticipant participant) =>
-    Conversation(
-      id: participant.id,
-      peer: PeerSchema(
-        name: participant.name,
-        slug: participant.id,
-        profileAvatarSeed: '${participant.id}-seed',
-        profileImage: null,
-      ),
-      updatedAt: DateTime.now(),
-    );

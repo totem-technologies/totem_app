@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart' show AsyncValueGetter;
+import 'package:flutter/foundation.dart' show AsyncValueGetter, kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -225,7 +225,7 @@ class NotificationsService with WidgetsBindingObserver {
         ) {
           final payload = _decodePayload(message.data);
           final isMessageReceived = _isMessageReceivedPayload(message.data);
-          if (isMessageReceived) _handleMessageReceived();
+          if (isMessageReceived && !kIsWeb) _handleMessageReceived();
           if (message.notification != null && !isMessageReceived) {
             unawaited(
               showNotification(

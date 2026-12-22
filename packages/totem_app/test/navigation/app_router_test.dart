@@ -17,12 +17,19 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
+
+class _FixedInboxNotifier extends InboxUnread {
+  @override
+  InboxState build(String accountSlug) =>
+      const InboxState(totalUnreadCount: 12, page: 1);
+}
 
 class _FakeMessagesRepository implements MessagesRepository {
   _FakeMessagesRepository({this.totalUnreadCount = 0});
@@ -1027,10 +1034,12 @@ void main() {
       ),
       hasSeenWelcome: true,
       totalUnreadCount: 12,
+      extraOverrides: [
+        inboxUnreadProvider('user').overrideWith(_FixedInboxNotifier.new),
+      ],
     );
     await tester.pump();
     await tester.pump();
-
     check(find.text('12').evaluate().isNotEmpty).isTrue();
   });
 

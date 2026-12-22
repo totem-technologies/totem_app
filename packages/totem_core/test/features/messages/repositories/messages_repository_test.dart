@@ -35,17 +35,14 @@ void main() {
           body: jsonEncode(_messagePage([_message('message-1')])),
         ),
       );
-      final repository = ApiMessagesRepository(
-        _api(client),
-        currentUserSlug: () => null,
-      );
+      final repository = ApiMessagesRepository(_api(client));
 
       final page = await repository.getMessagePage(
         'conversation/1',
         page: 3,
         perPage: 12,
       );
-      final messages = page.messages;
+      final messages = page.items;
 
       check(page.count).equals(1);
       check(messages).length.equals(1);
@@ -76,12 +73,11 @@ void main() {
             ),
           ),
         );
-        final repository = ApiMessagesRepository(
-          _api(client),
-          currentUserSlug: () => null,
-        );
+        final repository = ApiMessagesRepository(_api(client));
 
-        final messages = await repository.getMessages('conversation-1');
+        final messages = (await repository.getMessagePage(
+          'conversation-1',
+        )).items;
 
         check(
           messages.map((message) => message.id).toList(),
@@ -100,12 +96,9 @@ void main() {
           body: jsonEncode({'message': 'Not found'}),
         ),
       );
-      final repository = ApiMessagesRepository(
-        _api(client),
-        currentUserSlug: () => null,
-      );
+      final repository = ApiMessagesRepository(_api(client));
 
-      await check(repository.getMessages('missing')).throws<Object>();
+      await check(repository.getMessagePage('missing')).throws<Object>();
     });
 
     test('sends, edits, deletes, and marks a conversation as read', () async {
@@ -117,10 +110,7 @@ void main() {
               : jsonEncode(_message('message-1')),
         ),
       );
-      final repository = ApiMessagesRepository(
-        _api(client),
-        currentUserSlug: () => null,
-      );
+      final repository = ApiMessagesRepository(_api(client));
 
       final sent = await repository.sendMessage(
         'conversation-1',

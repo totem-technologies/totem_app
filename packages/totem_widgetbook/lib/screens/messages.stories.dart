@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/features/messages/providers/conversations_provider.dart';
 import 'package:totem_widgetbook/design/screens/messages/catalog_messages_data.dart';
 import 'package:totem_widgetbook/design/screens/messages/messages_screen.dart';
 import 'package:totem_widgetbook/design/screens/messages/messages_tab_shell.dart';
@@ -51,6 +52,9 @@ final defaults = _Defaults(
       overrides: [
         messagesRepositoryProvider.overrideWithValue(
           CatalogMessagesRepository(empty: args.empty),
+        ),
+        conversationsProvider.overrideWithValue(
+          catalogInbox(empty: args.empty),
         ),
       ],
       child: MessagesTabShell(child: child),

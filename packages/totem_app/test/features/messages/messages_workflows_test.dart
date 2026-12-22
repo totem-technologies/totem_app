@@ -10,9 +10,6 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import '../auth/controllers/auth_test_support.dart';
 import 'package:totem_app/features/messages/screens/messages_screen.dart';
 
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -20,6 +17,7 @@ class _FakeMessagesRepository implements MessagesRepository {
   _FakeMessagesRepository({this.failReads = false});
 
   bool failReads;
+  bool failNextSend = false;
   final sent = <String>[];
   final inboxPages = <int>[];
   Completer<ConversationPageSchema>? pendingInboxPage;
@@ -36,65 +34,41 @@ class _FakeMessagesRepository implements MessagesRepository {
     profileImage: null,
   );
 
-  Message message(String text, {bool isOwn = false, String? clientMessageId}) =>
-      Message(
-        id: text,
-        conversationId: 'conversation',
-        senderId: isOwn ? 'me' : 'keeper',
-        text: text,
-        sentAt: DateTime(2024),
-        clientMessageId: clientMessageId,
-        isOwn: isOwn,
-      );
-
-  Conversation get conversation => Conversation(
-    id: 'conversation',
-    peer: peer,
-    updatedAt: DateTime(2024),
-    lastMessage: message('Earlier message'),
+  MessageSchema message(
+    String text, {
+    bool isOwn = false,
+    String? clientMessageId,
+  }) => MessageSchema(
+    id: text,
+    conversationId: 'conversation',
+    senderId: isOwn ? 'inbox-user' : 'keeper',
+    text: text,
+    sentAt: DateTime(2024),
+    clientMessageId: clientMessageId ?? text,
   );
 
   @override
-  Future<List<Conversation>> getConversations({
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    if (failReads) throw StateError('conversations unavailable');
-    return [conversation];
-  }
-
-  @override
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
   }) async {
     if (failReads) throw StateError('thread unavailable');
-    return [message('Earlier message')];
+    return MessagePageSchema(count: 1, items: [message('Earlier message')]);
   }
 
   @override
-  Future<({List<Message> messages, int count})> getMessagePage(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    final messages = await getMessages(
-      conversationId,
-      page: page,
-      perPage: perPage,
-    );
-    return (messages: messages, count: messages.length);
-  }
-
-  @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
     String? sessionSlug,
   }) async {
     sent.add(text);
+    if (failNextSend) {
+      failNextSend = false;
+      throw StateError('send failed');
+    }
     return message(text, isOwn: true, clientMessageId: clientMessageId);
   }
 
@@ -160,15 +134,17 @@ class _FakeMessagesRepository implements MessagesRepository {
   }) => throw UnimplementedError();
 
   @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   ) => throw UnimplementedError();
 
   @override
-  Future<Message> deleteMessage(String conversationId, String messageId) =>
-      throw UnimplementedError();
+  Future<MessageSchema> deleteMessage(
+    String conversationId,
+    String messageId,
+  ) => throw UnimplementedError();
 
   @override
   Future<void> markAsRead(String conversationId) async {}
@@ -206,31 +182,14 @@ final class _SignedInAuthController extends AuthController {
 
 void main() {
   test(
-    'conversations provider exposes repository failures and recovers on refresh',
-    () async {
-      final repository = _FakeMessagesRepository(failReads: true);
-      final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
-      );
-      addTearDown(container.dispose);
-
-      await check(
-        container.read(conversationsProvider.future),
-      ).throws<StateError>();
-
-      repository.failReads = false;
-      check(
-        await container.refresh(conversationsProvider.future),
-      ).length.equals(1);
-    },
-  );
-
-  test(
     'thread provider prepends a sent message and preserves loaded history',
     () async {
       final repository = _FakeMessagesRepository();
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -245,6 +204,46 @@ void main() {
         messages.map((message) => message.text).toList(),
       ).deepEquals(['A reply', 'Earlier message']);
       check(repository.sent).deepEquals(['A reply']);
+    },
+  );
+
+  test(
+    'failed optimistic send remains retryable without entering persisted state',
+    () async {
+      final repository = _FakeMessagesRepository()..failNextSend = true;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      await check(
+        container.read(provider.notifier).send('Retry me'),
+      ).throws<StateError>();
+      final notifier = container.read(provider.notifier);
+      check(notifier.pendingMessages.single.text).equals('Retry me');
+      check(notifier.pendingMessages.single.failed).isTrue();
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.text)
+            .toList(),
+      ).deepEquals(['Earlier message']);
+
+      await notifier.retry(notifier.pendingMessages.single.clientMessageId);
+      check(notifier.pendingMessages).isEmpty();
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.text)
+            .toList(),
+      ).deepEquals(['Retry me', 'Earlier message']);
     },
   );
 
@@ -387,7 +386,7 @@ void main() {
         .widget<RefreshIndicator>(find.byType(RefreshIndicator))
         .onRefresh();
     await tester.pump();
-    check(repository.inboxPages).deepEquals([1, 1, 2]);
+    check(repository.inboxPages).deepEquals([1, 1]);
 
     repository
       ..inboxAccount = 'New keeper'

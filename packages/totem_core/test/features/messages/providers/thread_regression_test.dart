@@ -3,34 +3,29 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
-import 'package:totem_core/features/messages/models/message.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 class _Repository implements MessagesRepository {
-  List<Message> messages = [_message('initial')];
-  Future<List<Message>> Function()? onRead;
+  List<MessageSchema> messages = [_message('initial')];
+  Future<List<MessageSchema>> Function()? onRead;
+  int readCalls = 0;
 
   @override
-  Future<({int count, List<Message> messages})> getMessagePage(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
   }) async {
-    final result = await onRead?.call() ?? messages;
-    return (count: result.length, messages: result);
+    readCalls++;
+    final items = await onRead?.call() ?? messages;
+    return MessagePageSchema(count: items.length, items: items);
   }
 
   @override
-  Future<List<Message>> getMessages(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async => await onRead?.call() ?? messages;
-
-  @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
@@ -38,14 +33,14 @@ class _Repository implements MessagesRepository {
   }) async => _message(text);
 
   @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   ) async => _message(text);
 
   @override
-  Future<Message> deleteMessage(
+  Future<MessageSchema> deleteMessage(
     String conversationId,
     String messageId,
   ) async => _message(messageId);
@@ -57,12 +52,13 @@ class _Repository implements MessagesRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Message _message(String text) => Message(
+MessageSchema _message(String text) => MessageSchema(
   id: text,
   conversationId: 'conversation',
   senderId: 'sender',
   text: text,
   sentAt: DateTime(2024),
+  clientMessageId: text,
 );
 
 void main() {
@@ -70,7 +66,7 @@ void main() {
     'late response from the previous account cannot replace current thread',
     () async {
       final repository = _Repository();
-      final oldResponse = Completer<List<Message>>();
+      final oldResponse = Completer<List<MessageSchema>>();
       repository.onRead = () => oldResponse.future;
       final container = ProviderContainer(
         overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
@@ -90,6 +86,32 @@ void main() {
       check(
         container.read(provider).requireValue.single.text,
       ).equals('current account');
+    },
+  );
+
+  test(
+    '404 during initial load revokes the thread without publishing data',
+    () async {
+      final repository = _Repository()
+        ..onRead = () async =>
+            throw AppDataException('missing', code: 'HTTP_ERROR_404');
+      final container = ProviderContainer(
+        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      final failed = Completer<Object>();
+      final subscription = container.listen(provider, (_, state) {
+        if (state.hasError) failed.complete(state.error!);
+      });
+      addTearDown(subscription.close);
+
+      check(await failed.future).isA<AppDataException>();
+
+      check(container.read(provider).hasError).isTrue();
+      check(container.read(provider.notifier).isRevoked).isTrue();
+      await container.read(provider.notifier).refresh();
+      check(repository.readCalls).equals(1);
     },
   );
 

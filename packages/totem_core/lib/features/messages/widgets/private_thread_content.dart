@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
@@ -36,7 +37,7 @@ class PrivateThreadContent extends ConsumerWidget {
   Future<void> _showMessageActions(
     BuildContext context,
     WidgetRef ref,
-    Message message,
+    MessageSchema message,
   ) async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -120,6 +121,8 @@ class PrivateThreadContent extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final messages = ref.watch(threadProvider(conversationId));
     final notifier = ref.read(threadProvider(conversationId).notifier);
+    final currentUserSlug = ref.watch(authControllerProvider).user?.slug.value;
+    final pending = notifier.pendingMessages;
     final sendEnabled =
         canSend &&
         messages.hasValue &&
@@ -154,20 +157,47 @@ class PrivateThreadContent extends ConsumerWidget {
                 controller: controller,
                 reverse: reverse,
                 padding: padding,
-                itemCount: items.length + (footer == null ? 0 : 1),
+                itemCount:
+                    items.length + pending.length + (footer == null ? 0 : 1),
                 itemBuilder: (context, index) {
-                  if (index == items.length) return footer!;
-                  final message = items[index];
+                  if (index == items.length + pending.length) return footer!;
+                  if (index < pending.length) {
+                    final message = pending[index];
+                    return Padding(
+                      padding: EdgeInsetsDirectional.only(bottom: itemSpacing),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          MessageBubble(
+                            text: message.text,
+                            timestamp: DateFormat.jm().format(message.sentAt),
+                            isOwn: true,
+                          ),
+                          if (message.failed)
+                            TextButton.icon(
+                              onPressed: () => unawaited(
+                                notifier.retry(message.clientMessageId),
+                              ),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Retry'),
+                            )
+                          else
+                            const Text('Sending…'),
+                        ],
+                      ),
+                    );
+                  }
+                  final message = items[index - pending.length];
+                  final isOwn =
+                      currentUserSlug != null &&
+                      message.senderId == currentUserSlug;
                   final bubble = MessageBubble(
-                    text: message.deletedAt != null
-                        ? 'Message deleted'
-                        : '${message.text ?? 'This message is unavailable.'}${message.editedAt != null ? ' (edited)' : ''}',
+                    text: message.deletedAt.value == null
+                        ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
+                        : 'Message deleted',
                     timestamp: DateFormat.jm().format(message.sentAt),
-                    isOwn: message.isOwn,
-                    onLongPress:
-                        message.isOwn &&
-                            message.deletedAt == null &&
-                            message.status == MessageDeliveryStatus.sent
+                    isOwn: isOwn,
+                    onLongPress: isOwn && message.deletedAt.value == null
                         ? () => _showMessageActions(context, ref, message)
                         : null,
                   );
@@ -175,50 +205,7 @@ class PrivateThreadContent extends ConsumerWidget {
                     padding: EdgeInsetsDirectional.only(bottom: itemSpacing),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        bubble,
-                        if (message.status == MessageDeliveryStatus.pending)
-                          const Padding(
-                            padding: EdgeInsetsDirectional.only(top: 4),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                SizedBox.square(
-                                  dimension: 12,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                                SizedBox(width: 6),
-                                Text('Sending…'),
-                              ],
-                            ),
-                          ),
-                        if (message.status == MessageDeliveryStatus.failed)
-                          TextButton.icon(
-                            onPressed: message.clientMessageId == null
-                                ? null
-                                : () => unawaited(
-                                    notifier
-                                        .retry(message.clientMessageId)
-                                        .catchError((_) {
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                  'Message failed to send.',
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                        }),
-                                  ),
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Retry'),
-                          ),
-                      ],
+                      children: [bubble],
                     ),
                   );
                 },

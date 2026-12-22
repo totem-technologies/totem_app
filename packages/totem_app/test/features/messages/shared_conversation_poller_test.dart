@@ -7,7 +7,6 @@ import 'package:totem_app/features/messages/shared_conversation_poller.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/messages/models/message.dart';
 
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -42,19 +41,19 @@ class _AuthController extends AuthController {
 }
 
 class _MessagesRepository implements MessagesRepository {
-  final pendingRefresh = Completer<({List<Message> messages, int count})>();
+  final pendingRefresh = Completer<MessagePageSchema>();
   final readConversationIds = <String>[];
   int messagePageCalls = 0;
 
   @override
-  Future<({List<Message> messages, int count})> getMessagePage(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
   }) {
     messagePageCalls++;
     if (messagePageCalls == 2) return pendingRefresh.future;
-    return Future.value((messages: <Message>[], count: 0));
+    return Future.value(const MessagePageSchema(count: 0, items: []));
   }
 
   @override
@@ -101,7 +100,9 @@ void main() {
 
       auth.switchAccount('second-account');
       await tester.pump();
-      repository.pendingRefresh.complete((messages: <Message>[], count: 0));
+      repository.pendingRefresh.complete(
+        const MessagePageSchema(count: 0, items: []),
+      );
       await tester.pump();
       await tester.pump();
 

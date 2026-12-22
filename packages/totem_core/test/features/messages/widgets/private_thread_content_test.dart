@@ -5,9 +5,38 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+
+class _AuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.authenticated(
+    user: UserSchema(
+      isMessagingKeeper: false,
+      profileAvatarType: ProfileAvatarTypeEnum.td,
+      circleCount: 0,
+      email: 'me@example.com',
+      dateCreated: DateTime(2024),
+      slug: const Omittable('me'),
+    ),
+  );
+
+  @override
+  bool get isAuthenticated => true;
+  @override
+  UserSchema? get user => state.user;
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+  @override
+  Future<void> checkExistingAuth() async {}
+  @override
+  Future<void> deleteAccount() async {}
+  @override
+  Future<void> logout() async {}
+}
 
 class _MessagesRepository implements MessagesRepository {
   bool failNextSend = true;
@@ -15,28 +44,14 @@ class _MessagesRepository implements MessagesRepository {
   final sent = <String>[];
 
   @override
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
-  }) async => const [];
+  }) async => const MessagePageSchema(count: 0, items: []);
 
   @override
-  Future<({List<Message> messages, int count})> getMessagePage(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    final messages = await getMessages(
-      conversationId,
-      page: page,
-      perPage: perPage,
-    );
-    return (messages: messages, count: messages.length);
-  }
-
-  @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
@@ -48,26 +63,25 @@ class _MessagesRepository implements MessagesRepository {
       failNextSend = false;
       throw StateError('offline');
     }
-    return Message(
+    return MessageSchema(
       id: 'sent',
       conversationId: conversationId,
       senderId: 'me',
       text: text,
-      clientMessageId: clientMessageId,
+      clientMessageId: clientMessageId ?? text,
       sentAt: DateTime(2024),
-      isOwn: true,
     );
   }
 
   @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   ) async => throw UnimplementedError();
 
   @override
-  Future<Message> deleteMessage(
+  Future<MessageSchema> deleteMessage(
     String conversationId,
     String messageId,
   ) async => throw UnimplementedError();
@@ -86,7 +100,10 @@ void main() {
     final repository = _MessagesRepository()..sendGate = Completer<void>();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(_AuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
         child: const MaterialApp(
           home: Scaffold(
             body: PrivateThreadContent(

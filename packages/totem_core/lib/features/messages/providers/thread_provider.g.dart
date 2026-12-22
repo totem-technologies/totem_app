@@ -13,7 +13,7 @@ part of 'thread_provider.dart';
 final threadProvider = ThreadNotifierFamily._();
 
 final class ThreadNotifierProvider
-    extends $AsyncNotifierProvider<ThreadNotifier, List<Message>> {
+    extends $AsyncNotifierProvider<ThreadNotifier, List<MessageSchema>> {
   ThreadNotifierProvider._({
     required ThreadNotifierFamily super.from,
     required String super.argument,
@@ -50,15 +50,15 @@ final class ThreadNotifierProvider
   }
 }
 
-String _$threadNotifierHash() => r'903d65d9a10ef307e7c60413470a7cbedda29f05';
+String _$threadNotifierHash() => r'94cad9bb2afccfed230ac6a1af6161c46cc0a35c';
 
 final class ThreadNotifierFamily extends $Family
     with
         $ClassFamilyOverride<
           ThreadNotifier,
-          AsyncValue<List<Message>>,
-          List<Message>,
-          FutureOr<List<Message>>,
+          AsyncValue<List<MessageSchema>>,
+          List<MessageSchema>,
+          FutureOr<List<MessageSchema>>,
           String
         > {
   ThreadNotifierFamily._()
@@ -77,20 +77,21 @@ final class ThreadNotifierFamily extends $Family
   String toString() => r'threadProvider';
 }
 
-abstract class _$ThreadNotifier extends $AsyncNotifier<List<Message>> {
+abstract class _$ThreadNotifier extends $AsyncNotifier<List<MessageSchema>> {
   late final _$args = ref.$arg as String;
   String get conversationId => _$args;
 
-  FutureOr<List<Message>> build(String conversationId);
+  FutureOr<List<MessageSchema>> build(String conversationId);
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<AsyncValue<List<Message>>, List<Message>>;
+    final ref =
+        this.ref as $Ref<AsyncValue<List<MessageSchema>>, List<MessageSchema>>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<AsyncValue<List<Message>>, List<Message>>,
-              AsyncValue<List<Message>>,
+              AnyNotifier<AsyncValue<List<MessageSchema>>, List<MessageSchema>>,
+              AsyncValue<List<MessageSchema>>,
               Object?,
               Object?
             >;

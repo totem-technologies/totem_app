@@ -14,8 +14,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+
 import 'package:totem_core/features/messages/providers/conversations_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
@@ -187,12 +186,12 @@ List<Object?> _sharedOverrides({
   List<ParticipantInfo>? participants,
   bool canMessageParticipants = false,
   bool canMessageKeeper = false,
-  List<Conversation> conversations = const [],
+  List<ConversationSummarySchema> conversations = const [],
 }) {
   return [
     authControllerProvider.overrideWith(() => FakeAuthController(authState)),
     currentSessionProvider.overrideWith((ref) => session),
-    conversationsProvider.overrideWith((ref) async => conversations),
+    conversationsProvider.overrideWith((ref) => conversations),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
     currentSessionEventProvider.overrideWith(
       (ref) => _createSessionEvent().copyWith(
@@ -256,7 +255,7 @@ void main() {
     bool useScaffold = true,
     bool canMessageParticipants = false,
     bool canMessageKeeper = false,
-    List<Conversation> conversations = const [],
+    List<ConversationSummarySchema> conversations = const [],
     MessagesRepository? messagesRepository,
   }) async {
     await tester.pumpWidget(
@@ -1344,7 +1343,7 @@ void main() {
           page: any(named: 'page'),
           perPage: any(named: 'perPage'),
         ),
-      ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+      ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
 
       await pumpChatSheet(
         tester,
@@ -1381,11 +1380,31 @@ void main() {
     ) async {
       final repository = _FakeMessagesRepository();
       final conversations = [
-        Conversation(id: 'first-thread', peer: null, updatedAt: DateTime(2024)),
-        Conversation(
+        ConversationSummarySchema(
+          id: 'first-thread',
+          peer: const PeerSchema(
+            name: 'First',
+            slug: 'first',
+            profileAvatarSeed: null,
+            profileImage: null,
+          ),
+          lastMessage: null,
+          latestActivityAt: DateTime(2024),
+          isUnread: false,
+          canSend: true,
+        ),
+        ConversationSummarySchema(
           id: 'second-thread',
-          peer: null,
-          updatedAt: DateTime(2024),
+          peer: const PeerSchema(
+            name: 'Second',
+            slug: 'second',
+            profileAvatarSeed: null,
+            profileImage: null,
+          ),
+          lastMessage: null,
+          latestActivityAt: DateTime(2024),
+          isUnread: false,
+          canSend: true,
         ),
       ];
       for (final conversation in conversations) {
@@ -1395,7 +1414,7 @@ void main() {
             page: any(named: 'page'),
             perPage: any(named: 'perPage'),
           ),
-        ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+        ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
       }
 
       await pumpChatSheet(
@@ -1422,26 +1441,26 @@ void main() {
       await tester.tap(find.text('Direct').first);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Unknown').at(0));
+      await tester.tap(find.text('First').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'First draft');
       await tester.tap(find.text('Back to conversations'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Unknown').at(1));
+      await tester.tap(find.text('Second').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Second draft');
       await tester.tap(find.text('Back to conversations'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Unknown').at(0));
+      await tester.tap(find.text('First').first);
       await tester.pumpAndSettle();
       check(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
       ).equals('First draft');
       await tester.tap(find.text('Back to conversations'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Unknown').at(1));
+      await tester.tap(find.text('Second').first);
       await tester.pumpAndSettle();
       check(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
@@ -1453,10 +1472,18 @@ void main() {
 
     testWidgets('keeper inbox sends without session context', (tester) async {
       final repository = _FakeMessagesRepository();
-      final conversation = Conversation(
+      final conversation = ConversationSummarySchema(
         id: 'persistent-conversation',
-        peer: null,
-        updatedAt: DateTime(2024),
+        peer: const PeerSchema(
+          name: 'Keeper',
+          slug: 'keeper',
+          profileAvatarSeed: null,
+          profileImage: null,
+        ),
+        lastMessage: null,
+        latestActivityAt: DateTime(2024),
+        isUnread: false,
+        canSend: true,
       );
       when(
         () => repository.getMessagePage(
@@ -1464,7 +1491,7 @@ void main() {
           page: any(named: 'page'),
           perPage: any(named: 'perPage'),
         ),
-      ).thenAnswer((_) async => (messages: <Message>[], count: 0));
+      ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
       when(
         () => repository.sendMessage(
           'persistent-conversation',
@@ -1473,15 +1500,14 @@ void main() {
           sessionSlug: any(named: 'sessionSlug'),
         ),
       ).thenAnswer(
-        (invocation) async => Message(
+        (invocation) async => MessageSchema(
           id: 'sent-message',
           conversationId: 'persistent-conversation',
           senderId: 'keeper-1',
           text: 'Persistent hello',
           sentAt: DateTime(2024),
           clientMessageId:
-              invocation.namedArguments[#clientMessageId] as String?,
-          isOwn: true,
+              invocation.namedArguments[#clientMessageId] as String,
         ),
       );
 
@@ -1518,7 +1544,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Direct').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Unknown').first);
+      await tester.tap(find.text('Keeper').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Persistent hello');
       await tester.pump();

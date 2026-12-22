@@ -11,13 +11,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_core/core/api/api_client/models/recipient_schema.dart';
 
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
-import 'package:totem_core/features/messages/models/conversation.dart';
 import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
@@ -103,7 +104,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
   var _directMode = false;
   var _lastDirectChatRequest = 0;
   var _openingDirect = false;
-  Conversation? _directConversation;
+  ConversationSummarySchema? _directConversation;
   SessionChatMessage? _openMessageMenu;
   SessionChatMessage? _hoveredMessage;
 
@@ -404,11 +405,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                               .read(messagesRepositoryProvider)
                               .openConversation(authorSlug);
                           if (mounted) {
-                            setState(
-                              () => _directConversation = Conversation.fromApi(
-                                summary,
-                              ),
-                            );
+                            setState(() => _directConversation = summary);
                           }
                         } catch (_) {
                           if (context.mounted) {
@@ -924,11 +921,11 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
   });
 
   final bool isKeeper;
-  final Conversation? conversation;
+  final ConversationSummarySchema? conversation;
   final bool opening;
   final String? sessionSlug;
   final bool active;
-  final ValueChanged<Conversation> onSelect;
+  final ValueChanged<ConversationSummarySchema> onSelect;
   final VoidCallback onBackToInbox;
 
   @override
@@ -943,7 +940,7 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
   var _loadingRecipients = false;
   var _openingRecipient = false;
   List<RecipientSchema>? _recipients;
-  final _threadConversations = <String, Conversation>{};
+  final _threadConversations = <String, ConversationSummarySchema>{};
 
   @override
   void initState() {
@@ -953,7 +950,7 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
     _syncPolling();
   }
 
-  void _rememberConversation(Conversation? conversation) {
+  void _rememberConversation(ConversationSummarySchema? conversation) {
     if (conversation != null) {
       _threadConversations[conversation.id] = conversation;
     }
@@ -1007,7 +1004,7 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
       final summary = await ref
           .read(messagesRepositoryProvider)
           .openConversation(slug);
-      if (mounted) widget.onSelect(Conversation.fromApi(summary));
+      if (mounted) widget.onSelect(summary);
     } catch (_) {
       if (mounted) {
         ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
@@ -1026,7 +1023,10 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
       if (!_isSelectedAndForeground(id)) return;
       await ref.read(messagesRepositoryProvider).markAsRead(id);
       if (_isSelectedAndForeground(id)) {
-        ref.invalidate(conversationsProvider);
+        final account = ref.read(authControllerProvider).user?.slug.value;
+        if (account != null) {
+          await ref.read(inboxUnreadProvider(account).notifier).refresh();
+        }
       }
     } catch (_) {
       // Keep showing the last successfully loaded messages while offline.
@@ -1055,55 +1055,45 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel>
     final onSelect = widget.onSelect;
     final selected = conversation;
     final conversationIds = _threadConversations.keys.toList();
+    final inboxItems = ref.watch(conversationsProvider);
     final inbox = isKeeper && selected == null
-        ? ref
-              .watch(conversationsProvider)
-              .when(
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (_, _) =>
-                    const Center(child: Text('Could not load messages.')),
-                data: (items) => ListView(
-                  children: [
-                    if (_recipients == null)
-                      ListTile(
-                        title: const Text('Find a recipient'),
-                        trailing: _loadingRecipients
-                            ? const SizedBox.square(
-                                dimension: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.person_search),
-                        onTap: _loadingRecipients ? null : _loadRecipients,
-                      )
-                    else ...[
-                      ListTile(
-                        title: const Text('Back to conversations'),
-                        leading: const Icon(Icons.arrow_back),
-                        onTap: () => setState(() => _recipients = null),
-                      ),
-                      for (final recipient in _recipients!)
-                        ListTile(
-                          title: Text(recipient.name),
-                          onTap: () => _openRecipient(recipient.slug),
-                        ),
-                    ],
-                    if (_recipients == null) ...[
-                      if (items.isEmpty)
-                        const ListTile(
-                          title: Text('No direct conversations yet.'),
-                        ),
-                      for (final item in items)
-                        ListTile(
-                          title: Text(item.peer?.name ?? 'Unknown'),
-                          subtitle: Text(item.lastMessage?.text ?? ''),
-                          onTap: () => onSelect(item),
-                        ),
-                    ],
-                  ],
+        ? ListView(
+            children: [
+              if (_recipients == null)
+                ListTile(
+                  title: const Text('Find a recipient'),
+                  trailing: _loadingRecipients
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.person_search),
+                  onTap: _loadingRecipients ? null : _loadRecipients,
+                )
+              else ...[
+                ListTile(
+                  title: const Text('Back to conversations'),
+                  leading: const Icon(Icons.arrow_back),
+                  onTap: () => setState(() => _recipients = null),
                 ),
-              )
+                for (final recipient in _recipients!)
+                  ListTile(
+                    title: Text(recipient.name),
+                    onTap: () => _openRecipient(recipient.slug),
+                  ),
+              ],
+              if (_recipients == null) ...[
+                if (inboxItems.isEmpty)
+                  const ListTile(title: Text('No direct conversations yet.')),
+                for (final item in inboxItems)
+                  ListTile(
+                    title: Text(item.peer.name),
+                    subtitle: Text(item.lastMessage?.text ?? ''),
+                    onTap: () => onSelect(item),
+                  ),
+              ],
+            ],
+          )
         : selected == null
         ? Center(
             child: Text(opening ? 'Opening Direct…' : 'Direct is unavailable.'),

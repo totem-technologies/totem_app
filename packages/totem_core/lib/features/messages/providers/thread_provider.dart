@@ -1,8 +1,10 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/core/errors/app_exceptions.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:uuid/uuid.dart';
 
@@ -10,6 +12,30 @@ part 'thread_provider.g.dart';
 
 class _ThreadBuildScope {
   bool active = true;
+}
+
+class PendingMessage {
+  const PendingMessage({
+    required this.clientMessageId,
+    required this.conversationId,
+    required this.text,
+    required this.sentAt,
+    this.failed = false,
+  });
+
+  final String clientMessageId;
+  final String conversationId;
+  final String text;
+  final DateTime sentAt;
+  final bool failed;
+
+  PendingMessage markFailed() => PendingMessage(
+    clientMessageId: clientMessageId,
+    conversationId: conversationId,
+    text: text,
+    sentAt: sentAt,
+    failed: true,
+  );
 }
 
 @riverpod
@@ -21,6 +47,8 @@ class ThreadNotifier extends _$ThreadNotifier {
   bool _hasMore = true;
   final _changedDuringRefresh = <String>{};
   final Map<String, Future<void>> _messageMutations = {};
+  final Map<String, PendingMessage> _pendingMessages = {};
+
   final Map<String, ({String text, String? sessionSlug})> _retryMessages = {};
   bool _revoked = false;
   bool _loadingMore = false;
@@ -30,7 +58,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   bool get isRevoked => _revoked;
 
   @override
-  Future<List<Message>> build(String conversationId) {
+  Future<List<MessageSchema>> build(String conversationId) {
     final scope = _scope = _ThreadBuildScope();
     ref.onDispose(() => scope.active = false);
     _loadingMore = false;
@@ -42,20 +70,30 @@ class ThreadNotifier extends _$ThreadNotifier {
     _changedDuringRefresh.clear();
     _revoked = false;
     _retryMessages.clear();
+    _pendingMessages.clear();
     final repository = ref.watch(messagesRepositoryProvider);
     return _loadInitial(repository, scope);
   }
 
-  Future<List<Message>> _loadInitial(
+  Future<List<MessageSchema>> _loadInitial(
     MessagesRepository repository,
     _ThreadBuildScope scope,
   ) async {
-    final page = await repository.getMessagePage(conversationId);
-    if (!_isCurrent(scope)) return page.messages;
-    _loadedCount = page.messages.length;
-    _totalCount = page.count;
-    _hasMore = page.messages.length < page.count;
-    return page.messages;
+    try {
+      final page = await repository.getMessagePage(conversationId);
+      if (!_isCurrent(scope)) return page.items;
+      _loadedCount = page.items.length;
+      _totalCount = page.count;
+      _hasMore = page.items.length < page.count;
+      return page.items;
+    } catch (error) {
+      if (_isCurrent(scope) && _isRevocation(error)) {
+        _revoked = true;
+        _retryMessages.clear();
+        _pendingMessages.clear();
+      }
+      rethrow;
+    }
   }
 
   bool _isCurrent(_ThreadBuildScope scope) => ref.mounted && scope.active;
@@ -67,10 +105,10 @@ class ThreadNotifier extends _$ThreadNotifier {
     _changedDuringRefresh.clear();
     try {
       final repository = ref.read(messagesRepositoryProvider);
-      final previous = state.value ?? const <Message>[];
+      final previous = state.value ?? const <MessageSchema>[];
       final previousTailId = previous.isEmpty ? null : previous.last.id;
       final loadedCount = _loadedCount;
-      final refreshed = <Message>[];
+      final refreshed = <MessageSchema>[];
       final refreshedIds = <String>{};
       var totalCount = _totalCount;
       var fetchedPage = 0;
@@ -82,21 +120,21 @@ class ThreadNotifier extends _$ThreadNotifier {
         );
         fetchedPage = page;
         totalCount = result.count;
-        refreshed.addAll(result.messages);
-        refreshedIds.addAll(result.messages.map((message) => message.id));
+        refreshed.addAll(result.items);
+        refreshedIds.addAll(result.items.map((message) => message.id));
         if (!_isCurrent(scope) || _revoked) return;
         final tailFound =
             previousTailId != null && refreshedIds.contains(previousTailId);
         final growth = (totalCount - _totalCount).clamp(0, totalCount);
         final coverageTarget = (loadedCount + growth).clamp(0, totalCount);
-        if (result.messages.isEmpty ||
+        if (result.items.isEmpty ||
             tailFound ||
             refreshedIds.length >= coverageTarget ||
             page * _perPage >= totalCount) {
           break;
         }
       }
-      final latest = state.value ?? const <Message>[];
+      final latest = state.value ?? const <MessageSchema>[];
       final changedDuringRefresh = _changedDuringRefresh;
       final merged = _mergeMessages(
         refreshed,
@@ -149,17 +187,13 @@ class ThreadNotifier extends _$ThreadNotifier {
     if (!ref.mounted) throw StateError('Thread is no longer mounted');
     final clientMessageId = const Uuid().v4();
     _retryMessages[clientMessageId] = (text: text, sessionSlug: sessionSlug);
-    final pending = Message(
-      id: 'pending:$clientMessageId',
+    _pendingMessages[clientMessageId] = PendingMessage(
       clientMessageId: clientMessageId,
       conversationId: conversationId,
-      senderId: null,
       text: text,
       sentAt: DateTime.now(),
-      isOwn: true,
-      status: MessageDeliveryStatus.pending,
     );
-    state = AsyncData([pending, ...?state.value]);
+    state = AsyncData([...?state.value]);
     await _send(clientMessageId);
   }
 
@@ -188,6 +222,7 @@ class ThreadNotifier extends _$ThreadNotifier {
           );
       if (!_isCurrent(scope) || _revoked) return;
       _retryMessages.remove(clientMessageId);
+      _pendingMessages.remove(clientMessageId);
       _upsertMessage(message);
       _preserveLocalMessage(message);
     } on AppDataException catch (error) {
@@ -219,63 +254,63 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   void _markFailed(String clientMessageId) {
     if (!ref.mounted || _revoked) return;
-    final messages = state.value ?? const <Message>[];
-    state = AsyncData([
-      for (final message in messages)
-        if (message.clientMessageId == clientMessageId)
-          message.copyWith(status: MessageDeliveryStatus.failed)
-        else
-          message,
-    ]);
+    final messages = state.value ?? const <MessageSchema>[];
+    if (messages.any(
+      (message) =>
+          message.clientMessageId == clientMessageId && _isOwn(message),
+    )) {
+      _pendingMessages.remove(clientMessageId);
+      _retryMessages.remove(clientMessageId);
+    } else {
+      final pending = _pendingMessages[clientMessageId];
+      if (pending != null) {
+        _pendingMessages[clientMessageId] = pending.markFailed();
+      }
+    }
+    state = AsyncData([...messages]);
   }
 
-  void _upsertMessage(Message message) {
-    final messages = state.value ?? const <Message>[];
+  List<PendingMessage> get pendingMessages => _pendingMessages.values.toList();
+
+  void _upsertMessage(MessageSchema message) {
+    final messages = state.value ?? const <MessageSchema>[];
     final index = messages.indexWhere(
       (item) =>
           item.id == message.id ||
-          (item.isOwn &&
-              message.isOwn &&
-              message.clientMessageId != null &&
+          (_isOwn(item) &&
+              _isOwn(message) &&
               item.clientMessageId == message.clientMessageId),
     );
-    if (index != -1 && messages[index].status == MessageDeliveryStatus.sent) {
+    if (index != -1) {
       return;
     }
-    state = AsyncData([
-      for (var i = 0; i < messages.length; i++)
-        if (i == index) message else messages[i],
-      if (index == -1) message,
-    ]);
+    state = AsyncData([message, ...messages]);
   }
 
-  List<Message> _mergeMessages(
-    List<Message> refreshed,
-    List<Message> current, {
+  List<MessageSchema> _mergeMessages(
+    List<MessageSchema> refreshed,
+    List<MessageSchema> current, {
     Set<String> preferCurrentKeys = const {},
   }) {
-    final merged = <Message>[];
+    final merged = <MessageSchema>[];
     final ids = <String>{};
     final clientIds = <String>{};
 
-    bool matches(Message first, Message second) =>
+    bool matches(MessageSchema first, MessageSchema second) =>
         first.id == second.id ||
-        (first.isOwn &&
-            second.isOwn &&
-            first.clientMessageId != null &&
+        (_isOwn(first) &&
+            _isOwn(second) &&
             first.clientMessageId == second.clientMessageId);
 
-    void add(Message candidate) {
-      if (candidate.isOwn &&
-          candidate.clientMessageId != null &&
-          !clientIds.add(candidate.clientMessageId!)) {
+    void add(MessageSchema candidate) {
+      if (_isOwn(candidate) && !clientIds.add(candidate.clientMessageId)) {
         return;
       }
       if (ids.add(candidate.id)) merged.add(candidate);
     }
 
     for (final message in refreshed) {
-      Message? preserved;
+      MessageSchema? preserved;
       for (final item in current) {
         if (matches(item, message)) {
           preserved = item;
@@ -285,32 +320,28 @@ class ThreadNotifier extends _$ThreadNotifier {
       final preferCurrent =
           preserved != null &&
           (preferCurrentKeys.contains(preserved.id) ||
-              (preserved.clientMessageId != null &&
-                  preferCurrentKeys.contains(preserved.clientMessageId)));
+              preferCurrentKeys.contains(preserved.clientMessageId));
       add(preferCurrent ? preserved : message);
     }
     for (final message in current) {
       if (preferCurrentKeys.contains(message.id) ||
-          (message.clientMessageId != null &&
-              preferCurrentKeys.contains(message.clientMessageId))) {
+          preferCurrentKeys.contains(message.clientMessageId)) {
         if (!merged.any((existing) => matches(existing, message))) add(message);
       }
     }
-    final pending = current
-        .where((message) => message.status != MessageDeliveryStatus.sent)
-        .where(
-          (message) => !merged.any((existing) => matches(existing, message)),
-        )
-        .toList();
-    return [...pending, ...merged];
+    return merged;
   }
 
-  void _preserveLocalMessage(Message message) {
+  bool _isOwn(MessageSchema message) {
+    final currentUserSlug = ref.read(authControllerProvider).user?.slug.value;
+    return currentUserSlug != null && message.senderId == currentUserSlug;
+  }
+
+  void _preserveLocalMessage(MessageSchema message) {
     if (_refreshing) {
-      _changedDuringRefresh.add(message.id);
-      if (message.clientMessageId case final clientMessageId?) {
-        _changedDuringRefresh.add(clientMessageId);
-      }
+      _changedDuringRefresh
+        ..add(message.id)
+        ..add(message.clientMessageId);
     }
   }
 
@@ -319,13 +350,13 @@ class ThreadNotifier extends _$ThreadNotifier {
     return _serializeMessageMutation(messageId, () async {
       if (!_isCurrent(scope) || _revoked) return;
       try {
-        final Message updated = await ref
+        final MessageSchema updated = await ref
             .read(messagesRepositoryProvider)
             .editMessage(conversationId, messageId, text);
         if (!_isCurrent(scope) || _revoked) return;
         _preserveLocalMessage(updated);
-        state = AsyncData<List<Message>>([
-          for (final message in state.value ?? <Message>[])
+        state = AsyncData<List<MessageSchema>>([
+          for (final message in state.value ?? <MessageSchema>[])
             if (message.id == updated.id) updated else message,
         ]);
       } on AppDataException catch (error) {
@@ -350,13 +381,13 @@ class ThreadNotifier extends _$ThreadNotifier {
     return _serializeMessageMutation(messageId, () async {
       if (!_isCurrent(scope) || _revoked) return;
       try {
-        final Message deleted = await ref
+        final MessageSchema deleted = await ref
             .read(messagesRepositoryProvider)
             .deleteMessage(conversationId, messageId);
         if (!_isCurrent(scope) || _revoked) return;
         _preserveLocalMessage(deleted);
-        state = AsyncData<List<Message>>([
-          for (final message in state.value ?? <Message>[])
+        state = AsyncData<List<MessageSchema>>([
+          for (final message in state.value ?? <MessageSchema>[])
             if (message.id == deleted.id) deleted else message,
         ]);
       } on AppDataException catch (error) {
@@ -398,6 +429,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   void _revoke() {
     _revoked = true;
     _retryMessages.clear();
+    _pendingMessages.clear();
     state = const AsyncData([]);
   }
 
@@ -417,7 +449,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       final result = await ref
           .read(messagesRepositoryProvider)
           .getMessagePage(conversationId, page: nextPage, perPage: _perPage);
-      final older = result.messages;
+      final older = result.items;
       if (!ref.mounted || _revoked || !_isCurrent(scope) || older.isEmpty) {
         if (_isCurrent(scope) && older.isEmpty) {
           _page = nextPage;
@@ -430,9 +462,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       _totalCount = result.count;
       final latest = state.value ?? current;
       state = AsyncData(_mergeMessages([...latest, ...older], const []));
-      _loadedCount = (state.value ?? latest)
-          .where((message) => message.status == MessageDeliveryStatus.sent)
-          .length;
+      _loadedCount = (state.value ?? latest).length;
       _hasMore = _loadedCount < result.count;
     } catch (error) {
       if (ref.mounted && _isCurrent(scope) && _isRevocation(error)) {

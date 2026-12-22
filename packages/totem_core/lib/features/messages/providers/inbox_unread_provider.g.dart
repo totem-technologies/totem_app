@@ -12,7 +12,8 @@ part of 'inbox_unread_provider.dart';
 @ProviderFor(InboxUnread)
 final inboxUnreadProvider = InboxUnreadFamily._();
 
-final class InboxUnreadProvider extends $NotifierProvider<InboxUnread, int> {
+final class InboxUnreadProvider
+    extends $NotifierProvider<InboxUnread, InboxState> {
   InboxUnreadProvider._({
     required InboxUnreadFamily super.from,
     required String super.argument,
@@ -39,10 +40,10 @@ final class InboxUnreadProvider extends $NotifierProvider<InboxUnread, int> {
   InboxUnread create() => InboxUnread();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(int value) {
+  Override overrideWithValue(InboxState value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<int>(value),
+      providerOverride: $SyncValueProvider<InboxState>(value),
     );
   }
 
@@ -57,10 +58,17 @@ final class InboxUnreadProvider extends $NotifierProvider<InboxUnread, int> {
   }
 }
 
-String _$inboxUnreadHash() => r'b3d1b4fd311d61f16c09ef9eeff92d199a170914';
+String _$inboxUnreadHash() => r'e4e89f27323905c795a7de520c9fed55de0b3710';
 
 final class InboxUnreadFamily extends $Family
-    with $ClassFamilyOverride<InboxUnread, int, int, int, String> {
+    with
+        $ClassFamilyOverride<
+          InboxUnread,
+          InboxState,
+          InboxState,
+          InboxState,
+          String
+        > {
   InboxUnreadFamily._()
     : super(
         retry: null,
@@ -77,20 +85,20 @@ final class InboxUnreadFamily extends $Family
   String toString() => r'inboxUnreadProvider';
 }
 
-abstract class _$InboxUnread extends $Notifier<int> {
+abstract class _$InboxUnread extends $Notifier<InboxState> {
   late final _$args = ref.$arg as String;
   String get accountSlug => _$args;
 
-  int build(String accountSlug);
+  InboxState build(String accountSlug);
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<int, int>;
+    final ref = this.ref as $Ref<InboxState, InboxState>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<int, int>,
-              int,
+              AnyNotifier<InboxState, InboxState>,
+              InboxState,
               Object?,
               Object?
             >;

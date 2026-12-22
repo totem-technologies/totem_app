@@ -2,70 +2,98 @@ import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+
+class _AuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.authenticated(
+    user: UserSchema(
+      isMessagingKeeper: false,
+      profileAvatarType: ProfileAvatarTypeEnum.td,
+      circleCount: 0,
+      email: 'me@example.com',
+      dateCreated: DateTime(2024),
+      slug: const Omittable('me'),
+    ),
+  );
+
+  @override
+  bool get isAuthenticated => true;
+  @override
+  UserSchema? get user => state.user;
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+  @override
+  Future<void> checkExistingAuth() async {}
+  @override
+  Future<void> deleteAccount() async {}
+  @override
+  Future<void> logout() async {}
+}
 
 class _MessagesRepository implements MessagesRepository {
   final edited = <String>[];
   final deleted = <String>[];
 
   @override
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
-  }) async => [
-    Message(
-      id: 'own-message',
-      conversationId: conversationId,
-      senderId: null,
-      text: 'Earlier message',
-      sentAt: DateTime(2024),
-      isOwn: true,
-    ),
-  ];
+  }) async => MessagePageSchema(
+    count: 1,
+    items: [
+      MessageSchema(
+        id: 'own-message',
+        clientMessageId: 'own-message',
+        conversationId: conversationId,
+        senderId: 'me',
+        text: 'Earlier message',
+        sentAt: DateTime(2024),
+      ),
+    ],
+  );
 
   @override
-  Future<({List<Message> messages, int count})> getMessagePage(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async => (messages: await getMessages(conversationId), count: 1);
-
-  @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   ) async {
     edited.add('$messageId:$text');
-    return Message(
+    return MessageSchema(
       id: messageId,
+      clientMessageId: messageId,
       conversationId: conversationId,
-      senderId: null,
+      senderId: 'me',
       text: text,
       sentAt: DateTime(2024),
-      isOwn: true,
     );
   }
 
   @override
-  Future<Message> deleteMessage(String conversationId, String messageId) async {
+  Future<MessageSchema> deleteMessage(
+    String conversationId,
+    String messageId,
+  ) async {
     deleted.add(messageId);
-    return Message(
+    return MessageSchema(
       id: messageId,
+      clientMessageId: messageId,
       conversationId: conversationId,
-      senderId: null,
+      senderId: 'me',
       text: null,
       sentAt: DateTime(2024),
-      deletedAt: DateTime(2024),
-      isOwn: true,
+      deletedAt: Omittable(DateTime(2024)),
     );
   }
 
   @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
@@ -86,7 +114,10 @@ void main() {
     final repository = _MessagesRepository();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(_AuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
         child: const MaterialApp(
           home: Scaffold(
             body: PrivateThreadContent(

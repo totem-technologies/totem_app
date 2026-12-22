@@ -15,7 +15,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
 import 'package:totem_core/shared/assets.dart';
@@ -96,7 +96,6 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
   }
 
   void _refreshMessages() {
-    ref.invalidate(conversationsProvider);
     final auth = ref.read(authControllerProvider);
     final accountSlug = auth.user?.slug.value;
     if (auth.status == AuthStatus.authenticated && accountSlug != null) {

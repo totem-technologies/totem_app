@@ -3,20 +3,24 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
+import '../../../auth/controllers/auth_controller_mock.dart';
+
 class _MessagesRepository implements MessagesRepository {
-  List<Message> messages = [_message('original')];
-  final pages = <int, List<Message>>{};
-  Message? editResult;
-  Message? deleteResult;
-  Future<Message> Function(String text)? onEdit;
-  Future<Message> Function()? onDelete;
+  List<MessageSchema> messages = [_message('original')];
+  final pages = <int, List<MessageSchema>>{};
+  MessageSchema? editResult;
+  MessageSchema? deleteResult;
+  Future<MessageSchema> Function(String text)? onEdit;
+  Future<MessageSchema> Function()? onDelete;
   StateError? sendError;
-  Completer<Message>? sendResult;
+  Completer<MessageSchema>? sendResult;
+  Completer<void>? sendGate;
   final sent =
       <({String text, String? clientMessageId, String? sessionSlug})>[];
   int reads = 0;
@@ -25,7 +29,7 @@ class _MessagesRepository implements MessagesRepository {
   Future<void> Function(int page, int read)? beforeRead;
 
   @override
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
     int perPage = 50,
@@ -33,26 +37,11 @@ class _MessagesRepository implements MessagesRepository {
     reads++;
     requestedPages.add(page);
     await beforeRead?.call(page, reads);
-    return pages[page] ?? messages;
+    return MessagePageSchema(count: totalCount, items: pages[page] ?? messages);
   }
 
   @override
-  Future<({List<Message> messages, int count})> getMessagePage(
-    String conversationId, {
-    int page = 1,
-    int perPage = 50,
-  }) async {
-    final count = totalCount;
-    final messages = await getMessages(
-      conversationId,
-      page: page,
-      perPage: perPage,
-    );
-    return (messages: messages, count: count);
-  }
-
-  @override
-  Future<Message> sendMessage(
+  Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {
     String? clientMessageId,
@@ -63,24 +52,27 @@ class _MessagesRepository implements MessagesRepository {
       clientMessageId: clientMessageId,
       sessionSlug: sessionSlug,
     ));
+    if (sendGate case final gate?) await gate.future;
     if (sendError case final error?) throw error;
     if (sendResult case final result?) return await result.future;
     return _message(
       text,
       id: 'sent-$clientMessageId',
-    ).copyWith(clientMessageId: clientMessageId, isOwn: true);
+    ).copyWith(clientMessageId: clientMessageId);
   }
 
   @override
-  Future<Message> editMessage(
+  Future<MessageSchema> editMessage(
     String conversationId,
     String messageId,
     String text,
   ) => onEdit?.call(text) ?? Future.syncValue(editResult!);
 
   @override
-  Future<Message> deleteMessage(String conversationId, String messageId) =>
-      onDelete?.call() ?? Future.syncValue(deleteResult!);
+  Future<MessageSchema> deleteMessage(
+    String conversationId,
+    String messageId,
+  ) => onDelete?.call() ?? Future.syncValue(deleteResult!);
 
   @override
   Future<void> markAsRead(String conversationId) async {}
@@ -89,27 +81,41 @@ class _MessagesRepository implements MessagesRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Message _message(
+UserSchema _user() => UserSchema(
+  isMessagingKeeper: false,
+  email: 'me@example.com',
+  slug: const Omittable('me'),
+  name: const Omittable('Me'),
+  profileAvatarType: ProfileAvatarTypeEnum.td,
+  circleCount: 0,
+  dateCreated: DateTime(2024),
+);
+
+MessageSchema _message(
   String? text, {
   String id = 'message',
   String? clientMessageId,
   bool isOwn = false,
   String senderId = 'sender',
-}) => Message(
+}) => MessageSchema(
   id: id,
   conversationId: 'conversation',
-  senderId: senderId,
+  senderId: isOwn ? 'me' : senderId,
   text: text,
-  clientMessageId: clientMessageId,
+  clientMessageId: clientMessageId ?? id,
   sentAt: DateTime(2024),
-  isOwn: isOwn,
 );
 
 void main() {
   test('refresh and edit replace messages with the same id', () async {
     final repository = _MessagesRepository();
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -135,7 +141,12 @@ void main() {
           _message('second', id: 'second'),
         ];
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -143,7 +154,7 @@ void main() {
       repository.deleteResult = _message(
         null,
         id: 'first',
-      ).copyWith(deletedAt: () => DateTime(2025));
+      ).copyWith(deletedAt: Omittable(DateTime(2025)));
 
       await container.read(provider.notifier).delete('first');
 
@@ -151,7 +162,7 @@ void main() {
       check(
         messages.map((message) => message.id).toList(),
       ).deepEquals(['first', 'second']);
-      check(messages.first.deletedAt).equals(DateTime(2025));
+      check(messages.first.deletedAt.value).equals(DateTime(2025));
     },
   );
 
@@ -166,7 +177,12 @@ void main() {
           4: [_message('four', id: 'four')],
         });
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -195,14 +211,19 @@ void main() {
   );
 
   test('refresh follows shifted history beyond one inserted page', () async {
-    List<Message> range(String prefix, int start) => [
+    List<MessageSchema> range(String prefix, int start) => [
       for (var index = start; index < start + 50; index++)
         _message('$prefix-$index', id: '$prefix-$index'),
     ];
     final repository = _MessagesRepository()
       ..pages.addAll({1: range('old', 0), 2: range('old', 50)});
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -231,7 +252,12 @@ void main() {
       if (read == 2) await refreshGate.future;
     };
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -262,7 +288,12 @@ void main() {
         if (read == 2) await refreshGate.future;
       };
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -272,14 +303,14 @@ void main() {
       final refresh = notifier.refresh();
       repository.deleteResult = _message(
         null,
-      ).copyWith(deletedAt: () => DateTime(2025));
+      ).copyWith(deletedAt: Omittable(DateTime(2025)));
       await notifier.delete('message');
       refreshGate.complete();
       await refresh;
 
       final deleted = container.read(provider).requireValue.single;
       check(deleted.text).isNull();
-      check(deleted.deletedAt).equals(DateTime(2025));
+      check(deleted.deletedAt.value).equals(DateTime(2025));
 
       repository.messages = [_message('later remote version')];
       await notifier.refresh();
@@ -293,7 +324,7 @@ void main() {
     'message mutations serialize so stale edits cannot undo deletion',
     () async {
       final repository = _MessagesRepository();
-      final firstEdit = Completer<Message>();
+      final firstEdit = Completer<MessageSchema>();
       final firstEditStarted = Completer<void>();
       final mutationOrder = <String>[];
       repository
@@ -306,11 +337,16 @@ void main() {
         ..onDelete = () {
           mutationOrder.add('delete');
           return Future.syncValue(
-            _message(null).copyWith(deletedAt: () => DateTime(2025)),
+            _message(null).copyWith(deletedAt: Omittable(DateTime(2025))),
           );
         };
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -331,7 +367,47 @@ void main() {
       check(mutationOrder).deepEquals(['edit:first', 'edit:second', 'delete']);
       final message = container.read(provider).requireValue.single;
       check(message.text).isNull();
-      check(message.deletedAt).equals(DateTime(2025));
+      check(message.deletedAt.value).equals(DateTime(2025));
+    },
+  );
+
+  test(
+    'failed send does not overwrite a server-confirmed message after refresh',
+    () async {
+      final sendGate = Completer<void>();
+      final repository = _MessagesRepository()
+        ..sendError = StateError('offline')
+        ..sendGate = sendGate;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      final sending = notifier.send('confirmed');
+      final clientMessageId = repository.sent.single.clientMessageId!;
+      repository.messages = [
+        _message(
+          'confirmed',
+          id: 'server-message',
+          clientMessageId: clientMessageId,
+          isOwn: true,
+        ),
+        _message('original'),
+      ];
+      await notifier.refresh();
+
+      sendGate.complete();
+      await check(sending).throws<StateError>();
+
+      check(container.read(provider.notifier).pendingMessages).isEmpty();
     },
   );
 
@@ -342,7 +418,12 @@ void main() {
       if (read == 2) await refreshGate.future;
     };
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -354,9 +435,12 @@ void main() {
     refreshGate.complete();
     await refresh;
 
-    final messages = container.read(provider).requireValue;
-    check(messages.first.text).equals('queued');
-    check(messages.first.status).equals(MessageDeliveryStatus.failed);
+    check(
+      container.read(provider.notifier).pendingMessages.single.text,
+    ).equals('queued');
+    check(
+      container.read(provider.notifier).pendingMessages.single.failed,
+    ).isTrue();
   });
 
   test(
@@ -368,7 +452,12 @@ void main() {
         if (read == 2) await refreshGate.future;
       };
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -394,7 +483,12 @@ void main() {
         if (read == 1) await initialGate.future;
       };
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -415,9 +509,14 @@ void main() {
     'late send response does not overwrite canonical refreshed message',
     () async {
       final repository = _MessagesRepository()
-        ..sendResult = Completer<Message>();
+        ..sendResult = Completer<MessageSchema>();
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -425,21 +524,24 @@ void main() {
       final notifier = container.read(provider.notifier);
 
       final sending = notifier.send('original outgoing text');
-      final pending = container.read(provider).requireValue.first;
+      final sendingPending = container
+          .read(provider.notifier)
+          .pendingMessages
+          .single;
       final canonical = _message(
         null,
         id: 'server-message',
-        clientMessageId: pending.clientMessageId,
+        clientMessageId: sendingPending.clientMessageId,
         isOwn: true,
         senderId: 'me',
-      ).copyWith(deletedAt: () => DateTime(2025));
+      ).copyWith(deletedAt: Omittable(DateTime(2025)));
       repository.messages = [canonical, _message('original')];
       await notifier.refresh();
       repository.sendResult!.complete(
         _message(
           'original outgoing text',
           id: 'server-message',
-          clientMessageId: pending.clientMessageId,
+          clientMessageId: sendingPending.clientMessageId,
           isOwn: true,
           senderId: 'me',
         ),
@@ -449,7 +551,7 @@ void main() {
       final message = container.read(provider).requireValue.first;
       check(message.id).equals('server-message');
       check(message.text).isNull();
-      check(message.deletedAt).equals(DateTime(2025));
+      check(message.deletedAt.value).equals(DateTime(2025));
     },
   );
 
@@ -473,7 +575,12 @@ void main() {
           ),
         ];
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -482,6 +589,49 @@ void main() {
       await container.read(provider.notifier).refresh();
 
       check(container.read(provider).requireValue).length.equals(2);
+    },
+  );
+
+  test(
+    'peer message with a pending client id does not confirm or remove failed send',
+    () async {
+      final sendGate = Completer<void>();
+      final repository = _MessagesRepository()
+        ..sendError = StateError('offline')
+        ..sendGate = sendGate;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      final sending = notifier.send('outgoing');
+      final clientMessageId = repository.sent.single.clientMessageId!;
+      repository.messages = [
+        _message(
+          'peer collision',
+          id: 'peer-message',
+          clientMessageId: clientMessageId,
+          senderId: 'peer',
+        ),
+        _message('original'),
+      ];
+      await notifier.refresh();
+      sendGate.complete();
+      await check(sending).throws<StateError>();
+
+      check(notifier.pendingMessages).length.equals(1);
+      check(notifier.pendingMessages.single.failed).isTrue();
+      check(
+        container.read(provider).requireValue.map((message) => message.id),
+      ).deepEquals(['peer-message', 'message']);
     },
   );
 
@@ -497,7 +647,12 @@ void main() {
           2: [_message('deleted', id: 'deleted')],
         });
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -525,7 +680,12 @@ void main() {
   test('retry reuses the failed send client id', () async {
     final repository = _MessagesRepository()..sendError = StateError('offline');
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -543,15 +703,18 @@ void main() {
     ).deepEquals([firstClientId, firstClientId]);
     check(container.read(provider).requireValue.first.text).equals('reply');
     check(container.read(provider).requireValue).length.equals(2);
-    check(
-      container.read(provider).requireValue.first.status,
-    ).equals(MessageDeliveryStatus.sent);
+    check(container.read(provider.notifier).pendingMessages).isEmpty();
   });
 
   test('sends optimistically and keeps independent retry ids', () async {
     final repository = _MessagesRepository()..sendError = StateError('offline');
     final container = ProviderContainer(
-      overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
     );
     addTearDown(container.dispose);
     final provider = threadProvider('conversation');
@@ -562,10 +725,9 @@ void main() {
       notifier.send('first', sessionSlug: 'room'),
     ).throws<StateError>();
     await check(notifier.send('second')).throws<StateError>();
-    final failed = container.read(provider).requireValue;
-    check(
-      failed.where((message) => message.status == MessageDeliveryStatus.failed),
-    ).length.equals(2);
+    final failed = notifier.pendingMessages;
+    check(failed).length.equals(2);
+    check(failed.every((message) => message.failed)).isTrue();
 
     repository.sendError = null;
     final firstId = repository.sent.first.clientMessageId!;
@@ -586,7 +748,12 @@ void main() {
     () async {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
