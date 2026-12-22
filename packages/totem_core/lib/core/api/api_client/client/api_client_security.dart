@@ -166,11 +166,6 @@ final class ClientSecurity {
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];
-  static final totemRoomsApiEveryoneMessageRequirements =
-      <ApiSecurityRequirement>[
-        const ApiSecurityRequirement({'JWTAuth': []}),
-        const ApiSecurityRequirement({'SessionAuth': []}),
-      ];
   static final totemRoomsApiGetStateRequirements = <ApiSecurityRequirement>[
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
@@ -239,7 +234,16 @@ final class ClientSecurity {
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];
+  static final messagesBulkRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
   static final messagesSessionParticipantsRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final totemMessagingEveryoneMessageRequirements =
       <ApiSecurityRequirement>[
         const ApiSecurityRequirement({'JWTAuth': []}),
         const ApiSecurityRequirement({'SessionAuth': []}),

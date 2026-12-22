@@ -193,6 +193,17 @@ class _SessionParticipantsScreenState
                     height: 1.5,
                   ),
                 ),
+                if (session.canMessageParticipantsOrDefault)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: ElevatedButton(
+                      onPressed: () => context.push(
+                        RouteNames.composeToParticipants(session.slug),
+                        extra: session,
+                      ),
+                      child: const Text('Message participants'),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -4,14 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
+
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
-import '../mocks/message_mocks.dart';
-
-/// Keeper-only compose screen for broadcasting a message to all (or a subset
-/// of) participants in a session. All data is mocked; the send action is a
-/// no-op until the backend ships the bulk-message endpoint.
+/// Keeper-only screen for composing a message to session participants.
 class ComposeToParticipantsScreen extends ConsumerStatefulWidget {
   const ComposeToParticipantsScreen({required this.session, super.key});
 
@@ -24,18 +21,63 @@ class ComposeToParticipantsScreen extends ConsumerStatefulWidget {
 
 class _ComposeToParticipantsScreenState
     extends ConsumerState<ComposeToParticipantsScreen> {
+  static const _recipientLimit = 100;
   final _messageController = TextEditingController();
+  var _loadingAll = false;
+  var _selectAllLimitExceeded = false;
+  var _selectAllLoadFailed = false;
+  var _retryingSend = false;
 
   String get _sessionSlug => widget.session.slug;
 
   @override
   void initState() {
     super.initState();
-    // Seed before the first frame so chips start selected and the copy
-    // already uses the real count. Keyed by session slug, not the list.
-    ref
-        .read(composeToParticipantsProvider(_sessionSlug).notifier)
-        .seedRecipients(mockSessionParticipants.map((p) => p.id));
+    Future.microtask(() {
+      if (mounted) {
+        ref
+            .read(composeToParticipantsProvider(_sessionSlug).notifier)
+            .loadParticipants();
+      }
+    });
+  }
+
+  Future<void> _loadAllParticipants() async {
+    if (_loadingAll ||
+        ref.read(composeToParticipantsProvider(_sessionSlug)).isSending) {
+      return;
+    }
+    setState(() {
+      _loadingAll = true;
+      _selectAllLoadFailed = false;
+    });
+    try {
+      final result = await ref
+          .read(composeToParticipantsProvider(_sessionSlug).notifier)
+          .selectAllParticipants();
+      if (!mounted) return;
+      setState(() {
+        _selectAllLimitExceeded =
+            result == SelectAllParticipantsResult.limitExceeded;
+        _selectAllLoadFailed = result == SelectAllParticipantsResult.loadFailed;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingAll = false);
+    }
+  }
+
+  void _toggleRecipient(String id) {
+    final provider = composeToParticipantsProvider(_sessionSlug);
+    final state = ref.read(provider);
+    if (state.isSending) return;
+    if (!state.selected.contains(id) &&
+        state.selected.length >= _recipientLimit) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select up to 100 participants.')),
+      );
+      return;
+    }
+    ref.read(provider.notifier).toggleRecipient(id);
   }
 
   @override
@@ -45,30 +87,59 @@ class _ComposeToParticipantsScreenState
   }
 
   Future<void> _sendMessages(BuildContext context) async {
-    final notifier = ref.read(
-      composeToParticipantsProvider(_sessionSlug).notifier,
-    );
-    final success = await notifier.send(_messageController.text.trim());
+    final provider = composeToParticipantsProvider(_sessionSlug);
+    final state = ref.read(provider);
+    if (state.isSending || _retryingSend) return;
+    final selectedCount = state.selected.length;
+    if (selectedCount == 0 || selectedCount > _recipientLimit) return;
+    final success = await ref
+        .read(provider.notifier)
+        .send(_messageController.text.trim());
     if (!context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.5),
-      barrierDismissible: false,
-      builder: (_) {
-        final selected = ref.read(composeToParticipantsProvider(_sessionSlug));
-        return _SendResultDialog(
-          success: success,
-          sentCount: selected.selected.length,
-          sessionName: widget.session.space.title,
-          onGoToMessages: () {
-            Navigator.of(context).pop();
-            context.go(RouteNames.messages);
-          },
-          onDismiss: () => Navigator.of(context).pop(),
-        );
-      },
-    );
+    await _showSendResult(context, success: success, sentCount: selectedCount);
   }
+
+  Future<void> _retrySend(BuildContext context, int selectedCount) async {
+    if (_retryingSend) return;
+    _retryingSend = true;
+    try {
+      final success = await ref
+          .read(composeToParticipantsProvider(_sessionSlug).notifier)
+          .retryLastSend();
+      if (!context.mounted) return;
+      await _showSendResult(
+        context,
+        success: success,
+        sentCount: selectedCount,
+      );
+    } finally {
+      _retryingSend = false;
+    }
+  }
+
+  Future<void> _showSendResult(
+    BuildContext context, {
+    required bool success,
+    required int sentCount,
+  }) => showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    barrierDismissible: false,
+    builder: (_) => _SendResultDialog(
+      success: success,
+      sentCount: success ? sentCount : 0,
+      sessionName: widget.session.space.title,
+      onGoToMessages: () {
+        Navigator.of(context).pop();
+        context.go(RouteNames.messages);
+      },
+      onRetry: () {
+        Navigator.of(context).pop();
+        _retrySend(context, sentCount);
+      },
+      onDismiss: () => Navigator.of(context).pop(),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -137,27 +208,118 @@ class _ComposeToParticipantsScreenState
                           ),
                         ),
                         const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: mockSessionParticipants
-                              .map(
-                                (participant) => _RecipientChip(
-                                  label: participant.name,
-                                  selected: composeState.selected.contains(
-                                    participant.id,
+                        if (composeState.isLoadingParticipants &&
+                            composeState.participants.isEmpty)
+                          const Center(child: CircularProgressIndicator())
+                        else if (composeState.participantError != null &&
+                            composeState.participants.isEmpty)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Could not load participants.'),
+                              TextButton(
+                                onPressed: () => ref
+                                    .read(
+                                      composeToParticipantsProvider(
+                                        _sessionSlug,
+                                      ).notifier,
+                                    )
+                                    .loadParticipants(),
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          )
+                        else if (composeState.participants.isEmpty)
+                          const Text('No participants found.')
+                        else ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${composeState.selected.length} selected · up to 100',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppTheme.textMuted,
                                   ),
-                                  onTap: () => ref
-                                      .read(
-                                        composeToParticipantsProvider(
-                                          _sessionSlug,
-                                        ).notifier,
-                                      )
-                                      .toggleRecipient(participant.id),
                                 ),
-                              )
-                              .toList(),
-                        ),
+                              ),
+                              TextButton(
+                                onPressed:
+                                    composeState.isSending ||
+                                        _loadingAll ||
+                                        composeState.isLoadingParticipants
+                                    ? null
+                                    : _loadAllParticipants,
+                                child: Text(
+                                  _loadingAll ? 'Loading…' : 'Select all',
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_selectAllLoadFailed)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'Could not load every participant. Your selection was not changed.',
+                              ),
+                            ),
+                          if (_selectAllLimitExceeded)
+                            const Padding(
+                              padding: EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'All participants cannot be selected: the server limit is 100. Select up to 100 participants to send.',
+                              ),
+                            ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: composeState.participants
+                                .where(
+                                  (participant) => participant.slug != null,
+                                )
+                                .map(
+                                  (participant) => _RecipientChip(
+                                    label: participant.name,
+                                    selected: composeState.selected.contains(
+                                      participant.slug,
+                                    ),
+                                    onTap: composeState.isSending || _loadingAll
+                                        ? null
+                                        : () => _toggleRecipient(
+                                            participant.slug!,
+                                          ),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                          if (composeState.participantError != null)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8),
+                              child: Text('Could not load more participants.'),
+                            ),
+                          if (composeState.participants.length <
+                              composeState.participantCount)
+                            TextButton(
+                              onPressed:
+                                  composeState.isSending ||
+                                      composeState.isLoadingParticipants
+                                  ? null
+                                  : () => ref
+                                        .read(
+                                          composeToParticipantsProvider(
+                                            _sessionSlug,
+                                          ).notifier,
+                                        )
+                                        .loadParticipants(),
+                              child: composeState.isLoadingParticipants
+                                  ? const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text('Load more participants'),
+                            ),
+                        ],
                       ],
                     ),
                   ),
@@ -176,6 +338,7 @@ class _ComposeToParticipantsScreenState
                     ),
                     child: TextField(
                       controller: _messageController,
+                      enabled: !composeState.isSending,
                       maxLines: null,
                       style: theme.textTheme.bodyLarge?.copyWith(
                         color: AppTheme.textHeading,
@@ -225,7 +388,9 @@ class _ComposeToParticipantsScreenState
                       Expanded(
                         child: ElevatedButton(
                           onPressed:
-                              selectedCount == 0 || composeState.isSending
+                              selectedCount == 0 ||
+                                  selectedCount > _recipientLimit ||
+                                  composeState.isSending
                               ? null
                               : () => _sendMessages(context),
                           style: ElevatedButton.styleFrom(
@@ -315,6 +480,7 @@ class _SendResultDialog extends StatelessWidget {
     required this.sentCount,
     required this.sessionName,
     required this.onGoToMessages,
+    required this.onRetry,
     required this.onDismiss,
   });
 
@@ -322,6 +488,7 @@ class _SendResultDialog extends StatelessWidget {
   final int sentCount;
   final String sessionName;
   final VoidCallback onGoToMessages;
+  final VoidCallback onRetry;
   final VoidCallback onDismiss;
 
   @override
@@ -382,7 +549,7 @@ class _SendResultDialog extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: success ? onGoToMessages : onDismiss,
+                onPressed: success ? onGoToMessages : onRetry,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.mauve,
                   foregroundColor: AppTheme.white,
@@ -399,6 +566,8 @@ class _SendResultDialog extends StatelessWidget {
                 child: Text(success ? 'Go to Messages' : 'Try Again'),
               ),
             ),
+            if (!success)
+              TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
           ],
         ),
       ),
@@ -444,7 +613,7 @@ class _RecipientChip extends StatelessWidget {
 
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

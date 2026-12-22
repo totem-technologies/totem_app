@@ -208,6 +208,13 @@ class CatalogMessagesRepository implements MessagesRepository {
   }) => throw UnimplementedError();
 
   @override
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  ) => throw UnimplementedError();
+
+  @override
   Future<MessageSchema> sendMessage(
     String conversationId,
     String text, {

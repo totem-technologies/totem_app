@@ -3,16 +3,20 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:degenerate_runtime/degenerate_runtime.dart';
+import '../models/bulk_message_response_schema.dart';
+import '../models/bulk_send_message_schema.dart';
 import '../models/conversation_create_schema.dart';
 import '../models/conversation_page_schema.dart';
 import '../models/conversation_summary_schema.dart';
 import '../models/edit_message_schema.dart';
+import '../models/everyone_message_request.dart';
 import '../models/message_page_schema.dart';
 import '../models/message_schema.dart';
 import '../models/messaging_error_schema.dart';
 import '../models/paged_recipient_schema.dart';
 import '../models/paged_session_participant_schema.dart';
 import '../models/read_state_schema.dart';
+import '../models/room_error_response.dart';
 import '../models/send_message_schema.dart';
 
 /// MessagesApi operations.
@@ -408,6 +412,45 @@ final class MessagesApi with ApiExecutor {
     );
   }
 
+  /// Post Bulk Messages
+  ///
+  /// `POST /api/mobile/protected/messages/sessions/{session_slug}/bulk`
+  Future<ApiResult<BulkMessageResponseSchema, MessagingErrorSchema>>
+  messagesBulk({
+    required String sessionSlug,
+    required BulkSendMessageSchema body,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+    headers['Content-Type'] = 'application/json';
+
+    final request = ApiRequest(
+      method: 'POST',
+      path:
+          '/api/mobile/protected/messages/sessions/${Uri.encodeComponent(sessionSlug)}/bulk',
+      headers: headers,
+      body: jsonEncode(body.toJson()),
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (response) {
+        final json = jsonDecode(response.body);
+        return BulkMessageResponseSchema.fromJson(json as Map<String, dynamic>);
+      },
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 401 || 404 || 409 || 422 || 429:
+            final json = jsonDecode(response.body);
+            return MessagingErrorSchema.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
   /// List Session Participants
   ///
   /// `GET /api/mobile/protected/messages/sessions/{session_slug}/participants`
@@ -458,6 +501,43 @@ final class MessagesApi with ApiExecutor {
           case 400 || 401 || 404 || 409 || 422:
             final json = jsonDecode(response.body);
             return MessagingErrorSchema.fromJson(json as Map<String, dynamic>);
+          default:
+            return null;
+        }
+      },
+    );
+  }
+
+  /// Send or unsend an Everyone message
+  ///
+  /// Keeper-only, ephemeral Everyone message event delivered via LiveKit.
+  ///
+  /// `POST /api/mobile/protected/messages/sessions/{session_slug}/everyone`
+  Future<ApiResult<void, RoomErrorResponse>> totemMessagingEveryoneMessage({
+    required String sessionSlug,
+    required EveryoneMessageRequest body,
+    RequestOptions? options,
+  }) async {
+    final headers = <String, String>{...apiConfig.defaultHeaders};
+    headers['Content-Type'] = 'application/json';
+
+    final request = ApiRequest(
+      method: 'POST',
+      path:
+          '/api/mobile/protected/messages/sessions/${Uri.encodeComponent(sessionSlug)}/everyone',
+      headers: headers,
+      body: jsonEncode(body.toJson()),
+      options: options,
+    );
+
+    return await execute(
+      request,
+      onSuccess: (_) {},
+      onError: (response) {
+        switch (response.statusCode) {
+          case 400 || 403 || 404 || 500:
+            final json = jsonDecode(response.body);
+            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
           default:
             return null;
         }

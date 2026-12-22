@@ -89,6 +89,71 @@ void main() {
       },
     );
 
+    test(
+      'sends one bulk request with every recipient and maps its response',
+      () async {
+        final client = RecordingClient(
+          nextResponse: ApiResponse(
+            statusCode: 200,
+            body: jsonEncode({
+              'items': [
+                {..._message('bulk-1'), 'client_message_id': 'client-uuid-1'},
+                {..._message('bulk-2'), 'client_message_id': 'client-uuid-2'},
+              ],
+            }),
+          ),
+        );
+        final repository = ApiMessagesRepository(_api(client));
+
+        final response = await repository.sendBulkMessage(
+          'session-1',
+          'hello',
+          {
+            'recipient-uuid-1': 'client-uuid-1',
+            'recipient-uuid-2': 'client-uuid-2',
+          },
+        );
+
+        check(
+          response.items.map((message) => message.id).toList(),
+        ).deepEquals(['bulk-1', 'bulk-2']);
+        check(client.requests).length.equals(1);
+        final request = client.requests.single;
+        check(request.method).equals('POST');
+        check(request.path).endsWith('/sessions/session-1/bulk');
+        final body =
+            jsonDecode(request.body! as String) as Map<String, dynamic>;
+        check(body['text']).equals('hello');
+        check((body['recipients'] as List<dynamic>).toList()).deepEquals([
+          {
+            'recipient_slug': 'recipient-uuid-1',
+            'client_message_id': 'client-uuid-1',
+          },
+          {
+            'recipient_slug': 'recipient-uuid-2',
+            'client_message_id': 'client-uuid-2',
+          },
+        ]);
+      },
+    );
+
+    test('surfaces a failed bulk message response', () async {
+      final client = RecordingClient(
+        nextResponse: ApiResponse(
+          statusCode: 403,
+          body: jsonEncode({'message': 'Not allowed'}),
+        ),
+      );
+      final repository = ApiMessagesRepository(_api(client));
+
+      await check(
+        repository.sendBulkMessage('session-1', 'hello', {
+          'recipient-uuid-1': 'client-uuid-1',
+        }),
+      ).throws<Object>();
+      check(client.requests).length.equals(1);
+    });
+
     test('surfaces a missing conversation history response', () async {
       final client = RecordingClient(
         nextResponse: ApiResponse(

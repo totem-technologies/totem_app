@@ -40,6 +40,13 @@ class _MessagesRepository implements MessagesRepository {
   final deleted = <String>[];
 
   @override
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  ) => throw UnimplementedError();
+
+  @override
   Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,

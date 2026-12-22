@@ -37,6 +37,7 @@ import '../features/home/widgets/join_ongoing_session_card.dart';
 import '../features/messages/screens/messages_screen.dart';
 import '../features/messages/screens/new_message_screen.dart';
 
+import '../features/messages/screens/compose_to_participants_screen.dart';
 import '../features/messages/screens/session_participants_screen.dart';
 import '../features/messages/screens/thread_screen.dart';
 import '../features/messages/shared_conversation_poller.dart';
@@ -805,6 +806,22 @@ class AppTotemRouter extends TotemRouter {
               return const ErrorScreen();
             }
             return SessionParticipantsScreen(session: extra);
+          },
+        ),
+
+        GoRoute(
+          path: RouteNames.composeToParticipants(':sessionSlug'),
+          name: RouteNames.composeToParticipants(':sessionSlug'),
+          builder: (context, state) {
+            final extra = state.extra;
+            final sessionSlug = state.pathParameters['sessionSlug'];
+            if (extra is! SessionDetailSchema || extra.slug != sessionSlug) {
+              return const ErrorScreen();
+            }
+            if (!extra.canMessageParticipantsOrDefault) {
+              return const ErrorScreen();
+            }
+            return ComposeToParticipantsScreen(session: extra);
           },
         ),
 

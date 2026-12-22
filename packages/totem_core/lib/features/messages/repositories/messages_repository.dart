@@ -26,6 +26,12 @@ abstract class MessagesRepository {
     int offset = 0,
   });
 
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  );
+
   Future<MessagePageSchema> getMessagePage(
     String conversationId, {
     int page = 1,
@@ -100,6 +106,28 @@ class ApiMessagesRepository implements MessagesRepository {
       offset: offset,
     ),
     operationName: 'load session participants',
+  );
+
+  @override
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  ) => RepositoryUtils.handleApiCall(
+    apiCall: () => _api.messages.messagesBulk(
+      sessionSlug: sessionSlug,
+      body: BulkSendMessageSchema(
+        text: text,
+        recipients: [
+          for (final entry in clientMessageIds.entries)
+            BulkMessageRecipientSchema(
+              recipientSlug: entry.key,
+              clientMessageId: entry.value,
+            ),
+        ],
+      ),
+    ),
+    operationName: 'send bulk message',
   );
 
   @override

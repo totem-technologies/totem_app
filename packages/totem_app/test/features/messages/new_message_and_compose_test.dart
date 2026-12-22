@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_app/features/messages/screens/compose_to_participants_screen.dart';
 import 'package:totem_app/features/messages/screens/new_message_screen.dart';
 import 'package:totem_app/features/messages/screens/session_participants_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -15,7 +18,13 @@ void main() {
   test(
     'compose provider seeds recipients once, toggles selection, and sends',
     () async {
-      final container = ProviderContainer();
+      final repository = _ComposeRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
       addTearDown(container.dispose);
       final provider = composeToParticipantsProvider('session');
       final subscription = container.listen(provider, (_, _) {});
@@ -33,6 +42,264 @@ void main() {
       check(container.read(provider).isSending).isTrue();
       check(await sending).isTrue();
       check(container.read(provider).isSending).isFalse();
+      check(repository.sent).length.equals(1);
+      check(repository.sent.single.$1).equals('hello');
+      check(repository.sent.single.$2.keys.toList()).deepEquals(['two']);
+      final firstIds = repository.sent.single.$2;
+      check(await notifier.send('hello')).isTrue();
+      check(repository.sent).length.equals(2);
+      check(repository.sent.last.$2['two'] == firstIds['two']).isFalse();
+      for (var index = 0; index < 100; index++) {
+        notifier.toggleRecipient('extra-$index');
+      }
+      check(container.read(provider).selected.length).equals(100);
+      check(notifier.toggleRecipient('extra-over-limit')).isFalse();
+      check(container.read(provider).selected.length).equals(100);
+      check(await notifier.send('at limit')).isTrue();
+      check(repository.sent).length.equals(3);
+      repository.responseOverride = const BulkMessageResponseSchema(items: []);
+      check(await notifier.send('missing response items')).isFalse();
+    },
+  );
+
+  test(
+    'retryLastSend reuses the failed request snapshot after edits',
+    () async {
+      final repository = _ComposeRepository()..failNextSend = true;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = composeToParticipantsProvider('session');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(provider.notifier);
+      notifier.seedRecipients(['one', 'two']);
+
+      check(await notifier.send('original text')).isFalse();
+      final failedRequest = repository.sent.single;
+      notifier.toggleRecipient('two');
+      check(await notifier.retryLastSend()).isTrue();
+
+      check(repository.sent).length.equals(2);
+      check(repository.sent.last.$1).equals(failedRequest.$1);
+      check(repository.sent.last.$2.keys.toSet()).deepEquals({'one', 'two'});
+      check(repository.sent.last.$2).deepEquals(failedRequest.$2);
+      for (final recipient in failedRequest.$2.keys) {
+        check(
+          repository.sent.last.$2[recipient],
+        ).equals(failedRequest.$2[recipient]);
+      }
+    },
+  );
+
+  test('compose send completes safely after provider disposal', () async {
+    final repository = _ComposeRepository();
+    final pending = Completer<BulkMessageResponseSchema>();
+    repository.pendingResponse = pending;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    final provider = composeToParticipantsProvider('session');
+    final subscription = container.listen(provider, (_, _) {});
+    final notifier = container.read(provider.notifier);
+    notifier.seedRecipients(['one']);
+    final sending = notifier.send('hello');
+    container.dispose();
+    subscription.close();
+    pending.complete(const BulkMessageResponseSchema(items: []));
+
+    check(await sending).isFalse();
+  });
+
+  test(
+    'participant pagination ignores requests from an old account build',
+    () async {
+      final repository = _ComposeRepository();
+      final pending = Completer<PagedSessionParticipantSchema>();
+      repository.pendingParticipants = pending;
+      final auth = _SwitchingAuthController('account-one');
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = composeToParticipantsProvider('session');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(provider.notifier);
+      final oldLoad = notifier.loadParticipants();
+
+      auth.changeAccount('account-two');
+      container.read(provider);
+      repository.pendingParticipants = null;
+      await container.read(provider.notifier).loadParticipants();
+      pending.complete(
+        const PagedSessionParticipantSchema(items: [], count: 0),
+      );
+      await oldLoad;
+
+      check(container.read(provider).participants).length.equals(2);
+    },
+  );
+
+  test(
+    'compose send is abandoned when the signed-in account changes',
+    () async {
+      final repository = _ComposeRepository();
+      final pending = Completer<BulkMessageResponseSchema>();
+      repository.pendingResponse = pending;
+      final auth = _SwitchingAuthController('account-one');
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = composeToParticipantsProvider('session');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(provider.notifier);
+      notifier.seedRecipients(['one']);
+      final sending = notifier.send('hello');
+
+      auth.changeAccount('account-two');
+      container.read(provider);
+      pending.complete(const BulkMessageResponseSchema(items: []));
+
+      check(await sending).isFalse();
+      check(container.read(provider).isSending).isFalse();
+    },
+  );
+
+  testWidgets('compose loads server participants and sends selected subset', (
+    tester,
+  ) async {
+    final repository = _ComposeRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: MaterialApp(
+          home: ComposeToParticipantsScreen(session: _session()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    check(tester.widgetList(find.text('Server participant'))).length.equals(1);
+    check(tester.widgetList(find.text('Other participant'))).length.equals(1);
+    await tester.tap(find.text('Other participant'));
+    await tester.enterText(find.byType(TextField), 'Hello');
+    repository.failNextSend = true;
+    await tester.tap(find.text('Send to 1 participant'));
+    await tester.pumpAndSettle();
+
+    check(repository.sent).length.equals(1);
+    check(
+      tester.widgetList(find.text('Something Went Wrong')),
+    ).length.equals(1);
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+
+    check(repository.sent).length.equals(2);
+    check(repository.sent.last.$1).equals('Hello');
+    check(repository.sent.last.$2.keys.toList()).deepEquals(['server-0']);
+    check(repository.sent.first.$2).deepEquals(repository.sent.last.$2);
+
+    check(
+      tester.widgetList(
+        find.text(
+          'Your message was sent to 1 participant in Space as individual conversations.',
+        ),
+      ),
+    ).length.equals(1);
+  });
+
+  testWidgets(
+    'select all explains the 100-recipient limit and preserves selection',
+    (tester) async {
+      final repository = _ComposeRepository()..participantTotal = 101;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(_TestAuthController.new),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: MaterialApp(
+            home: ComposeToParticipantsScreen(session: _session()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ComposeToParticipantsScreen)),
+      );
+      final provider = composeToParticipantsProvider(_session().slug);
+      final initialSelection = container.read(provider).selected;
+
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widgetList(
+          find.text(
+            'All participants cannot be selected: the server limit is 100. Select up to 100 participants to send.',
+          ),
+        ),
+      ).length.equals(1);
+      check(container.read(provider).selected).deepEquals(initialSelection);
+      check(container.read(provider).participants.length).equals(101);
+    },
+  );
+
+  testWidgets(
+    'select all does not change selection after incomplete pagination',
+    (tester) async {
+      final repository = _ComposeRepository()
+        ..participantTotal = 101
+        ..incompleteAfterOffset = 50;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(_TestAuthController.new),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: MaterialApp(
+            home: ComposeToParticipantsScreen(session: _session()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ComposeToParticipantsScreen)),
+      );
+      final provider = composeToParticipantsProvider(_session().slug);
+      final initialSelection = container.read(provider).selected;
+
+      await tester.tap(find.text('Select all'));
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widgetList(
+          find.text(
+            'Could not load every participant. Your selection was not changed.',
+          ),
+        ),
+      ).length.equals(1);
+      check(container.read(provider).selected).deepEquals(initialSelection);
+      check(container.read(provider).participants.length).equals(50);
     },
   );
 
@@ -147,10 +414,10 @@ SessionDetailSchema _session() => SessionDetailSchema(
 
 class _TestAuthController extends AuthController {
   @override
-  AuthState build() => AuthState.unauthenticated();
+  AuthState build() => AuthState.authenticated(user: _user('test-account'));
 
   @override
-  bool get isAuthenticated => false;
+  bool get isAuthenticated => true;
 
   @override
   UserSchema? get user => state.user;
@@ -166,6 +433,115 @@ class _TestAuthController extends AuthController {
 
   @override
   Future<void> logout() async {}
+}
+
+class _SwitchingAuthController extends AuthController {
+  _SwitchingAuthController(String slug) : _slug = slug;
+
+  String _slug;
+
+  @override
+  AuthState build() => AuthState.authenticated(user: _user(_slug));
+
+  void changeAccount(String slug) {
+    _slug = slug;
+    state = AuthState.authenticated(user: _user(slug));
+  }
+
+  @override
+  bool get isAuthenticated => true;
+
+  @override
+  UserSchema? get user => state.user;
+
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+
+  @override
+  Future<void> checkExistingAuth() async {}
+
+  @override
+  Future<void> deleteAccount() async {}
+
+  @override
+  Future<void> logout() async {}
+}
+
+UserSchema _user(String slug) => UserSchema(
+  email: '$slug@example.com',
+  dateCreated: DateTime(2024),
+  profileAvatarType: ProfileAvatarTypeEnum.td,
+  circleCount: 0,
+  isMessagingKeeper: false,
+  slug: Omittable(slug),
+);
+
+class _ComposeRepository implements MessagesRepository {
+  final sent = <(String, Map<String, String>)>[];
+  var participantTotal = 2;
+  int? incompleteAfterOffset;
+  var failNextSend = false;
+  Completer<BulkMessageResponseSchema>? pendingResponse;
+  Completer<PagedSessionParticipantSchema>? pendingParticipants;
+  BulkMessageResponseSchema? responseOverride;
+
+  @override
+  Future<PagedSessionParticipantSchema> getSessionParticipants(
+    String sessionSlug, {
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final pending = pendingParticipants;
+    if (pending != null) return pending.future;
+    final names = ['Server participant', 'Other participant'];
+    final pageCount =
+        incompleteAfterOffset != null && offset >= incompleteAfterOffset!
+        ? 0
+        : (participantTotal - offset).clamp(0, limit).toInt();
+    final items = List.generate(pageCount, (index) {
+      final id = offset + index;
+      return SessionParticipantSchema(
+        name: id < names.length ? names[id] : 'Participant $id',
+        slug: 'server-$id',
+        profileAvatarSeed: null,
+        profileImage: null,
+      );
+    });
+    return PagedSessionParticipantSchema(items: items, count: participantTotal);
+  }
+
+  @override
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  ) async {
+    sent.add((text, clientMessageIds));
+    final pending = pendingResponse;
+    if (pending != null) return pending.future;
+    if (failNextSend) {
+      failNextSend = false;
+      throw StateError('Send failed');
+    }
+    return responseOverride ??
+        BulkMessageResponseSchema(
+          items: [
+            for (final entry in clientMessageIds.entries)
+              MessageSchema(
+                id: 'message-${entry.key}',
+                conversationId: 'conversation-${entry.key}',
+                senderId: 'sender',
+                text: text,
+                sentAt: DateTime(2025),
+                clientMessageId: entry.value,
+              ),
+          ],
+        );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _SessionParticipantsRepository implements MessagesRepository {

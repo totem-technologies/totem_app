@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:degenerate_runtime/degenerate_runtime.dart';
 import '../models/event_request.dart';
-import '../models/everyone_message_request.dart';
 import '../models/join_response.dart';
 import '../models/remove_participant_payload.dart';
 import '../models/remove_reason.dart';
@@ -49,43 +48,6 @@ final class RoomsApi with ApiExecutor {
         final json = jsonDecode(response.body);
         return RoomState.fromJson(json as Map<String, dynamic>);
       },
-      onError: (response) {
-        switch (response.statusCode) {
-          case 400 || 403 || 404 || 409 || 500:
-            final json = jsonDecode(response.body);
-            return RoomErrorResponse.fromJson(json as Map<String, dynamic>);
-          default:
-            return null;
-        }
-      },
-    );
-  }
-
-  /// Send or unsend an Everyone message
-  ///
-  /// Keeper-only, ephemeral Everyone message event delivered via LiveKit.
-  ///
-  /// `POST /api/mobile/protected/rooms/{session_slug}/everyone-message`
-  Future<ApiResult<void, RoomErrorResponse>> totemRoomsApiEveryoneMessage({
-    required String sessionSlug,
-    required EveryoneMessageRequest body,
-    RequestOptions? options,
-  }) async {
-    final headers = <String, String>{...apiConfig.defaultHeaders};
-    headers['Content-Type'] = 'application/json';
-
-    final request = ApiRequest(
-      method: 'POST',
-      path:
-          '/api/mobile/protected/rooms/${Uri.encodeComponent(sessionSlug)}/everyone-message',
-      headers: headers,
-      body: jsonEncode(body.toJson()),
-      options: options,
-    );
-
-    return await execute(
-      request,
-      onSuccess: (_) {},
       onError: (response) {
         switch (response.statusCode) {
           case 400 || 403 || 404 || 409 || 500:
