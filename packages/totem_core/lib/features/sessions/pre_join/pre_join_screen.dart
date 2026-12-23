@@ -395,7 +395,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         session: session,
         onRetry: _onRetry,
         onMessageKeeper:
-            session?.canMessageKeeperOrDefault == true &&
+            widget.onMessageKeeper != null &&
+                session?.canMessageKeeperOrDefault == true &&
                 keeperSlug != null &&
                 keeperSlug.isNotEmpty
             ? () => _messageKeeper(keeperSlug)
@@ -549,7 +550,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
         waitingMessage: waitingMessage,
         onLeaveWaiting: leaveWaiting,
         onMessageKeeper:
-            session.canMessageKeeperOrDefault &&
+            widget.onMessageKeeper != null &&
+                session.canMessageKeeperOrDefault &&
                 keeperSlug != null &&
                 keeperSlug.isNotEmpty
             ? () => _messageKeeper(keeperSlug)

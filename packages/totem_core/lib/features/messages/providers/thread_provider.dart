@@ -268,7 +268,6 @@ class ThreadNotifier extends _$ThreadNotifier {
     List<MessageSchema> refreshed,
     List<MessageSchema> current, {
     Set<String> preferCurrentKeys = const {},
-    bool preserveUnrefreshed = false,
   }) {
     final merged = <MessageSchema>[];
     final ids = <String>{};
@@ -302,8 +301,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       add(preferCurrent ? preserved : message);
     }
     for (final message in current) {
-      if (preserveUnrefreshed ||
-          preferCurrentKeys.contains(message.id) ||
+      if (preferCurrentKeys.contains(message.id) ||
           preferCurrentKeys.contains(message.clientMessageId)) {
         if (!merged.any((existing) => matches(existing, message))) add(message);
       }

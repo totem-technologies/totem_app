@@ -7,8 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
@@ -22,6 +26,10 @@ class WebTotemRouter extends TotemRouter {
   final BrowserEnvironment _browser;
   final _navigatorKey = GlobalKey<NavigatorState>();
   GoRouterRefreshStream? _refreshStream;
+  StreamSubscription<AuthState>? _authSubscription;
+  bool _keeperContactActive = false;
+  ({DialogRoute<void> route, NavigatorState navigator, String accountEmail})?
+  _keeperDialog;
 
   @override
   Uri get baseUri {
@@ -36,8 +44,12 @@ class WebTotemRouter extends TotemRouter {
   @override
   GoRouter createRouter(WidgetRef ref) {
     _refreshStream?.dispose();
+    _authSubscription?.cancel();
     final authController = ref.read(authControllerProvider.notifier);
     _refreshStream = GoRouterRefreshStream(authController.authStateChanges);
+    _authSubscription = authController.authStateChanges.listen(
+      _closeKeeperDialogForAccountChange,
+    );
 
     return GoRouter(
       initialLocation: '/',
@@ -58,6 +70,7 @@ class WebTotemRouter extends TotemRouter {
             final slug = state.pathParameters['slug'] ?? '';
             return Consumer(
               builder: (context, ref, child) {
+                final account = ref.watch(authControllerProvider).user;
                 ref.listen(sessionProvider(slug), (prev, next) {
                   next.maybeWhen(
                     data: (data) {
@@ -68,11 +81,21 @@ class WebTotemRouter extends TotemRouter {
                     orElse: () {},
                   );
                 });
-                return child!;
+                return SentryDisplayWidget(
+                  child: PreJoinScreen(
+                    sessionSlug: slug,
+                    onMessageKeeper: account == null
+                        ? null
+                        : (recipientSlug) => _openKeeperConversation(
+                            context: context,
+                            ref: ref,
+                            recipientSlug: recipientSlug,
+                            sessionSlug: slug,
+                            accountEmail: account.email,
+                          ),
+                  ),
+                );
               },
-              child: SentryDisplayWidget(
-                child: PreJoinScreen(sessionSlug: slug),
-              ),
             );
           },
         ),
@@ -81,10 +104,68 @@ class WebTotemRouter extends TotemRouter {
     );
   }
 
+  Future<void> _openKeeperConversation({
+    required BuildContext context,
+    required WidgetRef ref,
+    required String recipientSlug,
+    required String sessionSlug,
+    required String accountEmail,
+  }) async {
+    if (_keeperContactActive) return;
+    _keeperContactActive = true;
+    try {
+      if (ref.read(authControllerProvider).user?.email != accountEmail) return;
+      final conversation = await ref
+          .read(messagesRepositoryProvider)
+          .openConversation(recipientSlug);
+      if (!context.mounted ||
+          ref.read(authControllerProvider).user?.email != accountEmail) {
+        return;
+      }
+      final route = DialogRoute<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext) => _KeeperConversationDialog(
+          conversationId: conversation.id,
+          canSend: conversation.canSend,
+          sessionSlug: sessionSlug,
+        ),
+      );
+      final navigator = Navigator.of(context, rootNavigator: true);
+      _keeperDialog = (
+        route: route,
+        navigator: navigator,
+        accountEmail: accountEmail,
+      );
+      try {
+        await navigator.push(route);
+      } finally {
+        if (identical(_keeperDialog?.route, route)) _keeperDialog = null;
+      }
+    } finally {
+      _keeperContactActive = false;
+    }
+  }
+
+  void _closeKeeperDialogForAccountChange(AuthState state) {
+    final keeperDialog = _keeperDialog;
+    if (keeperDialog == null ||
+        state.user?.email == keeperDialog.accountEmail) {
+      return;
+    }
+    _keeperDialog = null;
+    if (keeperDialog.route.isActive) {
+      keeperDialog.navigator.removeRoute(keeperDialog.route);
+    }
+  }
+
   @override
   void dispose() {
     _refreshStream?.dispose();
+    _authSubscription?.cancel();
     _refreshStream = null;
+    _authSubscription = null;
+    _keeperDialog = null;
   }
 
   @override
@@ -227,6 +308,62 @@ class _VersionScreenState extends State<_VersionScreen> {
             ),
             const SelectableText('Build: ${kIsWasm ? 'Wasm' : 'JavaScript'}'),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KeeperConversationDialog extends StatelessWidget {
+  const _KeeperConversationDialog({
+    required this.conversationId,
+    required this.canSend,
+    required this.sessionSlug,
+  });
+
+  final String conversationId;
+  final bool canSend;
+  final String sessionSlug;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(20),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 640,
+          maxHeight: size.height * 0.82,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surface,
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('Message Keeper'),
+                  trailing: IconButton(
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).closeButtonTooltip,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: PrivateThreadContent(
+                    conversationId: conversationId,
+                    canSend: canSend,
+                    sessionSlug: sessionSlug,
+                    padding: const EdgeInsetsDirectional.all(16),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

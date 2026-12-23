@@ -42,6 +42,7 @@ void main() {
             },
             'last_message': null,
             'latest_activity_at': null,
+            'history_updated_at': '2026-01-02T03:04:05Z',
             'is_unread': true,
             'can_send': true,
           }),

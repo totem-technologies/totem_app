@@ -448,6 +448,32 @@ void main() {
     check(find.text('Message Keeper').evaluate()).length.equals(1);
   });
 
+  testWidgets('hides Keeper contact when no callback is provided', (
+    tester,
+  ) async {
+    _FailingSessionController.cause = StateError('join failed');
+    addTearDown(() => _FailingSessionController.cause = null);
+    await pumpScreen(
+      tester,
+      failingJoin: true,
+      getSession: () async => _event().copyWith(canMessageKeeper: () => true),
+    );
+
+    check(find.text('Message Keeper').evaluate()).isEmpty();
+  });
+
+  testWidgets('hides Keeper contact while waiting without a callback', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      waitingForAdmission: true,
+      getSession: () async => _event().copyWith(canMessageKeeper: () => true),
+    );
+
+    check(find.text('Message Keeper').evaluate()).isEmpty();
+  });
+
   for (final (label, cause, note) in <(String, Object?, String)>[
     (
       'the camera or microphone',
