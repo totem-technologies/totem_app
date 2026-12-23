@@ -120,15 +120,17 @@ class ThreadNotifier extends _$ThreadNotifier {
       );
       if (!_isCurrent(build) || _revoked) return;
       final refreshed = result.items;
-      final refreshedIds = refreshed.map((message) => message.id).toSet();
       final latest = state.value ?? const <MessageSchema>[];
       final merged = _mergeMessages(
         refreshed,
         latest,
         preferCurrentKeys: _changedDuringRefresh,
+        preserveUnrefreshed: true,
       );
-      _page = 1;
-      _loadedCount = refreshedIds.length;
+      for (final message in refreshed) {
+        if (_isOwn(message)) _pendingMessages.remove(message.clientMessageId);
+      }
+      _loadedCount = merged.length;
       _hasMore = _loadedCount < result.count && refreshed.isNotEmpty;
       state = AsyncData(merged);
     } catch (error) {
@@ -249,6 +251,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     List<MessageSchema> refreshed,
     List<MessageSchema> current, {
     Set<String> preferCurrentKeys = const {},
+    bool preserveUnrefreshed = false,
   }) {
     final merged = <MessageSchema>[];
     final ids = <String>{};
@@ -282,7 +285,8 @@ class ThreadNotifier extends _$ThreadNotifier {
       add(preferCurrent ? preserved : message);
     }
     for (final message in current) {
-      if (preferCurrentKeys.contains(message.id) ||
+      if (preserveUnrefreshed ||
+          preferCurrentKeys.contains(message.id) ||
           preferCurrentKeys.contains(message.clientMessageId)) {
         if (!merged.any((existing) => matches(existing, message))) add(message);
       }

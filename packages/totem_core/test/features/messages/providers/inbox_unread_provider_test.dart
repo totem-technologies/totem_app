@@ -108,6 +108,104 @@ void main() {
     },
   );
 
+  test(
+    'repeated acknowledgements outside loaded items preserve server unread total',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(
+              AuthState.authenticated(user: _user('account-a')),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(
+        inboxUnreadProvider('account-a'),
+        (_, _) {},
+      );
+      addTearDown(subscription.close);
+      final notifier = container.read(
+        inboxUnreadProvider('account-a').notifier,
+      );
+      final refresh = notifier.refresh();
+      repository.responses[0].complete(
+        const ConversationPageSchema(
+          count: 100,
+          items: [],
+          totalUnreadCount: 3,
+        ),
+      );
+      await refresh;
+
+      final firstAck = notifier.markRead('conversation-not-in-loaded-page');
+      repository.responses[1].complete(
+        const ConversationPageSchema(
+          count: 100,
+          items: [],
+          totalUnreadCount: 2,
+        ),
+      );
+      await firstAck;
+      final repeatedAck = notifier.markRead('conversation-not-in-loaded-page');
+      repository.responses[2].complete(
+        const ConversationPageSchema(
+          count: 100,
+          items: [],
+          totalUnreadCount: 2,
+        ),
+      );
+      await repeatedAck;
+
+      check(repository.requests).equals(3);
+      check(
+        container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+      ).equals(2);
+    },
+  );
+
+  test('a failed inbox refresh can be retried successfully', () async {
+    final repository = _MessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        messagesRepositoryProvider.overrideWithValue(repository),
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(
+            AuthState.authenticated(user: _user('account-a')),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final subscription = container.listen(
+      inboxUnreadProvider('account-a'),
+      (_, _) {},
+    );
+    addTearDown(subscription.close);
+    final notifier = container.read(inboxUnreadProvider('account-a').notifier);
+
+    final failedRefresh = notifier.refresh();
+    repository.responses[0].completeError(StateError('temporary failure'));
+    await failedRefresh;
+    check(
+      container.read(inboxUnreadProvider('account-a')).error,
+    ).isA<StateError>();
+
+    final retry = notifier.refresh();
+    repository.responses[1].complete(
+      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 5),
+    );
+    await retry;
+
+    check(
+      container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
+    ).equals(5);
+    check(container.read(inboxUnreadProvider('account-a')).error).isNull();
+  });
+
   test('queues one forced refresh behind an in-flight request', () async {
     final repository = _MessagesRepository();
     final container = ProviderContainer(

@@ -322,7 +322,7 @@ void main() {
     },
   );
 
-  test('refresh reloads page one and invalidates loaded pagination', () async {
+  test('refresh reloads page one and preserves loaded pagination', () async {
     final repository = _MessagesRepository()
       ..pages.addAll({
         1: [_message('newest', id: 'newest'), _message('one', id: 'one')],
@@ -356,17 +356,17 @@ void main() {
           .requireValue
           .map((message) => message.id)
           .toList(),
-    ).deepEquals(['newest', 'one']);
+    ).deepEquals(['newest', 'one', 'two', 'three']);
     check(repository.reads).equals(3);
     await container.read(provider.notifier).loadMore();
-    check(repository.requestedPages.last).equals(2);
+    check(repository.requestedPages.last).equals(3);
     check(
       container
           .read(provider)
           .requireValue
           .map((message) => message.id)
           .toList(),
-    ).deepEquals(['newest', 'one', 'two']);
+    ).deepEquals(['newest', 'one', 'two', 'three']);
   });
 
   test('refresh does not walk pages to follow shifted history', () async {
@@ -399,8 +399,9 @@ void main() {
     await container.read(provider.notifier).refresh();
 
     final messages = container.read(provider).requireValue;
-    check(messages).length.equals(50);
-    check(messages.last.id).equals('new-49');
+    check(messages).length.equals(150);
+    check(messages.first.id).equals('new-0');
+    check(messages.last.id).equals('old-99');
     check(repository.requestedPages.sublist(2)).deepEquals([1]);
   });
 
@@ -567,6 +568,46 @@ void main() {
       await check(sending).throws<StateError>();
 
       check(container.read(provider.notifier).pendingMessages).isEmpty();
+    },
+  );
+
+  test(
+    'history confirms a failed send by client id and current sender',
+    () async {
+      final repository = _MessagesRepository()
+        ..sendError = StateError('offline');
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      await check(notifier.send('persisted')).throws<StateError>();
+      final clientMessageId = repository.sent.single.clientMessageId!;
+      check(notifier.pendingMessages).length.equals(1);
+
+      repository.messages = [
+        _message(
+          'persisted',
+          id: 'server-message',
+          clientMessageId: clientMessageId,
+          isOwn: true,
+        ),
+        _message('original'),
+      ];
+      await notifier.refresh();
+
+      check(notifier.pendingMessages).isEmpty();
+      check(
+        container.read(provider).requireValue.first.id,
+      ).equals('server-message');
     },
   );
 
@@ -754,10 +795,8 @@ void main() {
   test(
     'peer message with a pending client id does not confirm or remove failed send',
     () async {
-      final sendGate = Completer<void>();
       final repository = _MessagesRepository()
-        ..sendError = StateError('offline')
-        ..sendGate = sendGate;
+        ..sendError = StateError('offline');
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -771,7 +810,7 @@ void main() {
       await container.read(provider.future);
       final notifier = container.read(provider.notifier);
 
-      final sending = notifier.send('outgoing');
+      await check(notifier.send('outgoing')).throws<StateError>();
       final clientMessageId = repository.sent.single.clientMessageId!;
       repository.messages = [
         _message(
@@ -783,8 +822,6 @@ void main() {
         _message('original'),
       ];
       await notifier.refresh();
-      sendGate.complete();
-      await check(sending).throws<StateError>();
 
       check(notifier.pendingMessages).length.equals(1);
       check(notifier.pendingMessages.single.failed).isTrue();
@@ -795,7 +832,7 @@ void main() {
   );
 
   test(
-    'refresh removes deleted content instead of restoring stale tail',
+    'refresh preserves loaded history when page one no longer includes it',
     () async {
       final repository = _MessagesRepository()
         ..pages.addAll({
@@ -832,7 +869,7 @@ void main() {
             .requireValue
             .map((message) => message.id)
             .toList(),
-      ).deepEquals(['newest', 'middle']);
+      ).deepEquals(['newest', 'middle', 'deleted']);
     },
   );
 

@@ -12,8 +12,10 @@ part 'message_sync_provider.g.dart';
 @Riverpod(keepAlive: true)
 class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   static const _interval = Duration(seconds: 60);
+  static const _maxRetryDelayExponent = 5;
 
   Timer? _timer;
+  int _retryAttempt = 0;
   bool? _foreground;
   bool _refreshRequested = false;
   bool _notificationRequested = false;
@@ -39,6 +41,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       _accountSlug = nextAccount;
       _visibleConversationId = null;
       _cancelTimer();
+      _retryAttempt = 0;
       if (_foreground == true && nextAccount != null) refresh();
     });
 
@@ -131,8 +134,14 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       try {
         ref.read(inboxUnreadProvider(account));
         await ref.read(inboxUnreadProvider(account).notifier).refresh();
+        if (ref.read(inboxUnreadProvider(account)).error != null) {
+          throw StateError('Inbox refresh failed');
+        }
         final conversationId = _visibleConversationId;
-        if (!_isCurrent(account) || conversationId == null) continue;
+        if (!_isCurrent(account) || conversationId == null) {
+          _resetRetryBackoff();
+          continue;
+        }
         await ref.read(threadProvider(conversationId).notifier).refresh();
         if (_isCurrent(account) &&
             _visibleConversationId == conversationId &&
@@ -141,15 +150,36 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
               .read(threadProvider(conversationId).notifier)
               .acknowledgeRead();
           if (acknowledged && _isCurrent(account)) {
-            ref
+            await ref
                 .read(inboxUnreadProvider(account).notifier)
                 .markRead(conversationId);
           }
         }
+        _resetRetryBackoff();
       } catch (_) {
-        // The next explicit trigger or foreground timer retries failed requests.
+        _scheduleRetry();
       }
     }
+  }
+
+  void _scheduleRetry() {
+    if (!ref.mounted ||
+        !_foreground! ||
+        _accountSlug == null ||
+        _timer != null) {
+      return;
+    }
+    final delay = Duration(
+      seconds: 1 << (_retryAttempt++).clamp(0, _maxRetryDelayExponent),
+    );
+    _timer = Timer(delay, () {
+      _timer = null;
+      unawaited(refresh());
+    });
+  }
+
+  void _resetRetryBackoff() {
+    _retryAttempt = 0;
   }
 
   bool _isCurrent(String account) =>

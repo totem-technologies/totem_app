@@ -53,6 +53,7 @@ class InboxState {
 class InboxUnread extends _$InboxUnread {
   static const pageSize = 50;
   Future<void>? _refreshing;
+  Future<void>? _loadingMore;
   bool _refreshAgain = false;
   bool _accountActive = false;
   bool Function()? _isBuildActive;
@@ -65,6 +66,7 @@ class InboxUnread extends _$InboxUnread {
     ref.onDispose(() {
       buildActive = false;
       _refreshing = null;
+      _loadingMore = null;
       _refreshAgain = false;
     });
     final auth = ref.watch(
@@ -103,6 +105,11 @@ class InboxUnread extends _$InboxUnread {
       if (force) _refreshAgain = true;
       return pending;
     }
+    final pagination = _loadingMore;
+    if (pagination != null) {
+      if (force) _refreshAgain = true;
+      return pagination.then((_) => refresh(clear: clear, force: force));
+    }
     final completion = Completer<void>();
     _refreshing = completion.future;
     _runRefresh(
@@ -113,13 +120,16 @@ class InboxUnread extends _$InboxUnread {
   }
 
   Future<void> _runRefresh(bool clear, bool Function() isBuildActive) async {
-    var clearNext = clear;
-    do {
-      _refreshAgain = false;
-      await _load(clearNext, isBuildActive);
-      clearNext = false;
-    } while (_refreshAgain && isBuildActive() && _isCurrentAccount);
-    if (isBuildActive()) _refreshing = null;
+    try {
+      var clearNext = clear;
+      do {
+        _refreshAgain = false;
+        await _load(clearNext, isBuildActive);
+        clearNext = false;
+      } while (_refreshAgain && isBuildActive() && _isCurrentAccount);
+    } finally {
+      if (isBuildActive()) _refreshing = null;
+    }
   }
 
   Future<void> _load(bool clear, bool Function() isBuildActive) async {
@@ -180,14 +190,23 @@ class InboxUnread extends _$InboxUnread {
 
   Future<void> loadMore() async {
     final isBuildActive = _isBuildActive;
-    if (isBuildActive == null ||
-        !isBuildActive() ||
-        !_isCurrentAccount ||
-        state.loading ||
-        state.loadingMore ||
-        !state.hasMore) {
+    if (isBuildActive == null || !isBuildActive() || !_isCurrentAccount) {
       return;
     }
+    final refresh = _refreshing;
+    if (refresh != null) {
+      await refresh;
+      await loadMore();
+      return;
+    }
+    final pagination = _loadingMore;
+    if (pagination != null) {
+      await pagination;
+      return;
+    }
+    if (state.loading || !state.hasMore) return;
+    final completion = Completer<void>();
+    _loadingMore = completion.future;
     final nextPage = state.page + 1;
     state = state.copyWith(loadingMore: true, clearError: true);
     try {
@@ -210,13 +229,20 @@ class InboxUnread extends _$InboxUnread {
       if (isBuildActive() && ref.mounted && _isCurrentAccount) {
         state = state.copyWith(loadingMore: false, error: error);
       }
+    } finally {
+      if (identical(_loadingMore, completion.future)) _loadingMore = null;
+      completion.complete();
     }
   }
 
-  void markRead(String conversationId) {
+  Future<void> markRead(String conversationId) async {
     if (!_isCurrentAccount) return;
     final index = state.items.indexWhere((item) => item.id == conversationId);
-    if (index < 0 || !state.items[index].isUnread) return;
+    if (index < 0) {
+      await refresh(force: true);
+      return;
+    }
+    if (!state.items[index].isUnread) return;
     final items = [...state.items];
     items[index] = items[index].copyWith(isUnread: false);
     state = state.copyWith(

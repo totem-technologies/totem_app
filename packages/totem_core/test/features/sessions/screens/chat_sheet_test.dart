@@ -1379,7 +1379,7 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('keeps a separate draft for each conversation in the inbox', (
+    testWidgets('unmounts conversations when returning to the inbox', (
       tester,
     ) async {
       final repository = _FakeMessagesRepository();
@@ -1464,14 +1464,14 @@ void main() {
       await tester.pumpAndSettle();
       check(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
-      ).equals('First draft');
+      ).isEmpty();
       await tester.tap(find.text('Back to conversations'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Second').first);
       await tester.pumpAndSettle();
       check(
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
-      ).equals('Second draft');
+      ).isEmpty();
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

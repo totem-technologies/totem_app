@@ -92,10 +92,15 @@ class _MessagesRepository implements MessagesRepository {
   final heldThreadRefresh = Completer<MessagePageSchema>();
   final threadRefreshStarted = Completer<void>();
   bool holdThreadRefresh = false;
+  int failInboxRequests = 0;
 
   @override
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
     inboxRequests++;
+    if (failInboxRequests > 0) {
+      failInboxRequests--;
+      return Future.error(StateError('temporary inbox failure'));
+    }
     if (inboxRequests == 1) firstRequestStarted.complete();
     if (holdFirst && inboxRequests == 1) return firstResponse.future;
     if (inboxRequests == 2) secondRequest.complete();
@@ -229,6 +234,113 @@ void main() {
       check(repository.inboxRequests).equals(4);
     },
   );
+
+  test(
+    'continues bounded-backoff retries in-session without acknowledging failed history',
+    () {
+      fakeAsync((async) {
+        final repository = _MessagesRepository()..failInboxRequests = 5;
+        final container = ProviderContainer(
+          overrides: [
+            authControllerProvider.overrideWith(
+              () => FakeAuthController(AuthState.authenticated(user: _user())),
+            ),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+        );
+        final subscription = container.listen(messageSyncProvider, (_, _) {});
+        container.read(messageSyncProvider.notifier)
+          ..setSessionActive(true)
+          ..setVisibleConversation('conversation');
+        async.flushMicrotasks();
+
+        check(repository.inboxRequests).equals(1);
+        check(repository.threadRequests).equals(0);
+        check(repository.readAcknowledgements).equals(0);
+
+        async
+          ..elapse(const Duration(seconds: 1))
+          ..flushMicrotasks();
+        check(repository.inboxRequests).equals(2);
+        check(repository.threadRequests).equals(0);
+        check(repository.readAcknowledgements).equals(0);
+
+        async
+          ..elapse(const Duration(seconds: 30))
+          ..flushMicrotasks();
+        check(repository.inboxRequests).isGreaterThan(5);
+        check(repository.threadRequests).isGreaterThan(0);
+        check(repository.readAcknowledgements).isGreaterThan(0);
+
+        subscription.close();
+        container.dispose();
+      });
+    },
+  );
+
+  test('backgrounding cancels a pending retry until foreground resumes', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..failInboxRequests = 1;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier);
+      container.read(messageSyncProvider.notifier).setSessionActive(true);
+      async.flushMicrotasks();
+      notifier.didChangeAppLifecycleState(AppLifecycleState.paused);
+      check(repository.inboxRequests).equals(1);
+      async
+        ..elapse(const Duration(seconds: 10))
+        ..flushMicrotasks();
+      check(repository.inboxRequests).equals(1);
+
+      notifier.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(2);
+      subscription.close();
+      container.dispose();
+    });
+  });
+
+  test('successful inbox-only sync resets retry backoff', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..failInboxRequests = 1;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier);
+      container.read(messageSyncProvider.notifier).setSessionActive(true);
+      async
+        ..flushMicrotasks()
+        ..elapse(const Duration(seconds: 1))
+        ..flushMicrotasks();
+      final requestsAfterRecovery = repository.inboxRequests;
+
+      repository.failInboxRequests = 1;
+      notifier.refresh();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(requestsAfterRecovery + 1);
+      async
+        ..elapse(const Duration(seconds: 1))
+        ..flushMicrotasks();
+
+      check(repository.inboxRequests).equals(requestsAfterRecovery + 2);
+      subscription.close();
+      container.dispose();
+    });
+  });
 
   test('notification refresh resets the foreground timer', () {
     fakeAsync((async) {

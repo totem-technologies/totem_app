@@ -986,27 +986,6 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
 }
 
 class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
-  final _threadConversationIds = <String>[];
-
-  @override
-  void initState() {
-    super.initState();
-    _rememberConversationId(widget.conversationId);
-  }
-
-  void _rememberConversationId(String? conversationId) {
-    if (conversationId != null &&
-        !_threadConversationIds.contains(conversationId)) {
-      _threadConversationIds.add(conversationId);
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _SessionDirectPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _rememberConversationId(widget.conversationId);
-  }
-
   Future<void> _loadRecipients() async {
     try {
       await ref.read(sessionDirectPanelProvider.notifier).loadRecipients();
@@ -1040,126 +1019,92 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   Widget build(BuildContext context) {
     final isKeeper = widget.isKeeper;
     final selectedConversationId = widget.conversationId;
-    final opening = widget.opening;
-    final conversationIds = _threadConversationIds;
+
     final inboxItems = ref.watch(conversationsProvider);
     final directState = ref.watch(sessionDirectPanelProvider);
     final recipients = directState.recipients;
-    final inbox = isKeeper && selectedConversationId == null
-        ? ListView(
-            children: [
-              if (recipients == null)
-                ListTile(
-                  title: const Text('Find a recipient'),
-                  trailing: directState.loadingRecipients
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.person_search),
-                  onTap: directState.loadingRecipients ? null : _loadRecipients,
-                )
-              else ...[
-                ListTile(
-                  title: const Text('Back to conversations'),
-                  leading: const Icon(Icons.arrow_back),
-                  onTap: () => ref
-                      .read(sessionDirectPanelProvider.notifier)
-                      .clearRecipients(),
-                ),
-                for (final recipient in recipients)
-                  ListTile(
-                    title: Text(recipient.name),
-                    enabled: !directState.openingConversation,
-                    onTap: () => _openRecipient(recipient.slug),
-                  ),
-              ],
-              if (recipients == null) ...[
-                if (inboxItems.isEmpty)
-                  const ListTile(title: Text('No direct conversations yet.')),
-                for (final item in inboxItems)
-                  ListTile(
-                    title: Text(item.peer.name),
-                    subtitle: Text(item.lastMessage?.text ?? ''),
-                    enabled: !directState.openingConversation,
-                    onTap: () => _selectConversation(item.id),
-                  ),
-              ],
-            ],
-          )
-        : selectedConversationId == null
-        ? Center(
-            child: Text(opening ? 'Opening Direct…' : 'Direct is unavailable.'),
-          )
-        : null;
+    if (selectedConversationId == null) {
+      return ListView(
+        children: [
+          if (isKeeper && recipients == null)
+            ListTile(
+              title: const Text('Find a recipient'),
+              trailing: directState.loadingRecipients
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.person_search),
+              onTap: directState.loadingRecipients ? null : _loadRecipients,
+            )
+          else if (isKeeper && recipients != null) ...[
+            ListTile(
+              title: const Text('Back to conversations'),
+              leading: const Icon(Icons.arrow_back),
+              onTap: () => ref
+                  .read(sessionDirectPanelProvider.notifier)
+                  .clearRecipients(),
+            ),
+            for (final recipient in recipients)
+              ListTile(
+                title: Text(recipient.name),
+                enabled: !directState.openingConversation,
+                onTap: () => _openRecipient(recipient.slug),
+              ),
+          ],
+          if (!isKeeper || recipients == null) ...[
+            if (inboxItems.isEmpty)
+              const ListTile(title: Text('No direct conversations yet.')),
+            for (final item in inboxItems)
+              ListTile(
+                title: Text(item.peer.name),
+                subtitle: Text(item.lastMessage?.text ?? ''),
+                enabled: !directState.openingConversation,
+                onTap: () => _selectConversation(item.id),
+              ),
+          ],
+        ],
+      );
+    }
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Offstage(
-          offstage: selectedConversationId == null,
-          child: TickerMode(
-            enabled: selectedConversationId != null,
-            child: IndexedStack(
-              index: selectedConversationId == null
-                  ? 0
-                  : conversationIds.indexOf(selectedConversationId),
-              children: [
-                for (final conversationId in conversationIds)
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final conversation = ref.watch(
-                        messageConversationProvider(conversationId),
-                      );
-                      return conversation.when(
-                        loading: () =>
-                            const Center(child: CircularProgressIndicator()),
-                        error: (error, stackTrace) => Center(
-                          child: TextButton(
-                            onPressed: () => ref.invalidate(
-                              messageConversationProvider(conversationId),
-                            ),
-                            child: const Text(
-                              'Could not load conversation. Retry',
-                            ),
-                          ),
-                        ),
-                        data: (item) => Column(
-                          children: [
-                            Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: TextButton.icon(
-                                onPressed: widget.onBackToInbox,
-                                icon: const Icon(Icons.arrow_back),
-                                label: const Text('Back to conversations'),
-                              ),
-                            ),
-                            Expanded(
-                              child: PrivateThreadContent(
-                                key: ValueKey(item.id),
-                                conversationId: item.id,
-                                canSend: item.canSend,
-                                sessionSlug: widget.isKeeper
-                                    ? null
-                                    : widget.sessionSlug,
-                                padding: _messageListPadding,
-                                itemSpacing: 14,
-                                composerHint: item.canSend
-                                    ? 'Message privately'
-                                    : 'Messaging is unavailable',
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-              ],
+    final conversation = ref.watch(
+      messageConversationProvider(selectedConversationId),
+    );
+    return conversation.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (error, stackTrace) => Center(
+        child: TextButton(
+          onPressed: () => ref.invalidate(
+            messageConversationProvider(selectedConversationId),
+          ),
+          child: const Text('Could not load conversation. Retry'),
+        ),
+      ),
+      data: (item) => Column(
+        children: [
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: widget.onBackToInbox,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('Back to conversations'),
             ),
           ),
-        ),
-        if (selectedConversationId == null) Positioned.fill(child: inbox!),
-      ],
+          Expanded(
+            child: PrivateThreadContent(
+              key: ValueKey(item.id),
+              conversationId: item.id,
+              canSend: item.canSend,
+              sessionSlug: widget.isKeeper ? null : widget.sessionSlug,
+              padding: _messageListPadding,
+              itemSpacing: 14,
+              composerHint: item.canSend
+                  ? 'Message privately'
+                  : 'Messaging is unavailable',
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
