@@ -1218,13 +1218,24 @@ final class SessionPresentationProvider
         retry: null,
         name: r'sessionPresentationProvider',
         isAutoDispose: false,
-        dependencies: <ProviderOrFamily>[sessionScopeProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
-          SessionPresentationProvider.$allTransitiveDependencies0,
+        dependencies: <ProviderOrFamily>[
+          sessionScopeProvider,
+          sessionMessagesProvider,
+          sessionDirectPanelProvider,
         ],
+        $allTransitiveDependencies: <ProviderOrFamily>{
+          SessionPresentationProvider.$allTransitiveDependencies0,
+          SessionPresentationProvider.$allTransitiveDependencies1,
+          SessionPresentationProvider.$allTransitiveDependencies2,
+          SessionPresentationProvider.$allTransitiveDependencies3,
+        },
       );
 
   static final $allTransitiveDependencies0 = sessionScopeProvider;
+  static final $allTransitiveDependencies1 = sessionMessagesProvider;
+  static final $allTransitiveDependencies2 =
+      SessionMessagesProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies3 = sessionDirectPanelProvider;
 
   @override
   String debugGetCreateSourceHash() => _$sessionPresentationHash();
@@ -1243,7 +1254,7 @@ final class SessionPresentationProvider
 }
 
 String _$sessionPresentationHash() =>
-    r'8677aabdb28ba2e37b704b7061e10c1d7664fd35';
+    r'03bb126fba3eeb9649e29e4f8f7293ecf7068592';
 
 abstract class _$SessionPresentation
     extends $Notifier<SessionPresentationState> {
@@ -1279,15 +1290,24 @@ final class SessionChatSelectedProvider
         name: r'sessionChatSelectedProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[sessionPresentationProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           SessionChatSelectedProvider.$allTransitiveDependencies0,
           SessionChatSelectedProvider.$allTransitiveDependencies1,
-        ],
+          SessionChatSelectedProvider.$allTransitiveDependencies2,
+          SessionChatSelectedProvider.$allTransitiveDependencies3,
+          SessionChatSelectedProvider.$allTransitiveDependencies4,
+        },
       );
 
   static final $allTransitiveDependencies0 = sessionPresentationProvider;
   static final $allTransitiveDependencies1 =
       SessionPresentationProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 =
+      SessionPresentationProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      SessionPresentationProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      SessionPresentationProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$sessionChatSelectedHash();
@@ -1328,15 +1348,24 @@ final class SessionPromptsSelectedProvider
         name: r'sessionPromptsSelectedProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[sessionPresentationProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           SessionPromptsSelectedProvider.$allTransitiveDependencies0,
           SessionPromptsSelectedProvider.$allTransitiveDependencies1,
-        ],
+          SessionPromptsSelectedProvider.$allTransitiveDependencies2,
+          SessionPromptsSelectedProvider.$allTransitiveDependencies3,
+          SessionPromptsSelectedProvider.$allTransitiveDependencies4,
+        },
       );
 
   static final $allTransitiveDependencies0 = sessionPresentationProvider;
   static final $allTransitiveDependencies1 =
       SessionPresentationProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 =
+      SessionPresentationProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      SessionPresentationProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      SessionPresentationProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$sessionPromptsSelectedHash();
@@ -1377,15 +1406,24 @@ final class SessionAdmissionSelectedProvider
         name: r'sessionAdmissionSelectedProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[sessionPresentationProvider],
-        $allTransitiveDependencies: <ProviderOrFamily>[
+        $allTransitiveDependencies: <ProviderOrFamily>{
           SessionAdmissionSelectedProvider.$allTransitiveDependencies0,
           SessionAdmissionSelectedProvider.$allTransitiveDependencies1,
-        ],
+          SessionAdmissionSelectedProvider.$allTransitiveDependencies2,
+          SessionAdmissionSelectedProvider.$allTransitiveDependencies3,
+          SessionAdmissionSelectedProvider.$allTransitiveDependencies4,
+        },
       );
 
   static final $allTransitiveDependencies0 = sessionPresentationProvider;
   static final $allTransitiveDependencies1 =
       SessionPresentationProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies2 =
+      SessionPresentationProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies3 =
+      SessionPresentationProvider.$allTransitiveDependencies2;
+  static final $allTransitiveDependencies4 =
+      SessionPresentationProvider.$allTransitiveDependencies3;
 
   @override
   String debugGetCreateSourceHash() => _$sessionAdmissionSelectedHash();

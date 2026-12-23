@@ -19,7 +19,7 @@ void main() {
     );
     final packets = [
       for (final topic in [
-        SessionCommunicationTopics.chat.topic,
+        SessionCommunicationTopics.everyoneMessage.topic,
         SessionCommunicationTopics.emoji.topic,
         SessionCommunicationTopics.participantRemoved.topic,
         AdmissionProtocol.topic,

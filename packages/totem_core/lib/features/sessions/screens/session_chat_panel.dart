@@ -9,16 +9,15 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 
-import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
 import 'package:totem_core/features/messages/providers/conversations_provider.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
-
 import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
-import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/providers/recipients_provider.dart';
+
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
 import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
@@ -126,6 +125,34 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
     }
   }
 
+  Future<void> _unsend(SessionChatMessage message) async {
+    final chat = ref.read(currentSessionProvider)?.chat;
+    if (chat == null || !chat.canUnsend(message)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Unsend message?'),
+        content: const Text('This message will be removed for everyone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Unsend'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await chat.unsend(message);
+  }
+
+  void _setDirectChatMode(bool direct) {
+    ref.read(sessionPresentationProvider.notifier).setDirectChatMode(direct);
+  }
+
   void _closePanel() {
     _clearVisibleDirectConversation();
     if (widget.embedded || ref.read(currentSessionProvider) != null) {
@@ -202,6 +229,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
                   TextButton(
                     onPressed: () {
                       setState(() => _directMode = !directMode);
+                      _setDirectChatMode(_directMode);
                       if (_directMode) {
                         _showDirectConversation(directPanel.conversationId);
                       } else {
@@ -221,7 +249,6 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
             Expanded(
               child: directMode
                   ? _SessionDirectPanel(
-                      isKeeper: isKeeper,
                       conversationId: directPanel.conversationId,
                       opening: directPanel.openingConversation,
 
@@ -248,6 +275,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
                                     ).toLocal(),
                                   ),
                                   isOwn: message.sender,
+                                  onLongPress: chat?.canUnsend(message) == true
+                                      ? () => _unsend(message)
+                                      : null,
                                 );
                               },
                             ),
@@ -270,14 +300,12 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
 
 class _SessionDirectPanel extends ConsumerStatefulWidget {
   const _SessionDirectPanel({
-    required this.isKeeper,
     required this.conversationId,
     required this.opening,
 
     required this.onBackToInbox,
   });
 
-  final bool isKeeper;
   final String? conversationId;
   final bool opening;
 
@@ -289,13 +317,9 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
 }
 
 class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
-  static const _recipientPageSize = 50;
   final _recipientSearchController = TextEditingController();
-  List<RecipientSchema> _recipients = const [];
-  int _recipientCount = 0;
   String _recipientSearch = '';
   bool _showRecipients = false;
-  bool _loadingRecipients = false;
   String? _loadedInboxAccount;
 
   @override
@@ -304,43 +328,12 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
     super.dispose();
   }
 
-  Future<void> _loadRecipients({bool reset = false}) async {
-    if (_loadingRecipients) return;
-    final search = _recipientSearch;
-    final offset = reset ? 0 : _recipients.length;
-    setState(() => _loadingRecipients = true);
-    try {
-      final page = await ref
-          .read(messagesRepositoryProvider)
-          .getRecipients(
-            search: search.isEmpty ? null : search,
-            limit: _recipientPageSize,
-            offset: offset,
-          );
-      if (!mounted || search != _recipientSearch) return;
-      setState(() {
-        _recipients = reset ? page.items : [..._recipients, ...page.items];
-        _recipientCount = page.count;
-      });
-    } catch (_) {
-      if (mounted) {
-        ErrorHandler.showErrorSnackBar(context, 'Could not load recipients.');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _loadingRecipients = false);
-        if (search != _recipientSearch) _loadRecipients(reset: true);
-      }
-    }
+  void _searchRecipients(String value) {
+    setState(() => _recipientSearch = value.trim());
   }
 
-  void _searchRecipients(String value) {
-    setState(() {
-      _recipientSearch = value.trim();
-      _recipients = const [];
-      _recipientCount = 0;
-    });
-    _loadRecipients(reset: true);
+  void _loadRecipients() {
+    ref.read(recipientsProvider(_recipientSearch).notifier).loadNextPage();
   }
 
   Future<void> _openRecipient(String? slug) async {
@@ -364,12 +357,18 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final isKeeper = widget.isKeeper;
     final selectedConversationId = widget.conversationId;
 
     final inboxItems = ref.watch(conversationsProvider);
     final directState = ref.watch(sessionDirectPanelProvider);
-    final recipients = _showRecipients ? _recipients : null;
+    final recipientState = ref.watch(recipientsProvider(_recipientSearch));
+    final recipients = _showRecipients ? recipientState : null;
+    if (recipients != null &&
+        !recipients.hasLoaded &&
+        !recipients.isLoading &&
+        recipients.error == null) {
+      Future.microtask(_loadRecipients);
+    }
     if (selectedConversationId == null) {
       final accountSlug = ref.watch(
         authControllerProvider.select((auth) => auth.user?.slug.value),
@@ -399,16 +398,16 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
         },
         child: ListView(
           children: [
-            if (isKeeper && recipients == null)
+            if (recipients == null)
               ListTile(
                 title: const Text('Find a recipient'),
                 trailing: const Icon(Icons.person_search),
                 onTap: () {
                   setState(() => _showRecipients = true);
-                  _loadRecipients(reset: true);
+                  _loadRecipients();
                 },
               )
-            else if (isKeeper && recipients != null) ...[
+            else ...[
               ListTile(
                 title: const Text('Back to conversations'),
                 leading: const Icon(Icons.arrow_back),
@@ -425,21 +424,35 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
                   onChanged: _searchRecipients,
                 ),
               ),
-              for (final recipient in recipients)
-                ListTile(
-                  title: Text(recipient.name),
-                  enabled: !directState.openingConversation,
-                  onTap: () => _openRecipient(recipient.slug),
-                ),
-              if (_loadingRecipients)
+              if (recipients.isLoading && !recipients.hasLoaded)
                 const Center(child: CircularProgressIndicator())
-              else if (recipients.length < _recipientCount)
-                TextButton(
-                  onPressed: _loadRecipients,
-                  child: const Text('Load more recipients'),
-                ),
+              else ...[
+                if (recipients.error != null)
+                  TextButton(
+                    onPressed: _loadRecipients,
+                    child: const Text('Could not load recipients. Retry'),
+                  ),
+                if (recipients.items.isEmpty &&
+                    recipients.hasLoaded &&
+                    recipients.error == null)
+                  const ListTile(title: Text('No recipients found.')),
+                for (final recipient in recipients.items)
+                  ListTile(
+                    title: Text(recipient.name),
+                    enabled: !directState.openingConversation,
+                    onTap: () => _openRecipient(recipient.slug),
+                  ),
+                if (recipients.isLoadingMore)
+                  const Center(child: CircularProgressIndicator())
+                else if (recipients.error == null &&
+                    recipients.items.length < recipients.count)
+                  TextButton(
+                    onPressed: _loadRecipients,
+                    child: const Text('Load more recipients'),
+                  ),
+              ],
             ],
-            if (!isKeeper || recipients == null) ...[
+            if (recipients == null) ...[
               if (inboxItems.isEmpty)
                 const ListTile(title: Text('No direct conversations yet.')),
               for (final item in inboxItems)

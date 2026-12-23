@@ -3,7 +3,7 @@ import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 enum SessionCommunicationTopics {
   emoji('lk-emoji-topic'),
-  chat('totem-everyone-message'),
+  everyoneMessage('totem-everyone-message'),
   participantRemoved('lk-participant-removed-topic');
 
   const SessionCommunicationTopics(this.topic);
@@ -25,7 +25,7 @@ class SessionPacketRouter {
 
   void handle(SessionTransportEvent event) {
     if (event case TransportPacketReceived(:final packet)) {
-      if (packet.topic == SessionCommunicationTopics.chat.topic) {
+      if (packet.topic == SessionCommunicationTopics.everyoneMessage.topic) {
         chat(packet);
       } else if (packet.topic == SessionCommunicationTopics.emoji.topic) {
         reaction(packet);

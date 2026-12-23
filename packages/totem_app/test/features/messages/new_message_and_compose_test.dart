@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/messages/screens/compose_to_participants_screen.dart';
-import 'package:totem_app/features/messages/providers/recipients_provider.dart';
+import 'package:totem_core/features/messages/providers/recipients_provider.dart';
 import 'package:totem_app/features/messages/screens/new_message_screen.dart';
 import 'package:totem_app/features/messages/screens/session_participants_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -403,6 +403,57 @@ void main() {
   });
 
   test(
+    'recipient discovery uses the account-wide recipient endpoint',
+    () async {
+      final repository = _PagedMessagesRepository()
+        ..firstPageName = 'Outside-session recipient'
+        ..firstPageRecentSessionSlug = 'another-session';
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = recipientsProvider(null);
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+
+      await container.read(provider.notifier).loadNextPage();
+
+      final recipients = container.read(provider).items;
+      check(
+        recipients.map((item) => item.name),
+      ).deepEquals(['Outside-session recipient']);
+      check(recipients.single.recentSessionSlug).equals('another-session');
+      check(repository.offsets).deepEquals([0]);
+    },
+  );
+
+  test('recipient paging keeps loaded items when a later page fails', () async {
+    final repository = _PagedMessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = recipientsProvider(null);
+    final subscription = container.listen(provider, (_, _) {});
+    addTearDown(subscription.close);
+
+    await container.read(provider.notifier).loadNextPage();
+    repository.failingOffset = 1;
+    await container.read(provider.notifier).loadNextPage();
+
+    check(
+      container.read(provider).items.map((item) => item.name),
+    ).deepEquals(['First page recipient']);
+    check(container.read(provider).error).isNotNull();
+  });
+
+  test(
     'recipient pagination rejects stale responses after same-account reauthentication',
     () async {
       final repository = _PagedMessagesRepository();
@@ -682,6 +733,8 @@ class _PagedMessagesRepository implements MessagesRepository {
   final offsets = <int>[];
   Completer<PagedRecipientSchema>? pendingPage;
   String firstPageName = 'First page recipient';
+  String? firstPageRecentSessionSlug;
+  int? failingOffset;
 
   @override
   Future<PagedRecipientSchema> getRecipients({
@@ -690,6 +743,7 @@ class _PagedMessagesRepository implements MessagesRepository {
     int offset = 0,
   }) async {
     offsets.add(offset);
+    if (failingOffset == offset) throw StateError('Page failed');
     final pending = pendingPage;
     if (pending != null) return pending.future;
     return PagedRecipientSchema(
@@ -701,7 +755,7 @@ class _PagedMessagesRepository implements MessagesRepository {
           profileImage: null,
           recentSessionTitle: null,
           recentSessionStart: null,
-          recentSessionSlug: null,
+          recentSessionSlug: offset == 0 ? firstPageRecentSessionSlug : null,
           allowedActions: const [],
         ),
       ],

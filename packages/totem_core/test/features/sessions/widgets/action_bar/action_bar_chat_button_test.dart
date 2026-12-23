@@ -12,11 +12,13 @@ import 'package:totem_core/features/messages/providers/inbox_unread_provider.dar
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
 
 import '../../../../auth/controllers/auth_controller_mock.dart';
 import '../../../../setup.dart';
+import '../../controllers/core/session_controller_mock.dart';
 import '../../session_test_fixtures.dart';
 
 class _FakeMessagesRepository implements MessagesRepository {
@@ -95,10 +97,53 @@ void main() {
     );
   }
 
-  testWidgets('shows provider unread state without owning inbox polling', (
+  testWidgets(
+    'shows Direct unread and opens Direct independently of Everyone',
+    (tester) async {
+      final repository = _FakeMessagesRepository();
+      await pumpWidget(
+        tester,
+        child: const ActionBarChatButton(),
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ActionBarChatButton)),
+        listen: false,
+      );
+      await tester.pumpAndSettle();
+      await container.read(inboxUnreadProvider('account-a').notifier).refresh();
+      await tester.pump();
+      final callsBeforeIdle = repository.calls;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+
+      check(repository.calls).equals(callsBeforeIdle);
+
+      check(tester.widgetList(findPendingBadge())).length.equals(1);
+      check(
+        container.read(sessionPresentationProvider).everyoneUnread,
+      ).isFalse();
+      check(container.read(sessionChatSelectedProvider)).isFalse();
+      await tester.tap(find.byType(ActionBarChatButton));
+      await tester.pump();
+      check(
+        container.read(sessionPresentationProvider).directChatRequest,
+      ).equals(1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('shows incoming Everyone unread and clears it when opened', (
     tester,
   ) async {
-    final repository = _FakeMessagesRepository();
+    final session = FakeSessionController();
     await pumpWidget(
       tester,
       child: const ActionBarChatButton(),
@@ -106,7 +151,7 @@ void main() {
         authControllerProvider.overrideWith(
           () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
         ),
-        messagesRepositoryProvider.overrideWithValue(repository),
+        currentSessionProvider.overrideWith((ref) => session),
       ],
     );
 
@@ -114,20 +159,37 @@ void main() {
       tester.element(find.byType(ActionBarChatButton)),
       listen: false,
     );
-    await tester.pumpAndSettle();
-    await container.read(inboxUnreadProvider('account-a').notifier).refresh();
+    session.addSessionChatMessage(
+      const SessionChatMessage(
+        message: 'Everyone message',
+        timestamp: 1,
+        id: 'everyone-1',
+        sender: false,
+        senderIdentity: 'keeper-1',
+      ),
+    );
     await tester.pump();
-    final callsBeforeIdle = repository.calls;
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 10));
 
-    check(repository.calls).equals(callsBeforeIdle);
-    check(
-      container.read(inboxUnreadProvider('account-a')).totalUnreadCount,
-    ).equals(3);
     check(tester.widgetList(findPendingBadge())).length.equals(1);
-    check(container.read(sessionChatSelectedProvider)).isFalse();
+    await tester.tap(find.byType(ActionBarChatButton));
+    await tester.pump();
+
+    check(container.read(sessionPresentationProvider).everyoneUnread).isFalse();
+    check(tester.widgetList(findPendingBadge())).isEmpty();
+
+    container.read(sessionPresentationProvider.notifier).openDirectChat();
+    session.addSessionChatMessage(
+      const SessionChatMessage(
+        message: 'Another Everyone message',
+        timestamp: 2,
+        id: 'everyone-2',
+        sender: false,
+        senderIdentity: 'keeper-1',
+      ),
+    );
+    await tester.pump();
+    check(container.read(sessionPresentationProvider).everyoneUnread).isTrue();
+    check(tester.widgetList(findPendingBadge())).length.equals(1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

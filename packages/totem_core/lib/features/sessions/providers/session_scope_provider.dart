@@ -14,6 +14,7 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_chat_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
 
 part 'session_scope_provider.g.dart';
 
@@ -348,8 +349,12 @@ class SessionPresentationState {
     this.revision = 0,
     this.directChatRequest = 0,
     this.busy = false,
+    this.everyoneUnread = false,
+    this.directChatMode = false,
   });
   final SessionPanel panel;
+  final bool everyoneUnread;
+  final bool directChatMode;
   final int revision;
   final int directChatRequest;
 
@@ -358,11 +363,28 @@ class SessionPresentationState {
   final bool busy;
 }
 
-@Riverpod(keepAlive: true, dependencies: [sessionScope])
+@Riverpod(
+  keepAlive: true,
+  dependencies: [sessionScope, sessionMessages, SessionDirectPanel],
+)
 class SessionPresentation extends _$SessionPresentation {
   @override
   SessionPresentationState build() {
     ref.watch(sessionScopeProvider);
+    ref.listen(sessionMessagesProvider, (previous, next) {
+      if ((state.panel != SessionPanel.chat || state.directChatMode) &&
+          (previous?.length ?? 0) < next.length &&
+          next.skip(previous?.length ?? 0).any((message) => !message.sender)) {
+        state = SessionPresentationState(
+          panel: state.panel,
+          revision: state.revision,
+          directChatRequest: state.directChatRequest,
+          busy: state.busy,
+          everyoneUnread: true,
+          directChatMode: state.directChatMode,
+        );
+      }
+    });
     return const SessionPresentationState();
   }
 
@@ -372,6 +394,8 @@ class SessionPresentation extends _$SessionPresentation {
       panel: panel,
       revision: state.revision + 1,
       directChatRequest: state.directChatRequest,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: panel != SessionPanel.chat && state.directChatMode,
     );
   }
 
@@ -383,6 +407,32 @@ class SessionPresentation extends _$SessionPresentation {
           : state.revision + 1,
       directChatRequest: state.directChatRequest + 1,
       busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: true,
+    );
+  }
+
+  void setDirectChatMode(bool direct) {
+    if (!direct) markEveryoneRead();
+    if (state.directChatMode == direct) return;
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: direct,
+    );
+  }
+
+  void markEveryoneRead() {
+    if (!state.everyoneUnread) return;
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      directChatMode: state.directChatMode,
     );
   }
 
@@ -394,6 +444,8 @@ class SessionPresentation extends _$SessionPresentation {
       revision: state.revision,
       directChatRequest: state.directChatRequest,
       busy: busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
     );
   }
 

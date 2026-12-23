@@ -51,7 +51,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   bool _revoked = false;
   Future<void>? _loadMoreFuture;
   Future<void>? _refreshFuture;
-  late Future<MessagePageSchema> _buildFuture;
+  late Future<(MessagePageSchema, ConversationSummarySchema)> _buildFuture;
   DateTime? _historyUpdatedAt;
 
   bool get isRevoked => _revoked;
@@ -61,9 +61,11 @@ class ThreadNotifier extends _$ThreadNotifier {
     state = const AsyncLoading();
     ref.watch(authControllerProvider);
     final repository = ref.watch(messagesRepositoryProvider);
-    final initialLoad = Future.sync(
-      () => repository.getMessagePage(conversationId),
-    );
+    final initialLoad = Future.sync(() async {
+      final conversation = await repository.getConversation(conversationId);
+      final page = await repository.getMessagePage(conversationId);
+      return (page, conversation);
+    });
     _buildFuture = initialLoad;
     _historyUpdatedAt = null;
     _loadMoreFuture = null;
@@ -78,17 +80,12 @@ class ThreadNotifier extends _$ThreadNotifier {
   }
 
   Future<List<MessageSchema>> _loadInitial(
-    Future<MessagePageSchema> initialLoad,
+    Future<(MessagePageSchema, ConversationSummarySchema)> initialLoad,
   ) async {
     try {
-      final results = await Future.wait([
-        initialLoad,
-        ref.read(messagesRepositoryProvider).getConversation(conversationId),
-      ]);
-      final page = results[0] as MessagePageSchema;
+      final (page, conversation) = await initialLoad;
       if (!_isCurrent(initialLoad)) return page.items;
-      _historyUpdatedAt =
-          (results[1] as ConversationSummarySchema).historyUpdatedAt;
+      _historyUpdatedAt = conversation.historyUpdatedAt;
       _loadedCount = page.items.length;
       _hasMore = page.items.length < page.count;
       return page.items;
@@ -101,8 +98,9 @@ class ThreadNotifier extends _$ThreadNotifier {
     }
   }
 
-  bool _isCurrent(Future<MessagePageSchema> initialLoad) =>
-      ref.mounted && identical(_buildFuture, initialLoad);
+  bool _isCurrent(
+    Future<(MessagePageSchema, ConversationSummarySchema)> initialLoad,
+  ) => ref.mounted && identical(_buildFuture, initialLoad);
 
   Future<void> refresh() {
     if (_revoked || !ref.mounted) return Future<void>.value();
@@ -439,7 +437,7 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   Future<void> _loadAfterRefresh(
     Future<void> refresh,
-    Future<MessagePageSchema> build,
+    Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
     await refresh;
     final current = state.value;
@@ -454,7 +452,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   }
 
   Future<void> _loadMore(
-    Future<MessagePageSchema> build,
+    Future<(MessagePageSchema, ConversationSummarySchema)> build,
     List<MessageSchema> current,
   ) async {
     try {

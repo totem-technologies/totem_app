@@ -175,6 +175,51 @@ MessageSchema _message(
 
 void main() {
   test(
+    'initial history revision is read before the first message page',
+    () async {
+      final conversationGate = Completer<void>();
+      final conversationStarted = Completer<void>();
+      final repository = _MessagesRepository()
+        ..beforeConversationRead = (read) async {
+          if (read == 1) {
+            conversationStarted.complete();
+            await conversationGate.future;
+          }
+        };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+
+      final initialLoad = container.read(provider.future);
+      await conversationStarted.future;
+      check(repository.reads).equals(0);
+      check(repository.requestedPages).isEmpty();
+
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [_message('revision-consistent history')];
+      conversationGate.complete();
+      await initialLoad;
+
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('revision-consistent history');
+      check(repository.conversationReads).equals(1);
+      check(repository.requestedPages).deepEquals([1]);
+
+      await container.read(provider.notifier).refresh();
+      check(repository.reads).equals(1);
+    },
+  );
+
+  test(
     'account switch rebuilds thread and discards previous account load',
     () async {
       final repository = _MessagesRepository();

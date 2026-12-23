@@ -161,6 +161,22 @@ void main() {
         );
         await Future<void>.value();
         check(events.whereType<TransportMessagingChanged>()).length.equals(1);
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: remote,
+            participantIdentity: 'keeper',
+            data: [1],
+            topic: 'everyone',
+          ),
+        );
+        await Future<void>.value();
+        final packet = events
+            .whereType<TransportPacketReceived>()
+            .singleWhere((event) => event.packet.topic == 'everyone')
+            .packet;
+        check(packet.senderIdentity).equals('keeper');
+        check(packet.sender?.identity).equals('keeper');
       } finally {
         await subscription.cancel();
         await transport.dispose();

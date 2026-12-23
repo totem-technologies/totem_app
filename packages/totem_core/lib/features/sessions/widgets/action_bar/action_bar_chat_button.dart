@@ -13,10 +13,13 @@ class ActionBarChatButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isChatOpen = ref.watch(sessionChatSelectedProvider);
+    final everyoneUnread = ref.watch(
+      sessionPresentationProvider.select((state) => state.everyoneUnread),
+    );
     final accountSlug = ref.watch(
       authControllerProvider.select((auth) => auth.user?.slug.value),
     );
-    final unreadCount = accountSlug == null
+    final directUnread = accountSlug == null
         ? 0
         : ref.watch(inboxUnreadProvider(accountSlug)).totalUnreadCount;
 
@@ -27,19 +30,21 @@ class ActionBarChatButton extends ConsumerWidget {
         role: ActionBarButtonRole.sheet(open: isChatOpen),
         onPressed: () {
           final presentation = ref.read(sessionPresentationProvider.notifier);
-          if (unreadCount > 0) {
+          if (directUnread > 0) {
             presentation.openDirectChat();
           } else if (isChatOpen) {
             presentation.closePanel(expectedPanel: SessionPanel.chat);
           } else {
-            presentation.openPanel(SessionPanel.chat);
+            presentation
+              ..markEveryoneRead()
+              ..openPanel(SessionPanel.chat);
           }
         },
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             const TotemIcon(TotemIcons.chat),
-            if (unreadCount > 0)
+            if (everyoneUnread || directUnread > 0)
               Container(
                 height: 4,
                 width: 4,

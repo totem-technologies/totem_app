@@ -29,7 +29,7 @@ void main() {
     test('publishes the stable topic names used by session peers', () {
       final topicNames = <SessionCommunicationTopics, String>{
         SessionCommunicationTopics.emoji: 'lk-emoji-topic',
-        SessionCommunicationTopics.chat: 'totem-everyone-message',
+        SessionCommunicationTopics.everyoneMessage: 'totem-everyone-message',
         SessionCommunicationTopics.participantRemoved:
             'lk-participant-removed-topic',
       };
@@ -102,7 +102,7 @@ void main() {
                 ),
                 participant: MockRemoteParticipant('keeper-1', 'Keeper'),
                 participantIdentity: 'keeper-1',
-                topic: SessionCommunicationTopics.chat.topic,
+                topic: SessionCommunicationTopics.everyoneMessage.topic,
               ),
             ),
           );

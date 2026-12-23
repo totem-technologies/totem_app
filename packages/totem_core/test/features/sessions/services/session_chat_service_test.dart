@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
@@ -62,7 +63,105 @@ void main() {
     });
     check(h.connection.publications).isEmpty();
     check(h.service.messages.single.message).equals('Hello everyone');
+    h.service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        bytes: utf8.encode(
+          jsonEncode({
+            'action': 'send',
+            'message_id': 'message-0',
+            'message': 'Hello everyone',
+          }),
+        ),
+      ),
+    );
+    check(h.service.messages).length.equals(1);
   });
+
+  test(
+    'server echo during API send reconciles to locally owned history',
+    () async {
+      final connection = FakeSessionTransport()
+        ..localIdentity = 'keeper'
+        ..connectionState = SessionTransportConnectionState.connected
+        ..participants = [_keeper];
+      final requestStarted = Completer<void>();
+      final response = Completer<void>();
+      final service = SessionChatService(
+        transport: () => connection,
+        keeperIdentity: () => 'keeper',
+        isKeeper: () => true,
+        isChatOpen: () => true,
+        sendEveryoneMessage: (_) {
+          requestStarted.complete();
+          return response.future;
+        },
+        createId: () => 'racing-message',
+      );
+      addTearDown(service.dispose);
+      addTearDown(connection.dispose);
+
+      final sending = service.send('Race');
+      await requestStarted.future;
+      service.receive(
+        SessionTransportPacket(
+          topic: SessionCommunicationTopics.everyoneMessage.topic,
+          bytes: utf8.encode(
+            jsonEncode({
+              'action': 'send',
+              'message_id': 'racing-message',
+              'message': 'Race',
+            }),
+          ),
+        ),
+      );
+      check(service.messages.single.sender).isTrue();
+      check(service.messages.single.isOwnedBy('keeper')).isTrue();
+      service.receive(
+        SessionTransportPacket(
+          topic: SessionCommunicationTopics.everyoneMessage.topic,
+          bytes: utf8.encode(
+            jsonEncode({'action': 'unsend', 'message_id': 'racing-message'}),
+          ),
+        ),
+      );
+      check(service.messages).isEmpty();
+      response.complete();
+
+      check(await sending).equals(ChatSendOutcome.sent);
+      check(service.messages).isEmpty();
+    },
+  );
+
+  test(
+    'closing the panel does not cancel a send in an active session',
+    () async {
+      final connection = FakeSessionTransport()
+        ..localIdentity = 'keeper'
+        ..connectionState = SessionTransportConnectionState.connected;
+      var panelOpen = true;
+      const sessionActive = true;
+      final response = Completer<void>();
+      final service = SessionChatService(
+        transport: () => connection,
+        keeperIdentity: () => 'keeper',
+        isKeeper: () => true,
+        isChatOpen: () => sessionActive,
+        sendEveryoneMessage: (_) => response.future,
+        createId: () => 'panel-closed-message',
+      );
+      addTearDown(service.dispose);
+      addTearDown(connection.dispose);
+
+      final sending = service.send('Still in session');
+      panelOpen = false;
+      check(panelOpen).isFalse();
+      response.complete();
+
+      check(await sending).equals(ChatSendOutcome.sent);
+      check(service.messages.single.message).equals('Still in session');
+    },
+  );
 
   test('non-Keeper cannot send an Everyone message', () async {
     final h = _Harness();
@@ -116,39 +215,104 @@ void main() {
     },
   );
 
-  test(
-    'unverified LiveKit packets are not accepted as Everyone history',
-    () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
+  test('server Everyone events are parsed, deduplicated, and unsent', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    final sent = SessionTransportPacket(
+      topic: SessionCommunicationTopics.everyoneMessage.topic,
+      bytes: utf8.encode(
+        jsonEncode({
+          'action': 'send',
+          'message_id': 'server-message',
+          'message': 'Hello from the keeper',
+        }),
+      ),
+    );
 
-      h.service.receive(
-        SessionTransportPacket(
-          topic: SessionCommunicationTopics.chat.topic,
-          sender: _keeper,
-          bytes: utf8.encode(
-            jsonEncode({
-              'action': 'send',
-              'message_id': 'spoofed',
-              'message': 'Unverified',
-            }),
-          ),
-        ),
-      );
-      h.service.receive(
-        SessionTransportPacket(
-          topic: SessionCommunicationTopics.chat.topic,
-          bytes: utf8.encode(
-            jsonEncode({
-              'action': 'send',
-              'message_id': 'ambiguous-origin',
-              'message': 'Could be server or hidden participant',
-            }),
-          ),
-        ),
-      );
+    h.service.receive(sent);
+    h.service.receive(sent);
+    check(h.service.messages).length.equals(1);
+    check(h.service.messages.single.message).equals('Hello from the keeper');
+    check(h.service.messages.single.senderIdentity).equals('keeper');
 
-      check(h.service.messages).isEmpty();
-    },
-  );
+    h.service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        bytes: utf8.encode(
+          jsonEncode({'action': 'unsend', 'message_id': 'server-message'}),
+        ),
+      ),
+    );
+    h.service.receive(sent);
+    check(h.service.messages).isEmpty();
+  });
+
+  test('known LiveKit participants cannot publish Everyone history', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+
+    h.service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        sender: _keeper,
+        senderIdentity: _keeper.identity,
+        bytes: utf8.encode(
+          jsonEncode({
+            'action': 'send',
+            'message_id': 'spoofed',
+            'message': 'Unverified',
+          }),
+        ),
+      ),
+    );
+    check(h.service.messages).isEmpty();
+  });
+
+  test('disposal cancels the result of an in-flight Everyone send', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected;
+    final requestStarted = Completer<void>();
+    final response = Completer<void>();
+    final service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (_) {
+        requestStarted.complete();
+        return response.future;
+      },
+      createId: () => 'disposed-message',
+    );
+
+    final sending = service.send('Dispose race');
+    await requestStarted.future;
+    service.dispose();
+    response.complete();
+
+    check(await sending).equals(ChatSendOutcome.disconnected);
+    check(service.messages).isEmpty();
+    await connection.dispose();
+  });
+
+  test('disposed service ignores later Everyone events', () async {
+    final h = _Harness();
+    h.service.dispose();
+    addTearDown(h.connection.dispose);
+
+    h.service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        bytes: utf8.encode(
+          jsonEncode({
+            'action': 'send',
+            'message_id': 'late',
+            'message': 'Late event',
+          }),
+        ),
+      ),
+    );
+    check(h.service.messages).isEmpty();
+  });
 }

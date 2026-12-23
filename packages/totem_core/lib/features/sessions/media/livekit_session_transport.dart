@@ -109,6 +109,9 @@ class LiveKitSessionTransport implements SessionTransport {
           bytes: event.data,
           topic: event.topic ?? '',
           sender: event.participant?.toInfo(),
+          senderIdentity: event.participantIdentity.isEmpty
+              ? null
+              : event.participantIdentity,
         );
         _emit(TransportPacketReceived(packet));
       })
