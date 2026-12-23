@@ -67,7 +67,7 @@ final class MessageConversationProvider
 }
 
 String _$messageConversationHash() =>
-    r'c1feb5cac2b269b39f1a0beffc645b792ab4e784';
+    r'46f965c630643399f9255f97d8d0cf27c4c9defd';
 
 final class MessageConversationFamily extends $Family
     with

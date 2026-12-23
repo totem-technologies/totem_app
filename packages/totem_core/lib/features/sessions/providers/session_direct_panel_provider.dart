@@ -1,5 +1,6 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 part 'session_direct_panel_provider.g.dart';
@@ -7,26 +8,28 @@ part 'session_direct_panel_provider.g.dart';
 class SessionDirectPanelState {
   const SessionDirectPanelState({
     this.recipients,
-    this.conversation,
+    this.conversationId,
     this.loadingRecipients = false,
     this.openingConversation = false,
   });
 
   final List<RecipientSchema>? recipients;
-  final ConversationSummarySchema? conversation;
+  final String? conversationId;
   final bool loadingRecipients;
   final bool openingConversation;
 
   SessionDirectPanelState copyWith({
     List<RecipientSchema>? recipients,
-    ConversationSummarySchema? conversation,
+    String? conversationId,
     bool? loadingRecipients,
     bool? openingConversation,
     bool clearRecipients = false,
     bool clearConversation = false,
   }) => SessionDirectPanelState(
     recipients: clearRecipients ? null : recipients ?? this.recipients,
-    conversation: clearConversation ? null : conversation ?? this.conversation,
+    conversationId: clearConversation
+        ? null
+        : conversationId ?? this.conversationId,
     loadingRecipients: loadingRecipients ?? this.loadingRecipients,
     openingConversation: openingConversation ?? this.openingConversation,
   );
@@ -56,17 +59,8 @@ class SessionDirectPanel extends _$SessionDirectPanel {
     state = state.copyWith(clearConversation: true);
   }
 
-  Future<void> selectConversation(String conversationId) async {
-    if (state.openingConversation) return;
-    state = state.copyWith(openingConversation: true);
-    try {
-      final conversation = await ref
-          .read(messagesRepositoryProvider)
-          .getConversation(conversationId);
-      if (ref.mounted) state = state.copyWith(conversation: conversation);
-    } finally {
-      if (ref.mounted) state = state.copyWith(openingConversation: false);
-    }
+  void selectConversation(String conversationId) {
+    state = state.copyWith(conversationId: conversationId);
   }
 
   Future<ConversationSummarySchema> openConversation(
@@ -80,7 +74,7 @@ class SessionDirectPanel extends _$SessionDirectPanel {
       final conversation = await ref
           .read(messagesRepositoryProvider)
           .openConversation(recipientSlug);
-      if (ref.mounted) state = state.copyWith(conversation: conversation);
+      if (ref.mounted) state = state.copyWith(conversationId: conversation.id);
       return conversation;
     } finally {
       if (ref.mounted) state = state.copyWith(openingConversation: false);

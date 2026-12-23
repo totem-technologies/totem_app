@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' show ClientException;
@@ -16,6 +17,8 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
@@ -45,6 +48,23 @@ class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
   Future<bool> remove(String key) async {
     values.remove(key);
     return true;
+  }
+}
+
+class _CountingMessagesRepository extends Mock implements MessagesRepository {
+  int inboxRequests = 0;
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    inboxRequests++;
+    return const ConversationPageSchema(
+      count: 0,
+      items: [],
+      totalUnreadCount: 0,
+    );
   }
 }
 
@@ -363,9 +383,11 @@ void main() {
             cameraOptions: SessionController.defaultCameraCaptureOptions,
           );
           final factory = FakeSessionTransportFactory();
+          final messagesRepository = _CountingMessagesRepository();
           late SessionController controller;
           final container = ProviderContainer(
             overrides: [
+              messagesRepositoryProvider.overrideWithValue(messagesRepository),
               sessionProvider(options.sessionSlug).overrideWithValue(
                 AsyncData(_createSessionEvent(options.sessionSlug)),
               ),
@@ -376,7 +398,19 @@ void main() {
                 options.sessionSlug,
               ).overrideWith((_) => controller.state.roomState),
               authControllerProvider.overrideWith(
-                () => FakeAuthController(AuthState.unauthenticated()),
+                () => FakeAuthController(
+                  AuthState.authenticated(
+                    user: UserSchema(
+                      isMessagingKeeper: false,
+                      email: 'test@example.com',
+                      slug: const Omittable('account'),
+                      name: const Omittable('Test'),
+                      profileAvatarType: ProfileAvatarTypeEnum.td,
+                      circleCount: 0,
+                      dateCreated: DateTime(2024),
+                    ),
+                  ),
+                ),
               ),
             ],
           );
@@ -384,12 +418,20 @@ void main() {
             sessionControllerProvider(options),
             (_, _) {},
           );
+          final syncSubscription = container.listen(
+            messageSyncProvider,
+            (_, _) {},
+          );
+          container
+              .read(messageSyncProvider.notifier)
+              .didChangeAppLifecycleState(AppLifecycleState.resumed);
           controller = container.read(
             sessionControllerProvider(options).notifier,
           );
           try {
             check(factory.created).isEmpty();
             check(await controller.join()).equals(SessionJoinResult.success);
+            await container.pump();
             final transport = factory.created.single;
             final runtime = controller.runtime;
             container.invalidate(sessionTransportFactoryProvider(options));
@@ -424,6 +466,8 @@ void main() {
             transport.emit(TransportMetadataChanged(jsonEncode(metadata)));
             check(controller.state.roomState.version).equals(23);
             final permissionUpdates = transport.permissionUpdates;
+            final inboxRequestsBeforeReconnect =
+                messagesRepository.inboxRequests;
             const <SessionTransportEvent>[
               TransportConnectionChanged(
                 SessionTransportConnectionState.reconnecting,
@@ -434,6 +478,10 @@ void main() {
               ),
             ].forEach(transport.emit);
             check(transport.permissionUpdates > permissionUpdates).isTrue();
+            await container.pump();
+            check(
+              messagesRepository.inboxRequests,
+            ).equals(inboxRequestsBeforeReconnect + 1);
             check(transport.connectCalls).equals(1);
             transport.emit(
               const TransportParticipantChanged(remote, present: false),
@@ -445,6 +493,7 @@ void main() {
             check(transport.underlyingDisposals).equals(1);
             check(controller.transport).isNull();
           } finally {
+            syncSubscription.close();
             subscription.close();
             container.dispose();
           }

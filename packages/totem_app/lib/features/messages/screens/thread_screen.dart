@@ -10,9 +10,9 @@ import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 
-import '../providers/message_conversation_provider.dart';
 import '../widgets/day_separator.dart';
 
 class ThreadScreen extends ConsumerStatefulWidget {
@@ -53,14 +53,15 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   }
 
   void _reportVisibility() {
+    final conversationId = widget.conversationId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || widget.conversationId != conversationId) return;
       final messageSync = ref.read(messageSyncProvider.notifier);
       _messageSync = messageSync;
       if (ModalRoute.of(context)?.isCurrent == true) {
-        messageSync.setVisibleConversation(widget.conversationId);
+        messageSync.setVisibleConversation(conversationId);
       } else {
-        messageSync.clearVisibleConversation(widget.conversationId);
+        messageSync.clearVisibleConversation(conversationId);
       }
     });
   }
@@ -71,6 +72,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
       messageConversationProvider(widget.conversationId),
     );
     return conversation.when(
+      skipLoadingOnReload: false,
       loading: () => const Scaffold(
         backgroundColor: AppTheme.cream,
         body: Center(child: CircularProgressIndicator()),

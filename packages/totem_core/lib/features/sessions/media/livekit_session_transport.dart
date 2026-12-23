@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
@@ -177,7 +178,8 @@ class LiveKitSessionTransport implements SessionTransport {
     try {
       final payload = jsonDecode(utf8.decode(bytes));
       return payload is Map<String, dynamic> &&
-          payload['type'] == 'messaging_changed';
+          payload['type'] is String &&
+          MessagingChangedPayload.fromJson(payload).type == 'messaging_changed';
     } on FormatException {
       return false;
     }

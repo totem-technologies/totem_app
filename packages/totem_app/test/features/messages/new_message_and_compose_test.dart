@@ -6,12 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/messages/screens/compose_to_participants_screen.dart';
+import 'package:totem_app/features/messages/providers/recipients_provider.dart';
 import 'package:totem_app/features/messages/screens/new_message_screen.dart';
 import 'package:totem_app/features/messages/screens/session_participants_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
+import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 void main() {
@@ -119,7 +121,7 @@ void main() {
   });
 
   test(
-    'participant pagination ignores requests from an old account build',
+    'participant pagination rejects stale responses after same-account reauthentication',
     () async {
       final repository = _ComposeRepository();
       final pending = Completer<PagedSessionParticipantSchema>();
@@ -138,16 +140,64 @@ void main() {
       final notifier = container.read(provider.notifier);
       final oldLoad = notifier.loadParticipants();
 
-      auth.changeAccount('account-two');
+      auth.changeAccount(null);
+      container.read(provider);
+      auth.changeAccount('account-one');
       container.read(provider);
       repository.pendingParticipants = null;
       await container.read(provider.notifier).loadParticipants();
       pending.complete(
-        const PagedSessionParticipantSchema(items: [], count: 0),
+        const PagedSessionParticipantSchema(
+          items: [
+            SessionParticipantSchema(
+              name: 'Stale participant',
+              slug: 'stale',
+              profileAvatarSeed: null,
+              profileImage: null,
+            ),
+          ],
+          count: 2,
+        ),
       );
       await oldLoad;
 
-      check(container.read(provider).participants).length.equals(2);
+      final participants = container
+          .read(sessionParticipantsProvider('session'))
+          .items;
+      check(participants).length.equals(2);
+      check(participants.first.name).equals('Server participant');
+    },
+  );
+
+  test(
+    'participant paging shares a request and reloads after it completes',
+    () async {
+      final repository = _ComposeRepository();
+      final pending = Completer<PagedSessionParticipantSchema>();
+      repository.pendingParticipants = pending;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = sessionParticipantsProvider('session');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(provider.notifier);
+
+      final first = notifier.loadNextPage();
+      final second = notifier.loadNextPage();
+      final reload = notifier.reload();
+      repository.pendingParticipants = null;
+      pending.complete(
+        const PagedSessionParticipantSchema(items: [], count: 0),
+      );
+      await Future.wait([first, second, reload]);
+
+      check(repository.participantOffsets).deepEquals([0, 0]);
+      check(container.read(provider).hasLoaded).isTrue();
     },
   );
 
@@ -260,7 +310,9 @@ void main() {
         ),
       ).length.equals(1);
       check(container.read(provider).selected).deepEquals(initialSelection);
-      check(container.read(provider).participants.length).equals(101);
+      check(
+        container.read(sessionParticipantsProvider(_session().slug)).items,
+      ).length.equals(101);
     },
   );
 
@@ -299,7 +351,9 @@ void main() {
         ),
       ).length.equals(1);
       check(container.read(provider).selected).deepEquals(initialSelection);
-      check(container.read(provider).participants.length).equals(50);
+      check(
+        container.read(sessionParticipantsProvider(_session().slug)).items,
+      ).length.equals(50);
     },
   );
 
@@ -347,6 +401,46 @@ void main() {
       tester.widgetList(find.text('Second page recipient')),
     ).length.equals(1);
   });
+
+  test(
+    'recipient pagination rejects stale responses after same-account reauthentication',
+    () async {
+      final repository = _PagedMessagesRepository();
+      final pending = Completer<PagedRecipientSchema>();
+      repository.pendingPage = pending;
+      final auth = _SwitchingAuthController('account-one');
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = recipientsProvider(null);
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final oldLoad = container.read(provider.notifier).loadNextPage();
+
+      auth.changeAccount(null);
+      container.read(provider.notifier);
+      auth.changeAccount('account-one');
+      container.read(provider.notifier);
+      repository.pendingPage = null;
+      repository.firstPageName = 'Current account recipient';
+      await container.read(provider.notifier).loadNextPage();
+      pending.complete(
+        PagedRecipientSchema(
+          items: [_recipient('Stale recipient', 'stale')],
+          count: 1,
+        ),
+      );
+      await oldLoad;
+
+      check(
+        container.read(provider).items.map((recipient) => recipient.name),
+      ).deepEquals(['Current account recipient']);
+    },
+  );
 
   testWidgets('new message displays the live empty-recipient state', (
     tester,
@@ -438,14 +532,18 @@ class _TestAuthController extends AuthController {
 class _SwitchingAuthController extends AuthController {
   _SwitchingAuthController(String slug) : _slug = slug;
 
-  String _slug;
+  String? _slug;
 
   @override
-  AuthState build() => AuthState.authenticated(user: _user(_slug));
+  AuthState build() => _slug == null
+      ? AuthState.unauthenticated()
+      : AuthState.authenticated(user: _user(_slug!));
 
-  void changeAccount(String slug) {
+  void changeAccount(String? slug) {
     _slug = slug;
-    state = AuthState.authenticated(user: _user(slug));
+    state = slug == null
+        ? AuthState.unauthenticated()
+        : AuthState.authenticated(user: _user(slug));
   }
 
   @override
@@ -467,6 +565,17 @@ class _SwitchingAuthController extends AuthController {
   Future<void> logout() async {}
 }
 
+RecipientSchema _recipient(String name, String slug) => RecipientSchema(
+  name: name,
+  slug: slug,
+  profileAvatarSeed: null,
+  profileImage: null,
+  recentSessionTitle: null,
+  recentSessionStart: null,
+  recentSessionSlug: null,
+  allowedActions: const [],
+);
+
 UserSchema _user(String slug) => UserSchema(
   email: '$slug@example.com',
   dateCreated: DateTime(2024),
@@ -478,6 +587,7 @@ UserSchema _user(String slug) => UserSchema(
 
 class _ComposeRepository implements MessagesRepository {
   final sent = <(String, Map<String, String>)>[];
+  final participantOffsets = <int>[];
   var participantTotal = 2;
   int? incompleteAfterOffset;
   var failNextSend = false;
@@ -492,6 +602,7 @@ class _ComposeRepository implements MessagesRepository {
     int limit = 50,
     int offset = 0,
   }) async {
+    participantOffsets.add(offset);
     final pending = pendingParticipants;
     if (pending != null) return pending.future;
     final names = ['Server participant', 'Other participant'];
@@ -569,6 +680,8 @@ class _SessionParticipantsRepository implements MessagesRepository {
 
 class _PagedMessagesRepository implements MessagesRepository {
   final offsets = <int>[];
+  Completer<PagedRecipientSchema>? pendingPage;
+  String firstPageName = 'First page recipient';
 
   @override
   Future<PagedRecipientSchema> getRecipients({
@@ -577,10 +690,12 @@ class _PagedMessagesRepository implements MessagesRepository {
     int offset = 0,
   }) async {
     offsets.add(offset);
+    final pending = pendingPage;
+    if (pending != null) return pending.future;
     return PagedRecipientSchema(
       items: [
         RecipientSchema(
-          name: offset == 0 ? 'First page recipient' : 'Second page recipient',
+          name: offset == 0 ? firstPageName : 'Second page recipient',
           slug: 'recipient-$offset',
           profileAvatarSeed: 'seed-$offset',
           profileImage: null,

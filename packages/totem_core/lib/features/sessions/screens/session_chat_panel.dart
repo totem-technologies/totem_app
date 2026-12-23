@@ -11,12 +11,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
 import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
@@ -150,10 +150,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
 
   @override
   void dispose() {
-    final conversationId = _visibleDirectConversationId;
-    if (conversationId != null) {
-      _messageSync?.clearVisibleConversation(conversationId);
-    }
+    _clearVisibleDirectConversation();
     _dropdownController.dispose();
     _localController?.dispose();
     super.dispose();
@@ -212,8 +209,36 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
         .markRead(ref.read(sessionChatThreadTargetProvider));
   }
 
+  void _reportDirectVisibility() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_directMode || !ref.read(sessionChatSelectedProvider)) {
+        return;
+      }
+      _showDirectConversation(
+        ref.read(sessionDirectPanelProvider).conversationId,
+      );
+    });
+  }
+
+  void _showDirectConversation(String? conversationId) {
+    final previous = _visibleDirectConversationId;
+    if (previous != null && previous != conversationId) {
+      _messageSync?.clearVisibleConversation(previous);
+    }
+    _visibleDirectConversationId = conversationId;
+    _messageSync?.setVisibleConversation(conversationId);
+  }
+
+  void _clearVisibleDirectConversation() {
+    final conversationId = _visibleDirectConversationId;
+    _visibleDirectConversationId = null;
+    if (conversationId != null) {
+      _messageSync?.clearVisibleConversation(conversationId);
+    }
+  }
+
   void _closePanel() {
-    ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
+    _clearVisibleDirectConversation();
     _setDropdownOpen(false);
     if (widget.embedded || ref.read(currentSessionProvider) != null) {
       ref
@@ -304,19 +329,19 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     final directIsKeeper = canMessageParticipants;
     final directMode = _directMode && directEnabled;
     final directPanel = ref.watch(sessionDirectPanelProvider);
-    _visibleDirectConversationId = directPanel.conversation?.id;
     ref.listen(
-      sessionDirectPanelProvider.select((state) => state.conversation?.id),
+      sessionDirectPanelProvider.select((state) => state.conversationId),
       (previous, next) {
-        if (directMode) {
-          _visibleDirectConversationId = next;
-          ref.read(messageSyncProvider.notifier).setVisibleConversation(next);
+        if (_directMode && ref.read(sessionChatSelectedProvider)) {
+          _showDirectConversation(next);
         }
       },
     );
     ref.listen(sessionChatSelectedProvider, (previous, isOpen) {
       if (!isOpen) {
-        ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
+        _clearVisibleDirectConversation();
+      } else {
+        _reportDirectVisibility();
       }
     });
     ref.listen(
@@ -326,9 +351,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
             event?.canMessageParticipantsOrDefault == true,
       ),
       (previous, canMessage) {
-        if (!canMessage) {
-          ref.read(messageSyncProvider.notifier).setVisibleConversation(null);
-        }
+        if (!canMessage) _clearVisibleDirectConversation();
       },
     );
     final directChatRequest = ref.watch(
@@ -336,7 +359,10 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     );
     if (directChatRequest != _lastDirectChatRequest) {
       _lastDirectChatRequest = directChatRequest;
-      if (directEnabled) _directMode = true;
+      if (directEnabled) {
+        _directMode = true;
+        _reportDirectVisibility();
+      }
     }
 
     final isPrivateThread = threadTarget != null;
@@ -413,9 +439,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                     selected: !directMode,
                     onTap: () {
                       setState(() => _directMode = false);
-                      ref
-                          .read(messageSyncProvider.notifier)
-                          .setVisibleConversation(null);
+                      _clearVisibleDirectConversation();
                     },
                   ),
                   if (directEnabled) ...[
@@ -429,19 +453,13 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                           ref
                               .read(sessionDirectPanelProvider.notifier)
                               .clearConversation();
-                          ref
-                              .read(messageSyncProvider.notifier)
-                              .setVisibleConversation(null);
+                          _clearVisibleDirectConversation();
                           return;
                         }
-                        ref
-                            .read(messageSyncProvider.notifier)
-                            .setVisibleConversation(
-                              directPanel.conversation?.id,
-                            );
+                        _showDirectConversation(directPanel.conversationId);
                         if (authorSlug == null ||
                             authorSlug.isEmpty ||
-                            directPanel.conversation != null ||
+                            directPanel.conversationId != null ||
                             directPanel.openingConversation) {
                           return;
                         }
@@ -635,7 +653,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                     enabled: directMode,
                     child: _SessionDirectPanel(
                       isKeeper: directIsKeeper,
-                      conversation: directPanel.conversation,
+                      conversationId: directPanel.conversationId,
                       opening: directPanel.openingConversation,
                       sessionSlug: directIsKeeper ? null : sessionEvent?.slug,
                       onBackToInbox: () => ref
@@ -950,14 +968,14 @@ class _SessionModeButton extends StatelessWidget {
 class _SessionDirectPanel extends ConsumerStatefulWidget {
   const _SessionDirectPanel({
     required this.isKeeper,
-    required this.conversation,
+    required this.conversationId,
     required this.opening,
     required this.sessionSlug,
     required this.onBackToInbox,
   });
 
   final bool isKeeper;
-  final ConversationSummarySchema? conversation;
+  final String? conversationId;
   final bool opening;
   final String? sessionSlug;
   final VoidCallback onBackToInbox;
@@ -968,24 +986,25 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
 }
 
 class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
-  final _threadConversations = <String, ConversationSummarySchema>{};
+  final _threadConversationIds = <String>[];
 
   @override
   void initState() {
     super.initState();
-    _rememberConversation(widget.conversation);
+    _rememberConversationId(widget.conversationId);
   }
 
-  void _rememberConversation(ConversationSummarySchema? conversation) {
-    if (conversation != null) {
-      _threadConversations[conversation.id] = conversation;
+  void _rememberConversationId(String? conversationId) {
+    if (conversationId != null &&
+        !_threadConversationIds.contains(conversationId)) {
+      _threadConversationIds.add(conversationId);
     }
   }
 
   @override
   void didUpdateWidget(covariant _SessionDirectPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _rememberConversation(widget.conversation);
+    _rememberConversationId(widget.conversationId);
   }
 
   Future<void> _loadRecipients() async {
@@ -1011,29 +1030,22 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
     }
   }
 
-  Future<void> _selectConversation(String conversationId) async {
-    try {
-      await ref
-          .read(sessionDirectPanelProvider.notifier)
-          .selectConversation(conversationId);
-    } catch (_) {
-      if (mounted) {
-        ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
-      }
-    }
+  void _selectConversation(String conversationId) {
+    ref
+        .read(sessionDirectPanelProvider.notifier)
+        .selectConversation(conversationId);
   }
 
   @override
   Widget build(BuildContext context) {
     final isKeeper = widget.isKeeper;
-    final conversation = widget.conversation;
+    final selectedConversationId = widget.conversationId;
     final opening = widget.opening;
-    final selected = conversation;
-    final conversationIds = _threadConversations.keys.toList();
+    final conversationIds = _threadConversationIds;
     final inboxItems = ref.watch(conversationsProvider);
     final directState = ref.watch(sessionDirectPanelProvider);
     final recipients = directState.recipients;
-    final inbox = isKeeper && selected == null
+    final inbox = isKeeper && selectedConversationId == null
         ? ListView(
             children: [
               if (recipients == null)
@@ -1070,12 +1082,12 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
                     title: Text(item.peer.name),
                     subtitle: Text(item.lastMessage?.text ?? ''),
                     enabled: !directState.openingConversation,
-                    onTap: () => unawaited(_selectConversation(item.id)),
+                    onTap: () => _selectConversation(item.id),
                   ),
               ],
             ],
           )
-        : selected == null
+        : selectedConversationId == null
         ? Center(
             child: Text(opening ? 'Opening Direct…' : 'Direct is unavailable.'),
           )
@@ -1085,47 +1097,68 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
       fit: StackFit.expand,
       children: [
         Offstage(
-          offstage: selected == null,
+          offstage: selectedConversationId == null,
           child: TickerMode(
-            enabled: selected != null,
+            enabled: selectedConversationId != null,
             child: IndexedStack(
-              index: selected == null
+              index: selectedConversationId == null
                   ? 0
-                  : conversationIds.indexOf(selected.id),
+                  : conversationIds.indexOf(selectedConversationId),
               children: [
-                for (final item in _threadConversations.values)
-                  Column(
-                    children: [
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
-                          onPressed: widget.onBackToInbox,
-                          icon: const Icon(Icons.arrow_back),
-                          label: const Text('Back to conversations'),
+                for (final conversationId in conversationIds)
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final conversation = ref.watch(
+                        messageConversationProvider(conversationId),
+                      );
+                      return conversation.when(
+                        loading: () =>
+                            const Center(child: CircularProgressIndicator()),
+                        error: (error, stackTrace) => Center(
+                          child: TextButton(
+                            onPressed: () => ref.invalidate(
+                              messageConversationProvider(conversationId),
+                            ),
+                            child: const Text(
+                              'Could not load conversation. Retry',
+                            ),
+                          ),
                         ),
-                      ),
-                      Expanded(
-                        child: PrivateThreadContent(
-                          key: ValueKey(item.id),
-                          conversationId: item.id,
-                          canSend: item.canSend,
-                          sessionSlug: widget.isKeeper
-                              ? null
-                              : widget.sessionSlug,
-                          padding: _messageListPadding,
-                          itemSpacing: 14,
-                          composerHint: item.canSend
-                              ? 'Message privately'
-                              : 'Messaging is unavailable',
+                        data: (item) => Column(
+                          children: [
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton.icon(
+                                onPressed: widget.onBackToInbox,
+                                icon: const Icon(Icons.arrow_back),
+                                label: const Text('Back to conversations'),
+                              ),
+                            ),
+                            Expanded(
+                              child: PrivateThreadContent(
+                                key: ValueKey(item.id),
+                                conversationId: item.id,
+                                canSend: item.canSend,
+                                sessionSlug: widget.isKeeper
+                                    ? null
+                                    : widget.sessionSlug,
+                                padding: _messageListPadding,
+                                itemSpacing: 14,
+                                composerHint: item.canSend
+                                    ? 'Message privately'
+                                    : 'Messaging is unavailable',
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                      );
+                    },
                   ),
               ],
             ),
           ),
         ),
-        if (selected == null) Positioned.fill(child: inbox!),
+        if (selectedConversationId == null) Positioned.fill(child: inbox!),
       ],
     );
   }

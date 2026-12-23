@@ -60,11 +60,6 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         if (ref.mounted && _accountSlug == account) refresh();
       });
     }
-    if (_foreground! && account != null && !_sessionActive) {
-      _schedule();
-    } else {
-      _cancelTimer();
-    }
   }
 
   void setVisibleConversation(String? conversationId) {
@@ -81,7 +76,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     if (!ref.mounted || _sessionActive == active) return;
     _sessionActive = active;
     _cancelTimer();
-    if (!active) refresh();
+    refresh();
   }
 
   Future<void> refresh() {
@@ -91,14 +86,20 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     final pending = _outstanding;
     if (pending != null) return pending;
 
-    final run = _drain();
-    _outstanding = run;
-    return run.whenComplete(() {
-      if (identical(_outstanding, run)) _outstanding = null;
+    final run = Future.microtask(_drain);
+    final completion = run.whenComplete(() {
+      _outstanding = null;
+      if (ref.mounted &&
+          _refreshRequested &&
+          (_foreground == true || _notificationRequested)) {
+        return refresh();
+      }
       if (ref.mounted && _foreground == true && _accountSlug != null) {
         _scheduleIfAllowed();
       }
     });
+    _outstanding = completion;
+    return completion;
   }
 
   Future<void> refreshFromNotification() {
@@ -116,7 +117,6 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     _cancelTimer();
     if (_foreground!) {
       if (!wasForeground) refresh();
-      _scheduleIfAllowed();
     }
   }
 

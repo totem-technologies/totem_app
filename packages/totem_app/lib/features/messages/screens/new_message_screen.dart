@@ -3,10 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_app/features/messages/providers/recipients_provider.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/core/api/api_client/api_client.dart';
-
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -22,80 +20,22 @@ class NewMessageScreen extends ConsumerStatefulWidget {
 class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
   final _searchController = TextEditingController();
   Timer? _searchDebounce;
-  static const _pageSize = 50;
-  late Future<PagedRecipientSchema> _recipients;
-  final _items = <RecipientSchema>[];
-  int _count = 0;
-  int _offset = 0;
-  Object _requestOwner = Object();
-  String? _accountSlug;
-  bool _loadingMore = false;
+  var _searchTerm = '';
   bool _opening = false;
 
   @override
   void initState() {
     super.initState();
-    _accountSlug = ref.read(authControllerProvider).user?.slug.value;
-    _recipients = _loadRecipients();
   }
 
-  Future<PagedRecipientSchema> _loadRecipients([String? search]) async {
-    final requestOwner = _requestOwner = Object();
-    final page = await ref
-        .read(messagesRepositoryProvider)
-        .getRecipients(
-          search: search?.trim().isEmpty ?? true ? null : search,
-          limit: _pageSize,
-        );
-    if (mounted && identical(requestOwner, _requestOwner)) {
-      setState(() {
-        _items
-          ..clear()
-          ..addAll(page.items);
-        _count = page.count;
-        _offset = page.items.length;
-        _loadingMore = false;
-      });
-    }
-    return page;
-  }
-
-  Future<void> _loadMore() async {
-    if (_loadingMore || _offset >= _count) return;
-    final requestOwner = _requestOwner;
-    setState(() => _loadingMore = true);
-    try {
-      final search = _searchController.text.trim();
-      final page = await ref
-          .read(messagesRepositoryProvider)
-          .getRecipients(
-            search: search.isEmpty ? null : search,
-            limit: _pageSize,
-            offset: _offset,
-          );
-      if (!mounted || !identical(requestOwner, _requestOwner)) return;
-      setState(() {
-        _items.addAll(page.items);
-        _offset += page.items.length;
-        _count = page.count;
-      });
-    } finally {
-      if (mounted && identical(requestOwner, _requestOwner)) {
-        setState(() => _loadingMore = false);
-      }
-    }
-  }
+  Future<void> _loadMore() =>
+      ref.read(recipientsProvider(_searchTerm).notifier).loadNextPage();
 
   void _search(String value) {
     _searchDebounce?.cancel();
     _searchDebounce = Timer(const Duration(milliseconds: 250), () {
       if (!mounted) return;
-      setState(() {
-        _items.clear();
-        _count = 0;
-        _offset = 0;
-        _recipients = _loadRecipients(value);
-      });
+      setState(() => _searchTerm = value.trim());
     });
   }
 
@@ -121,7 +61,6 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
 
   @override
   void dispose() {
-    _requestOwner = Object();
     _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -129,19 +68,14 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(authControllerProvider, (previous, next) {
-      final accountSlug = next.user?.slug.value;
-      if (_accountSlug != accountSlug) {
-        _accountSlug = accountSlug;
-        _searchDebounce?.cancel();
-        setState(() {
-          _items.clear();
-          _count = 0;
-          _offset = 0;
-          _recipients = _loadRecipients(_searchController.text);
-        });
-      }
-    });
+    final recipients = ref.watch(recipientsProvider(_searchTerm));
+    if (!recipients.hasLoaded &&
+        !recipients.isLoading &&
+        recipients.error == null) {
+      Future.microtask(
+        () => ref.read(recipientsProvider(_searchTerm).notifier).loadNextPage(),
+      );
+    }
     return Scaffold(
       backgroundColor: AppTheme.cream,
       body: Column(
@@ -200,71 +134,69 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
             ),
           ),
           Expanded(
-            child: FutureBuilder<PagedRecipientSchema>(
-              future: _recipients,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return const Center(
-                    child: Text('Could not load recipients.'),
-                  );
-                }
-                final recipients = _items;
-                if (recipients.isEmpty) {
-                  return const Center(child: Text('No recipients found.'));
-                }
-                return ListView.builder(
-                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 24),
-                  itemCount: recipients.length + (_offset < _count ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    if (index == recipients.length) {
-                      return Center(
-                        child: TextButton(
-                          onPressed: _loadingMore ? null : _loadMore,
-                          child: _loadingMore
+            child: recipients.isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : recipients.error != null
+                ? const Center(child: Text('Could not load recipients.'))
+                : recipients.items.isEmpty
+                ? const Center(child: Text('No recipients found.'))
+                : ListView.builder(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      16,
+                      8,
+                      16,
+                      24,
+                    ),
+                    itemCount:
+                        recipients.items.length +
+                        (recipients.items.length < recipients.count ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index == recipients.items.length) {
+                        return Center(
+                          child: TextButton(
+                            onPressed: recipients.isLoadingMore
+                                ? null
+                                : _loadMore,
+                            child: recipients.isLoadingMore
+                                ? const SizedBox.square(
+                                    dimension: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Text('Load more'),
+                          ),
+                        );
+                      }
+                      final recipient = recipients.items[index];
+                      final subtitle = recipient.recentSessionTitle;
+                      return Material(
+                        color: AppTheme.surfaceCard,
+                        borderRadius: BorderRadius.circular(16),
+                        child: ListTile(
+                          enabled: !_opening && recipient.slug != null,
+                          leading: UserAvatar.custom(
+                            seed: recipient.profileAvatarSeed,
+                            radius: 22,
+                            borderWidth: 0,
+                          ),
+                          title: Text(recipient.name),
+                          subtitle: subtitle == null ? null : Text(subtitle),
+                          trailing: _opening
                               ? const SizedBox.square(
-                                  dimension: 20,
+                                  dimension: 18,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Text('Load more'),
+                              : const Icon(Icons.chevron_right),
+                          onTap: recipient.slug == null
+                              ? null
+                              : () => _open(recipient.slug!),
                         ),
                       );
-                    }
-                    final recipient = recipients[index];
-                    final subtitle = recipient.recentSessionTitle;
-                    return Material(
-                      color: AppTheme.surfaceCard,
-                      borderRadius: BorderRadius.circular(16),
-                      child: ListTile(
-                        enabled: !_opening && recipient.slug != null,
-                        leading: UserAvatar.custom(
-                          seed: recipient.profileAvatarSeed,
-                          radius: 22,
-                          borderWidth: 0,
-                        ),
-                        title: Text(recipient.name),
-                        subtitle: subtitle == null ? null : Text(subtitle),
-                        trailing: _opening
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.chevron_right),
-                        onTap: recipient.slug == null
-                            ? null
-                            : () => _open(recipient.slug!),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
+                    },
+                  ),
           ),
         ],
       ),

@@ -50,7 +50,7 @@ final class ThreadNotifierProvider
   }
 }
 
-String _$threadNotifierHash() => r'47f25652d3aeb84d4cd5fc9f6dbc2b7ccadf97fe';
+String _$threadNotifierHash() => r'85198037019661cd1362ce4d107c197a9cc7a075';
 
 final class ThreadNotifierFamily extends $Family
     with

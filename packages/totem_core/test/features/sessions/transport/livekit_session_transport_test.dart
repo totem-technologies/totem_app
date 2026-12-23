@@ -135,6 +135,26 @@ void main() {
         room.transportEvents.emit(
           sdk.DataReceivedEvent(
             participant: null,
+            data: '{}'.codeUnits,
+            topic: 'totem.messaging.changed',
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            data: '{"type":42}'.codeUnits,
+            topic: 'totem.messaging.changed',
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
             data: '{"type":"messaging_changed"}'.codeUnits,
             topic: 'totem.messaging.changed',
           ),

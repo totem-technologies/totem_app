@@ -21,6 +21,9 @@ import '../../media/test_participants.dart';
 import '../../session_test_fixtures.dart';
 
 class _FakeMessagesRepository implements MessagesRepository {
+  _FakeMessagesRepository({this.unreadCount = 3});
+
+  final int unreadCount;
   int calls = 0;
 
   @override
@@ -29,10 +32,10 @@ class _FakeMessagesRepository implements MessagesRepository {
     int perPage = 50,
   }) async {
     calls++;
-    return const ConversationPageSchema(
+    return ConversationPageSchema(
       count: 0,
-      items: [],
-      totalUnreadCount: 3,
+      items: const [],
+      totalUnreadCount: unreadCount,
     );
   }
 
@@ -326,6 +329,9 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(
             () => FakeAuthController(testAuthenticatedState(slug: 'lucas')),
+          ),
+          messagesRepositoryProvider.overrideWithValue(
+            _FakeMessagesRepository(unreadCount: 0),
           ),
           sessionMessagesProvider.overrideWith(
             (ref) => ref.watch(_testMessagesProvider),

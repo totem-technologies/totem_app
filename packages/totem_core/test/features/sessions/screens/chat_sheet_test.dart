@@ -1322,21 +1322,25 @@ void main() {
       tester,
     ) async {
       final repository = _FakeMessagesRepository();
-      when(() => repository.openConversation('keeper-1')).thenAnswer(
-        (_) async => const ConversationSummarySchema(
-          id: 'participant-thread',
-          peer: PeerSchema(
-            name: 'Heather',
-            slug: 'keeper-1',
-            profileAvatarSeed: null,
-            profileImage: null,
-          ),
-          lastMessage: null,
-          latestActivityAt: null,
-          isUnread: false,
-          canSend: true,
+      const conversation = ConversationSummarySchema(
+        id: 'participant-thread',
+        peer: PeerSchema(
+          name: 'Heather',
+          slug: 'keeper-1',
+          profileAvatarSeed: null,
+          profileImage: null,
         ),
+        lastMessage: null,
+        latestActivityAt: null,
+        isUnread: false,
+        canSend: true,
       );
+      when(
+        () => repository.openConversation('keeper-1'),
+      ).thenAnswer((_) async => conversation);
+      when(
+        () => repository.getConversation('participant-thread'),
+      ).thenAnswer((_) async => conversation);
       when(
         () => repository.getMessagePage(
           'participant-thread',

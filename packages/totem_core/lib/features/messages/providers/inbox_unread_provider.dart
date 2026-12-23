@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -101,7 +103,13 @@ class InboxUnread extends _$InboxUnread {
       if (force) _refreshAgain = true;
       return pending;
     }
-    return _refreshing = _runRefresh(clear, isBuildActive);
+    final completion = Completer<void>();
+    _refreshing = completion.future;
+    _runRefresh(
+      clear,
+      isBuildActive,
+    ).then(completion.complete, onError: completion.completeError);
+    return completion.future;
   }
 
   Future<void> _runRefresh(bool clear, bool Function() isBuildActive) async {

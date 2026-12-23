@@ -58,7 +58,7 @@ final class InboxUnreadProvider
   }
 }
 
-String _$inboxUnreadHash() => r'123e7823345506fbeb1a864be9ba16e6c1b404c0';
+String _$inboxUnreadHash() => r'd1556f657eb8314a206140da19732319c92ce485';
 
 final class InboxUnreadFamily extends $Family
     with

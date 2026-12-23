@@ -9,7 +9,10 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import '../auth/controllers/auth_test_support.dart';
 import 'package:totem_app/features/messages/screens/messages_screen.dart';
+import 'package:totem_app/features/messages/screens/thread_screen.dart';
 
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -26,6 +29,8 @@ class _FakeMessagesRepository implements MessagesRepository {
   int? inboxServerCount;
   Map<int, List<ConversationSummarySchema>>? inboxPageResults;
   String inboxAccount = 'Keeper';
+  int conversationRequests = 0;
+  Completer<ConversationSummarySchema>? pendingConversation;
 
   final peer = PeerSchema(
     name: 'Keeper',
@@ -158,8 +163,27 @@ class _FakeMessagesRepository implements MessagesRepository {
 
   @override
   Future<ConversationSummarySchema> getConversation(String conversationId) {
-    throw UnimplementedError();
+    conversationRequests++;
+    final pending = pendingConversation;
+    if (pending != null) return pending.future;
+    return Future.value(
+      _inboxItem(
+        conversationId,
+        conversationRequests == 1 ? 'Keeper' : 'New keeper',
+      ),
+    );
   }
+}
+
+final class _NoopMessageSync extends MessageSync {
+  @override
+  void build() {}
+
+  @override
+  void setVisibleConversation(String? conversationId) {}
+
+  @override
+  void clearVisibleConversation(String conversationId) {}
 }
 
 final class _SignedInAuthController extends AuthController {
@@ -439,6 +463,63 @@ void main() {
     await tester.pump();
     check(tester.widgetList(find.text('New keeper'))).length.equals(0);
     check(tester.widgetList(find.text('Keeper'))).length.equals(0);
+  });
+
+  testWidgets('thread hides the previous account summary while reloading', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    final auth = _SignedInAuthController();
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(() => auth),
+        messageSyncProvider.overrideWith(_NoopMessageSync.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final conversationProvider = messageConversationProvider('conversation');
+    final conversationSubscription = container.listen(
+      conversationProvider,
+      (_, _) {},
+      fireImmediately: true,
+    );
+    addTearDown(conversationSubscription.close);
+    check(
+      (await container.read(conversationProvider.future)).peer.name,
+    ).equals('Keeper');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: ThreadScreen(conversationId: 'conversation'),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+    await tester.pump();
+    check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+
+    final pendingConversation = Completer<ConversationSummarySchema>();
+    repository.pendingConversation = pendingConversation;
+    auth.switchAccount('second-account');
+    await tester.pump();
+    await tester.pump();
+
+    check(tester.widgetList(find.text('Keeper'))).length.equals(0);
+    check(
+      tester.widgetList(find.byType(CircularProgressIndicator)),
+    ).isNotEmpty();
+
+    pendingConversation.complete(
+      repository._inboxItem('conversation', 'New keeper'),
+    );
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('New keeper'))).length.equals(1);
   });
 
   testWidgets('messages screen gives a recoverable error state', (

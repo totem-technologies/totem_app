@@ -6,10 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
+import '../messages_repository_fake.dart';
 
 class _MessagesRepository implements MessagesRepository {
   List<MessageSchema> messages = [_message('original')];
@@ -155,6 +157,112 @@ void main() {
     ).equals('refreshed');
   });
 
+  test('concurrent loadMore callers share the active page request', () async {
+    final gate = Completer<void>();
+    final loadStarted = Completer<void>();
+    final repository = _MessagesRepository()
+      ..beforeRead = (page, read) async {
+        if (read == 2) {
+          loadStarted.complete();
+          await gate.future;
+        }
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final notifier = container.read(provider.notifier);
+
+    final firstLoad = notifier.loadMore();
+    await loadStarted.future;
+    final secondLoad = notifier.loadMore();
+    check(repository.reads).equals(2);
+
+    gate.complete();
+    await Future.wait([firstLoad, secondLoad]);
+    check(repository.reads).equals(2);
+  });
+
+  test(
+    'refresh waits for an active page load before invalidating pagination',
+    () async {
+      final gate = Completer<void>();
+      final loadStarted = Completer<void>();
+      final repository = _MessagesRepository()
+        ..beforeRead = (_, read) async {
+          if (read == 2) {
+            loadStarted.complete();
+            await gate.future;
+          }
+        };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      final loadingMore = notifier.loadMore();
+      await loadStarted.future;
+      repository.messages = [_message('refreshed')];
+      final refreshing = notifier.refresh();
+      gate.complete();
+      await Future.wait([loadingMore, refreshing]);
+
+      check(repository.requestedPages).deepEquals([1, 2, 1]);
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('refreshed');
+    },
+  );
+
+  test('loadMore waits for refresh before choosing its page', () async {
+    final gate = Completer<void>();
+    final refreshStarted = Completer<void>();
+    final repository = _MessagesRepository()
+      ..beforeRead = (_, read) async {
+        if (read == 2) {
+          refreshStarted.complete();
+          await gate.future;
+        }
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final notifier = container.read(provider.notifier);
+
+    final refreshing = notifier.refresh();
+    await refreshStarted.future;
+    final loadingMore = notifier.loadMore();
+    check(repository.reads).equals(2);
+    gate.complete();
+    await Future.wait([refreshing, loadingMore]);
+
+    check(repository.requestedPages).deepEquals([1, 1, 2]);
+    check(container.read(provider).requireValue.last.id).equals('message');
+  });
+
   test('refresh and edit replace messages with the same id', () async {
     final repository = _MessagesRepository();
     final container = ProviderContainer(
@@ -214,51 +322,54 @@ void main() {
     },
   );
 
-  test(
-    'refresh reconciles all loaded pages after page boundaries shift',
-    () async {
-      final repository = _MessagesRepository()
-        ..pages.addAll({
-          1: [_message('newest', id: 'newest'), _message('one', id: 'one')],
-          2: [_message('two', id: 'two'), _message('three', id: 'three')],
-          3: [_message('three', id: 'three')],
-          4: [_message('four', id: 'four')],
-        });
-      final container = ProviderContainer(
-        overrides: [
-          authControllerProvider.overrideWith(
-            () => FakeAuthController(AuthState.authenticated(user: _user())),
-          ),
-          messagesRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
-      addTearDown(container.dispose);
-      final provider = threadProvider('conversation');
-      await container.read(provider.future);
-      await container.read(provider.notifier).loadMore();
+  test('refresh reloads page one and invalidates loaded pagination', () async {
+    final repository = _MessagesRepository()
+      ..pages.addAll({
+        1: [_message('newest', id: 'newest'), _message('one', id: 'one')],
+        2: [_message('two', id: 'two'), _message('three', id: 'three')],
+        3: [_message('three', id: 'three')],
+        4: [_message('four', id: 'four')],
+      });
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    await container.read(provider.notifier).loadMore();
 
-      repository.pages
-        ..[1] = [_message('newest', id: 'newest'), _message('one', id: 'one')]
-        ..[2] = [_message('one', id: 'one'), _message('two', id: 'two')]
-        ..[3] = [_message('three', id: 'three')]
-        ..[4] = [_message('four', id: 'four')];
-      await container.read(provider.notifier).refresh();
+    repository.pages
+      ..[1] = [_message('newest', id: 'newest'), _message('one', id: 'one')]
+      ..[2] = [_message('one', id: 'one'), _message('two', id: 'two')]
+      ..[3] = [_message('three', id: 'three')]
+      ..[4] = [_message('four', id: 'four')];
+    await container.read(provider.notifier).refresh();
 
-      check(
-        container
-            .read(provider)
-            .requireValue
-            .map((message) => message.id)
-            .toList(),
-      ).deepEquals(['newest', 'one', 'two', 'three']);
-      check(repository.reads).equals(5);
-      await container.read(provider.notifier).loadMore();
-      check(repository.requestedPages.last).equals(4);
-      check(container.read(provider).requireValue.last.id).equals('four');
-    },
-  );
+    check(
+      container
+          .read(provider)
+          .requireValue
+          .map((message) => message.id)
+          .toList(),
+    ).deepEquals(['newest', 'one']);
+    check(repository.reads).equals(3);
+    await container.read(provider.notifier).loadMore();
+    check(repository.requestedPages.last).equals(2);
+    check(
+      container
+          .read(provider)
+          .requireValue
+          .map((message) => message.id)
+          .toList(),
+    ).deepEquals(['newest', 'one', 'two']);
+  });
 
-  test('refresh follows shifted history beyond one inserted page', () async {
+  test('refresh does not walk pages to follow shifted history', () async {
     List<MessageSchema> range(String prefix, int start) => [
       for (var index = start; index < start + 50; index++)
         _message('$prefix-$index', id: '$prefix-$index'),
@@ -288,9 +399,9 @@ void main() {
     await container.read(provider.notifier).refresh();
 
     final messages = container.read(provider).requireValue;
-    check(messages).length.equals(200);
-    check(messages.last.id).equals('old-99');
-    check(repository.requestedPages.sublist(2)).deepEquals([1, 2, 3, 4]);
+    check(messages).length.equals(50);
+    check(messages.last.id).equals('new-49');
+    check(repository.requestedPages.sublist(2)).deepEquals([1]);
   });
 
   test('edit completed during refresh wins over stale history', () async {
@@ -821,6 +932,81 @@ void main() {
       check(container.read(provider).requireValue).isEmpty();
       check(repository.reads).equals(1);
       check(repository.sent).isEmpty();
+    },
+  );
+
+  test(
+    'late response from the previous account cannot replace current thread',
+    () async {
+      final repository = FakeMessagesRepository();
+      final oldResponse = Completer<MessagePageSchema>();
+      repository.onRead = (_, _) => oldResponse.future;
+      final container = ProviderContainer(
+        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      final oldLoad = container.read(provider.future);
+
+      container.invalidate(provider);
+      repository.onRead = (_, _) async =>
+          MessagePageSchema(count: 1, items: [_message('current account')]);
+      await container.read(provider.future);
+      oldResponse.complete(
+        MessagePageSchema(count: 1, items: [_message('previous account')]),
+      );
+      await oldLoad;
+
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('current account');
+    },
+  );
+
+  test(
+    '404 during initial load revokes the thread without publishing data',
+    () async {
+      final repository = FakeMessagesRepository()
+        ..onRead = (_, _) async =>
+            throw AppDataException('missing', code: 'HTTP_ERROR_404');
+      final container = ProviderContainer(
+        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      final failed = Completer<Object>();
+      final subscription = container.listen(provider, (_, state) {
+        if (state.hasError) failed.complete(state.error!);
+      });
+      addTearDown(subscription.close);
+
+      check(await failed.future).isA<AppDataException>();
+      check(container.read(provider).hasError).isTrue();
+      check(container.read(provider.notifier).isRevoked).isTrue();
+      await container.read(provider.notifier).refresh();
+      check(repository.reads).equals(1);
+    },
+  );
+
+  test(
+    '404 during refresh clears the previously loaded conversation',
+    () async {
+      final repository = FakeMessagesRepository()
+        ..onRead = (_, _) async =>
+            MessagePageSchema(count: 1, items: [_message('initial')]);
+      final container = ProviderContainer(
+        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      repository.onRead = (_, _) async =>
+          throw AppDataException('missing', code: 'HTTP_ERROR_404');
+
+      await check(
+        container.read(provider.notifier).refresh(),
+      ).throws<AppDataException>();
+      check(container.read(provider).requireValue).isEmpty();
     },
   );
 }

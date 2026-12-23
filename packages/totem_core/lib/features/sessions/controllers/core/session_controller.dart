@@ -1065,6 +1065,7 @@ class SessionController extends _$SessionController {
               _onConnected();
             } else {
               _setReconnecting(isReconnecting: false);
+              ref.read(messageSyncProvider.notifier).refresh();
               _applyMediaSubscriptionPermissions(force: true);
             }
           case SessionTransportConnectionState.reconnecting:

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
+import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -145,6 +146,16 @@ class _ComposeToParticipantsScreenState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final composeState = ref.watch(composeToParticipantsProvider(_sessionSlug));
+    final participants = ref.watch(sessionParticipantsProvider(_sessionSlug));
+    if (!participants.hasLoaded &&
+        !participants.isLoading &&
+        participants.error == null) {
+      Future.microtask(
+        () => ref
+            .read(composeToParticipantsProvider(_sessionSlug).notifier)
+            .loadParticipants(),
+      );
+    }
     final selectedCount = composeState.selected.length;
     final sessionName = widget.session.space.title;
 
@@ -208,11 +219,10 @@ class _ComposeToParticipantsScreenState
                           ),
                         ),
                         const SizedBox(height: 10),
-                        if (composeState.isLoadingParticipants &&
-                            composeState.participants.isEmpty)
+                        if (participants.isLoading && !participants.hasLoaded)
                           const Center(child: CircularProgressIndicator())
-                        else if (composeState.participantError != null &&
-                            composeState.participants.isEmpty)
+                        else if (participants.error != null &&
+                            participants.items.isEmpty)
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -229,7 +239,7 @@ class _ComposeToParticipantsScreenState
                               ),
                             ],
                           )
-                        else if (composeState.participants.isEmpty)
+                        else if (participants.items.isEmpty)
                           const Text('No participants found.')
                         else ...[
                           Row(
@@ -246,7 +256,7 @@ class _ComposeToParticipantsScreenState
                                 onPressed:
                                     composeState.isSending ||
                                         _loadingAll ||
-                                        composeState.isLoadingParticipants
+                                        participants.isLoading
                                     ? null
                                     : _loadAllParticipants,
                                 child: Text(
@@ -272,7 +282,7 @@ class _ComposeToParticipantsScreenState
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
-                            children: composeState.participants
+                            children: participants.items
                                 .where(
                                   (participant) => participant.slug != null,
                                 )
@@ -291,17 +301,16 @@ class _ComposeToParticipantsScreenState
                                 )
                                 .toList(),
                           ),
-                          if (composeState.participantError != null)
+                          if (participants.error != null)
                             const Padding(
                               padding: EdgeInsets.only(top: 8),
                               child: Text('Could not load more participants.'),
                             ),
-                          if (composeState.participants.length <
-                              composeState.participantCount)
+                          if (participants.items.length < participants.count)
                             TextButton(
                               onPressed:
                                   composeState.isSending ||
-                                      composeState.isLoadingParticipants
+                                      participants.isLoading
                                   ? null
                                   : () => ref
                                         .read(
@@ -310,7 +319,7 @@ class _ComposeToParticipantsScreenState
                                           ).notifier,
                                         )
                                         .loadParticipants(),
-                              child: composeState.isLoadingParticipants
+                              child: participants.isLoading
                                   ? const SizedBox.square(
                                       dimension: 18,
                                       child: CircularProgressIndicator(

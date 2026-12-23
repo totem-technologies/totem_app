@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/config/theme.dart';
 
+import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -24,79 +26,41 @@ class SessionParticipantsScreen extends ConsumerStatefulWidget {
 
 class _SessionParticipantsScreenState
     extends ConsumerState<SessionParticipantsScreen> {
-  static const _pageSize = 50;
-
-  late Future<PagedSessionParticipantSchema> _participants;
-  final _items = <SessionParticipantSchema>[];
-  int _count = 0;
-  int _offset = 0;
-  bool _loadingMore = false;
+  var _loadingMore = false;
   bool _opening = false;
-  Object _requestOwner = Object();
+
   String? _accountSlug;
 
   @override
   void initState() {
     super.initState();
     _accountSlug = ref.read(authControllerProvider).user?.slug.value;
-    _participants = _loadFirstPage();
-  }
-
-  Future<PagedSessionParticipantSchema> _loadFirstPage() async {
-    final requestOwner = _requestOwner = Object();
-    final page = await ref
-        .read(messagesRepositoryProvider)
-        .getSessionParticipants(widget.session.slug, limit: _pageSize);
-    if (mounted && identical(requestOwner, _requestOwner)) {
-      _items
-        ..clear()
-        ..addAll(page.items);
-      _count = page.count;
-      _offset = page.items.length;
-    }
-    return page;
+    Future.microtask(() {
+      if (mounted) {
+        ref
+            .read(sessionParticipantsProvider(widget.session.slug).notifier)
+            .loadNextPage();
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant SessionParticipantsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session.slug != widget.session.slug) {
-      _items.clear();
-      _count = 0;
-      _offset = 0;
-      _participants = _loadFirstPage();
+      ref
+          .read(sessionParticipantsProvider(widget.session.slug).notifier)
+          .reload();
     }
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || _offset >= _count) return;
+    if (_loadingMore) return;
     setState(() => _loadingMore = true);
-    final requestOwner = _requestOwner;
-    try {
-      final page = await ref
-          .read(messagesRepositoryProvider)
-          .getSessionParticipants(
-            widget.session.slug,
-            limit: _pageSize,
-            offset: _offset,
-          );
-      if (!mounted || !identical(requestOwner, _requestOwner)) return;
-      setState(() {
-        _items.addAll(page.items);
-        _offset += page.items.length;
-        _count = page.count;
-      });
-    } catch (_) {
-      if (mounted && identical(requestOwner, _requestOwner)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not load more participants.')),
-        );
-      }
-    } finally {
-      if (mounted && identical(requestOwner, _requestOwner)) {
-        setState(() => _loadingMore = false);
-      }
-    }
+    await ref
+        .read(sessionParticipantsProvider(widget.session.slug).notifier)
+        .loadNextPage();
+    if (mounted) setState(() => _loadingMore = false);
   }
 
   Future<void> _openConversation(String slug) async {
@@ -125,14 +89,21 @@ class _SessionParticipantsScreenState
       final accountSlug = next.user?.slug.value;
       if (_accountSlug != accountSlug) {
         _accountSlug = accountSlug;
-        setState(() {
-          _items.clear();
-          _count = 0;
-          _offset = 0;
-          _participants = _loadFirstPage();
-        });
+        ref
+            .read(sessionParticipantsProvider(widget.session.slug).notifier)
+            .reload();
       }
     });
+    final participants = ref.watch(
+      sessionParticipantsProvider(widget.session.slug),
+    );
+    if (!participants.hasLoaded && !participants.isLoading) {
+      Future.microtask(
+        () => ref
+            .read(sessionParticipantsProvider(widget.session.slug).notifier)
+            .loadNextPage(),
+      );
+    }
     final theme = Theme.of(context);
     final session = widget.session;
     final date = DateFormat(
@@ -187,7 +158,7 @@ class _SessionParticipantsScreenState
                   ),
                 ),
                 Text(
-                  '$_count participants  ·  ${session.duration} min',
+                  '${participants.count} participants  ·  ${session.duration} min',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: AppTheme.textMuted,
                     height: 1.5,
@@ -209,65 +180,71 @@ class _SessionParticipantsScreenState
           ),
           const Divider(height: 1, thickness: 1, color: AppTheme.divider),
           Expanded(
-            child: FutureBuilder<PagedSessionParticipantSchema>(
-              future: _participants,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError) {
-                  return Center(
+            child: participants.isLoading && !participants.hasLoaded
+                ? const Center(child: CircularProgressIndicator())
+                : participants.error != null
+                ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Text('Could not load participants.'),
                         TextButton(
-                          onPressed: () => setState(() {
-                            _participants = _loadFirstPage();
-                          }),
+                          onPressed: () => ref
+                              .read(
+                                sessionParticipantsProvider(
+                                  widget.session.slug,
+                                ).notifier,
+                              )
+                              .reload(),
                           child: const Text('Retry'),
                         ),
                       ],
                     ),
-                  );
-                }
-                return ListView(
-                  padding: const EdgeInsetsDirectional.fromSTEB(16, 20, 16, 32),
-                  children: [
-                    _SectionLabel('PARTICIPANTS · $_count'),
-                    const SizedBox(height: 12),
-                    if (_items.isEmpty)
-                      const Center(child: Text('No participants found.')),
-                    for (var i = 0; i < _items.length; i++) ...[
-                      _ParticipantCard(
-                        participant: _items[i],
-                        color: AppTheme
-                            .avatarPalette[i % AppTheme.avatarPalette.length],
-                        enabled: !_opening && _items[i].slug != null,
-                        onTap: _items[i].slug == null
-                            ? null
-                            : () => _openConversation(_items[i].slug!),
-                      ),
-                      if (i != _items.length - 1) const SizedBox(height: 10),
-                    ],
-                    if (_offset < _count)
-                      Center(
-                        child: TextButton(
-                          onPressed: _loadingMore ? null : _loadMore,
-                          child: _loadingMore
-                              ? const SizedBox.square(
-                                  dimension: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Text('Load more'),
+                  )
+                : ListView(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      16,
+                      20,
+                      16,
+                      32,
+                    ),
+                    children: [
+                      _SectionLabel('PARTICIPANTS · ${participants.count}'),
+                      const SizedBox(height: 12),
+                      if (participants.items.isEmpty)
+                        const Center(child: Text('No participants found.')),
+                      for (var i = 0; i < participants.items.length; i++) ...[
+                        _ParticipantCard(
+                          participant: participants.items[i],
+                          color: AppTheme
+                              .avatarPalette[i % AppTheme.avatarPalette.length],
+                          enabled:
+                              !_opening && participants.items[i].slug != null,
+                          onTap: participants.items[i].slug == null
+                              ? null
+                              : () => _openConversation(
+                                  participants.items[i].slug!,
+                                ),
                         ),
-                      ),
-                  ],
-                );
-              },
-            ),
+                        if (i != participants.items.length - 1)
+                          const SizedBox(height: 10),
+                      ],
+                      if (participants.items.length < participants.count)
+                        Center(
+                          child: TextButton(
+                            onPressed: _loadingMore ? null : _loadMore,
+                            child: _loadingMore
+                                ? const SizedBox.square(
+                                    dimension: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Text('Load more'),
+                          ),
+                        ),
+                    ],
+                  ),
           ),
         ],
       ),

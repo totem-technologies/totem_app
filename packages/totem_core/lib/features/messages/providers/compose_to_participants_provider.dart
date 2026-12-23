@@ -1,11 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/models/bulk_message_recipient_schema.dart';
 import 'package:totem_core/core/api/api_client/models/bulk_send_message_schema.dart';
-import 'package:totem_core/core/api/api_client/models/session_participant_schema.dart';
+
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:uuid/uuid.dart';
 
@@ -17,10 +20,6 @@ class ComposeToParticipantsState {
   const ComposeToParticipantsState({
     required this.selected,
     this.isSending = false,
-    this.participants = const [],
-    this.participantCount = 0,
-    this.isLoadingParticipants = false,
-    this.participantError,
   });
 
   /// Recipient ids currently checked on the compose screen.
@@ -29,29 +28,15 @@ class ComposeToParticipantsState {
   /// this is wired to real session participants.
   final Set<String> selected;
   final bool isSending;
-  final List<SessionParticipantSchema> participants;
-  final int participantCount;
-  final bool isLoadingParticipants;
-  final Object? participantError;
+
   static const maxRecipients = 100;
 
   ComposeToParticipantsState copyWith({
     Set<String>? selected,
     bool? isSending,
-    List<SessionParticipantSchema>? participants,
-    int? participantCount,
-    bool? isLoadingParticipants,
-    Object? participantError,
-    bool clearParticipantError = false,
   }) => ComposeToParticipantsState(
     selected: selected ?? this.selected,
     isSending: isSending ?? this.isSending,
-    participants: participants ?? this.participants,
-    participantCount: participantCount ?? this.participantCount,
-    isLoadingParticipants: isLoadingParticipants ?? this.isLoadingParticipants,
-    participantError: clearParticipantError
-        ? null
-        : participantError ?? this.participantError,
   );
 }
 
@@ -63,24 +48,16 @@ class ComposeToParticipantsState {
 /// notifier on every rebuild.
 @riverpod
 class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
-  static const _pageSize = 50;
   static const int maxRecipients = ComposeToParticipantsState.maxRecipients;
   String? _accountSlug;
-  bool Function()? _isBuildActive;
-  void Function()? _cancelBuild;
+
   var _didSeed = false;
-  var _participantRequestActive = false;
+
   Future<bool>? _sending;
   BulkSendMessageSchema? _retryRequest;
 
   @override
   ComposeToParticipantsState build(String sessionSlug) {
-    _cancelBuild?.call();
-    var buildActive = true;
-    bool isBuildActive() => buildActive;
-    _isBuildActive = isBuildActive;
-    _cancelBuild = () => buildActive = false;
-    ref.onDispose(_cancelBuild!);
     final auth = ref.watch(
       authControllerProvider.select(
         (auth) => (
@@ -90,63 +67,37 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       ),
     );
     _accountSlug = auth.authenticated ? auth.accountSlug : null;
-    _participantRequestActive = false;
+
     _didSeed = false;
     _sending = null;
     _retryRequest = null;
+    ref.listen(sessionParticipantsProvider(sessionSlug), (previous, next) {
+      if (!_didSeed && next.hasLoaded) {
+        seedRecipients(
+          next.items
+              .where((participant) => participant.slug != null)
+              .take(maxRecipients)
+              .map((participant) => participant.slug!),
+        );
+      }
+    });
     return const ComposeToParticipantsState(selected: {});
   }
 
   Future<void> loadParticipants() async {
-    final isBuildActive = _isBuildActive;
-    if (!ref.mounted ||
-        isBuildActive == null ||
-        !isBuildActive() ||
-        _accountSlug == null ||
-        _participantRequestActive ||
-        state.isLoadingParticipants) {
-      return;
-    }
     final accountSlug = _accountSlug;
-    _participantRequestActive = true;
-    state = state.copyWith(
-      isLoadingParticipants: true,
-      clearParticipantError: true,
-    );
-    try {
-      final page = await ref
-          .read(messagesRepositoryProvider)
-          .getSessionParticipants(
-            sessionSlug,
-            limit: _pageSize,
-            offset: state.participants.length,
-          );
-      if (!ref.mounted || !isBuildActive() || _accountSlug != accountSlug) {
-        return;
-      }
-      final participants = [...state.participants, ...page.items];
-      state = state.copyWith(
-        participants: participants,
-        participantCount: page.count,
-        isLoadingParticipants: false,
+    if (accountSlug == null) return;
+    final provider = sessionParticipantsProvider(sessionSlug);
+    await ref.read(provider.notifier).loadNextPage();
+    if (!ref.mounted || _accountSlug != accountSlug) return;
+    final participants = ref.read(provider);
+    if (!_didSeed && participants.hasLoaded) {
+      seedRecipients(
+        participants.items
+            .where((participant) => participant.slug != null)
+            .take(maxRecipients)
+            .map((participant) => participant.slug!),
       );
-      if (!_didSeed) {
-        seedRecipients(
-          page.items
-              .where((p) => p.slug != null)
-              .take(maxRecipients)
-              .map((p) => p.slug!),
-        );
-      }
-    } catch (error) {
-      if (ref.mounted && isBuildActive() && _accountSlug == accountSlug) {
-        state = state.copyWith(
-          isLoadingParticipants: false,
-          participantError: error,
-        );
-      }
-    } finally {
-      if (isBuildActive()) _participantRequestActive = false;
     }
   }
 
@@ -173,25 +124,36 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
   /// Loads all pages before selecting, leaving the selection unchanged on error
   /// or when the server's recipient limit would be exceeded.
   Future<SelectAllParticipantsResult> selectAllParticipants() async {
-    final isBuildActive = _isBuildActive;
-    if (isBuildActive == null || !isBuildActive() || state.isSending) {
+    final accountSlug = _accountSlug;
+    if (!ref.mounted || accountSlug == null || state.isSending) {
       return SelectAllParticipantsResult.loadFailed;
     }
-    while (state.participants.length < state.participantCount) {
-      final previousLength = state.participants.length;
-      await loadParticipants();
-      if (!ref.mounted || !isBuildActive()) {
+    final participantsProvider = sessionParticipantsProvider(sessionSlug);
+    while (true) {
+      final participants = ref.read(participantsProvider);
+      if (participants.error != null) {
         return SelectAllParticipantsResult.loadFailed;
       }
-      if (state.participantError != null ||
-          state.participants.length <= previousLength) {
+      if (participants.hasLoaded &&
+          participants.items.length >= participants.count) {
+        break;
+      }
+      final previousLength = participants.items.length;
+      await ref.read(participantsProvider.notifier).loadNextPage();
+      if (!ref.mounted || _accountSlug != accountSlug) {
+        return SelectAllParticipantsResult.loadFailed;
+      }
+      final updated = ref.read(participantsProvider);
+      if (updated.error != null || updated.items.length <= previousLength) {
         return SelectAllParticipantsResult.loadFailed;
       }
     }
-    if (state.participantError != null) {
+    if (_accountSlug != accountSlug) {
       return SelectAllParticipantsResult.loadFailed;
     }
-    final ids = state.participants
+    final ids = ref
+        .read(participantsProvider)
+        .items
         .where((participant) => participant.slug != null)
         .map((participant) => participant.slug!)
         .toSet();
@@ -238,25 +200,26 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       );
 
   Future<bool> _startSend(BulkSendMessageSchema request) {
-    final isBuildActive = _isBuildActive!;
-    late final Future<bool> future;
-    future = _send(
-      request,
-      _accountSlug,
-      isBuildActive,
-      () => identical(_sending, future),
-    );
+    final completer = Completer<bool>();
+    final future = completer.future;
     _sending = future;
+    _send(request, _accountSlug, () => identical(_sending, future)).then(
+      completer.complete,
+      onError: (Object error, StackTrace stackTrace) {
+        completer.completeError(error, stackTrace);
+      },
+    );
     return future;
   }
 
   Future<bool> _send(
     BulkSendMessageSchema request,
     String? accountSlug,
-    bool Function() isBuildActive,
     bool Function() isCurrentSend,
   ) async {
-    if (!ref.mounted || !isBuildActive()) return false;
+    if (!ref.mounted || _accountSlug != accountSlug || !isCurrentSend()) {
+      return false;
+    }
     state = state.copyWith(isSending: true);
     try {
       final response = await ref
@@ -272,7 +235,6 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
           .map((item) => item.clientMessageId)
           .toSet();
       if (!ref.mounted ||
-          !isBuildActive() ||
           _accountSlug != accountSlug ||
           responseIds.length != response.items.length ||
           responseIds.length != requestedIds.length ||
@@ -287,20 +249,14 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
               .refresh(clear: true, force: true);
         } catch (_) {}
       }
-      return ref.mounted && isBuildActive() && _accountSlug == accountSlug;
+      return ref.mounted && _accountSlug == accountSlug && isCurrentSend();
     } catch (_) {
-      if (ref.mounted &&
-          isBuildActive() &&
-          _accountSlug == accountSlug &&
-          isCurrentSend()) {
+      if (ref.mounted && _accountSlug == accountSlug && isCurrentSend()) {
         _retryRequest = request;
       }
       return false;
     } finally {
-      if (ref.mounted &&
-          isBuildActive() &&
-          _accountSlug == accountSlug &&
-          isCurrentSend()) {
+      if (ref.mounted && _accountSlug == accountSlug && isCurrentSend()) {
         _sending = null;
 
         state = state.copyWith(isSending: false);
