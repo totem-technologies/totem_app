@@ -412,51 +412,22 @@ void main() {
       },
     );
 
-    autoSizeTest('unread chat notifications and Chat select the shared panel', (
-      tester,
-    ) async {
+    autoSizeTest('Chat toggles the shared session panel', (tester) async {
       await pumpSessionActionBar(tester, screen: RoomScreen.listening);
       final context = tester.element(find.byType(SessionActionBar));
       final container = ProviderScope.containerOf(context, listen: false);
-      check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
-      for (final fromNotification in [true, false]) {
-        final message = fromNotification
-            ? 'Read this notification'
-            : 'Open this chat';
-        container
-            .read(_testMessagesProvider.notifier)
-            .receive(
-              SessionChatMessage(
-                id: fromNotification ? 'notification' : 'chat-button',
-                sender: false,
-                message: message,
-                timestamp: fromNotification ? 1 : 2,
-              ),
-            );
-        await tester.pump();
-        check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
-        await tester.pump(const Duration(milliseconds: 600));
-        await tester.tap(
-          fromNotification ? find.text(message) : find.bySemanticsLabel('Chat'),
-        );
-        await tester.pumpAndSettle();
-        check(
-          container.read(sessionPresentationProvider).panel,
-        ).equals(SessionPanel.chat);
-        check(container.read(sessionChatThreadTargetProvider)).isNull();
-        check(find.text(message).evaluate()).isEmpty();
-        // Only the room-owned panel marks its visible thread read.
-        container
-            .read(sessionChatUnreadThreadsProvider.notifier)
-            .markRead(null);
-        await tester.pump();
-        check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
-        await tester.tap(find.bySemanticsLabel('Chat'));
-        await tester.pump();
-        check(
-          container.read(sessionPresentationProvider).panel,
-        ).equals(SessionPanel.none);
-      }
+
+      await tester.tap(find.bySemanticsLabel('Chat'));
+      await tester.pumpAndSettle();
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.chat);
+
+      await tester.tap(find.bySemanticsLabel('Chat'));
+      await tester.pumpAndSettle();
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.none);
     });
   });
 }

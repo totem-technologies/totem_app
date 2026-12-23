@@ -3,6 +3,8 @@ import 'package:totem_core/features/messages/repositories/messages_repository.da
 
 class FakeMessagesRepository implements MessagesRepository {
   Future<MessagePageSchema> Function(String conversationId, int page)? onRead;
+  Future<ConversationSummarySchema> Function(String conversationId)?
+  onConversation;
   Future<MessageSchema> Function(
     String conversationId,
     String text,
@@ -33,6 +35,26 @@ class FakeMessagesRepository implements MessagesRepository {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async =>
+      await onConversation?.call(conversationId) ??
+      ConversationSummarySchema(
+        id: conversationId,
+        peer: const PeerSchema(
+          name: 'Peer',
+          slug: 'peer',
+          profileAvatarSeed: null,
+          profileImage: null,
+        ),
+        lastMessage: null,
+        latestActivityAt: null,
+        historyUpdatedAt: DateTime(2024),
+        isUnread: false,
+        canSend: true,
+      );
 
   @override
   Future<BulkMessageResponseSchema> sendBulkMessage(

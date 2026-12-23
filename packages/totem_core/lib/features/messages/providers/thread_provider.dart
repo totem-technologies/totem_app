@@ -52,17 +52,20 @@ class ThreadNotifier extends _$ThreadNotifier {
   Future<void>? _loadMoreFuture;
   Future<void>? _refreshFuture;
   late Future<MessagePageSchema> _buildFuture;
+  DateTime? _historyUpdatedAt;
 
   bool get isRevoked => _revoked;
 
   @override
   Future<List<MessageSchema>> build(String conversationId) {
     state = const AsyncLoading();
+    ref.watch(authControllerProvider);
     final repository = ref.watch(messagesRepositoryProvider);
     final initialLoad = Future.sync(
       () => repository.getMessagePage(conversationId),
     );
     _buildFuture = initialLoad;
+    _historyUpdatedAt = null;
     _loadMoreFuture = null;
     _refreshFuture = null;
     _page = 1;
@@ -78,8 +81,14 @@ class ThreadNotifier extends _$ThreadNotifier {
     Future<MessagePageSchema> initialLoad,
   ) async {
     try {
-      final page = await initialLoad;
+      final results = await Future.wait([
+        initialLoad,
+        ref.read(messagesRepositoryProvider).getConversation(conversationId),
+      ]);
+      final page = results[0] as MessagePageSchema;
       if (!_isCurrent(initialLoad)) return page.items;
+      _historyUpdatedAt =
+          (results[1] as ConversationSummarySchema).historyUpdatedAt;
       _loadedCount = page.items.length;
       _hasMore = page.items.length < page.count;
       return page.items;
@@ -114,19 +123,29 @@ class ThreadNotifier extends _$ThreadNotifier {
       if (state.isLoading) await future;
       if (!_isCurrent(build) || _revoked) return;
       final repository = ref.read(messagesRepositoryProvider);
-      final result = await repository.getMessagePage(
-        conversationId,
-        perPage: _perPage,
-      );
+      final conversation = await repository.getConversation(conversationId);
+      final historyChanged = _historyUpdatedAt != conversation.historyUpdatedAt;
+      if (!historyChanged) return;
+      final pages = <MessagePageSchema>[];
+      for (var page = 1; page <= _page; page++) {
+        pages.add(
+          await repository.getMessagePage(
+            conversationId,
+            page: page,
+            perPage: _perPage,
+          ),
+        );
+      }
       if (!_isCurrent(build) || _revoked) return;
-      final refreshed = result.items;
+      final result = pages.first;
+      final refreshed = pages.expand((page) => page.items).toList();
       final latest = state.value ?? const <MessageSchema>[];
       final merged = _mergeMessages(
         refreshed,
         latest,
         preferCurrentKeys: _changedDuringRefresh,
-        preserveUnrefreshed: true,
       );
+      _historyUpdatedAt = conversation.historyUpdatedAt;
       for (final message in refreshed) {
         if (_isOwn(message)) _pendingMessages.remove(message.clientMessageId);
       }

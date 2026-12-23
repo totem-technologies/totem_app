@@ -26,9 +26,13 @@ class _MessagesRepository implements MessagesRepository {
   final sent =
       <({String text, String? clientMessageId, String? sessionSlug})>[];
   int reads = 0;
+  int conversationReads = 0;
   int totalCount = 1000;
+  DateTime historyUpdatedAt = DateTime(2024);
   final requestedPages = <int>[];
   Future<void> Function(int page, int read)? beforeRead;
+  Future<MessagePageSchema> Function(int page, int read)? readPage;
+  Future<void> Function(int read)? beforeConversationRead;
 
   @override
   Future<BulkMessageResponseSchema> sendBulkMessage(
@@ -36,6 +40,27 @@ class _MessagesRepository implements MessagesRepository {
     String text,
     Map<String, String> clientMessageIds,
   ) => throw UnimplementedError();
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async {
+    await beforeConversationRead?.call(++conversationReads);
+    return ConversationSummarySchema(
+      id: conversationId,
+      peer: const PeerSchema(
+        name: 'Peer',
+        slug: 'peer',
+        profileAvatarSeed: null,
+        profileImage: null,
+      ),
+      lastMessage: null,
+      latestActivityAt: null,
+      historyUpdatedAt: historyUpdatedAt,
+      isUnread: false,
+      canSend: true,
+    );
+  }
 
   @override
   Future<MessagePageSchema> getMessagePage(
@@ -46,7 +71,8 @@ class _MessagesRepository implements MessagesRepository {
     reads++;
     requestedPages.add(page);
     await beforeRead?.call(page, reads);
-    return MessagePageSchema(count: totalCount, items: pages[page] ?? messages);
+    return await readPage?.call(page, reads) ??
+        MessagePageSchema(count: totalCount, items: pages[page] ?? messages);
   }
 
   @override
@@ -90,15 +116,47 @@ class _MessagesRepository implements MessagesRepository {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-UserSchema _user() => UserSchema(
+UserSchema _user({String slug = 'me'}) => UserSchema(
   isMessagingKeeper: false,
   email: 'me@example.com',
-  slug: const Omittable('me'),
+  slug: Omittable(slug),
   name: const Omittable('Me'),
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
   dateCreated: DateTime(2024),
 );
+
+class _SwitchingAuthController extends AuthController {
+  _SwitchingAuthController(this._user);
+
+  UserSchema _user;
+
+  @override
+  AuthState build() => AuthState.authenticated(user: _user);
+
+  void switchAccount(UserSchema user) {
+    _user = user;
+    state = AuthState.authenticated(user: user);
+  }
+
+  @override
+  bool get isAuthenticated => true;
+
+  @override
+  UserSchema get user => _user;
+
+  @override
+  Stream<AuthState> get authStateChanges => const Stream<AuthState>.empty();
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  Future<void> deleteAccount() async {}
+
+  @override
+  Future<void> checkExistingAuth() async {}
+}
 
 MessageSchema _message(
   String? text, {
@@ -116,11 +174,55 @@ MessageSchema _message(
 );
 
 void main() {
+  test(
+    'account switch rebuilds thread and discards previous account load',
+    () async {
+      final repository = _MessagesRepository();
+      final previousAccountPage = Completer<MessagePageSchema>();
+      repository.readPage = (page, read) => read == 1
+          ? previousAccountPage.future
+          : Future.syncValue(
+              MessagePageSchema(
+                count: 1,
+                items: [_message('current account', senderId: 'current')],
+              ),
+            );
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => _SwitchingAuthController(_user()),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      final previousLoad = container.read(provider.future);
+
+      (container.read(authControllerProvider.notifier)
+              as _SwitchingAuthController)
+          .switchAccount(_user(slug: 'current'));
+      await container.read(provider.future);
+      previousAccountPage.complete(
+        MessagePageSchema(
+          count: 1,
+          items: [_message('previous account', senderId: 'me')],
+        ),
+      );
+      await previousLoad;
+
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('current account');
+      check(repository.reads).equals(2);
+    },
+  );
+
   test('concurrent refresh callers await the active refresh', () async {
     final gate = Completer<void>();
     final refreshStarted = Completer<void>();
     final repository = _MessagesRepository()
-      ..beforeRead = (page, read) async {
+      ..beforeConversationRead = (read) async {
         if (read == 2) {
           refreshStarted.complete();
           await gate.future;
@@ -138,7 +240,9 @@ void main() {
     final provider = threadProvider('conversation');
     await container.read(provider.future);
 
-    repository.messages = [_message('refreshed')];
+    repository
+      ..historyUpdatedAt = DateTime(2025)
+      ..messages = [_message('refreshed')];
     final notifier = container.read(provider.notifier);
     final firstRefresh = notifier.refresh();
     final secondRefresh = notifier.refresh();
@@ -146,7 +250,7 @@ void main() {
     secondRefresh.then((_) => secondCompleted = true);
 
     await refreshStarted.future;
-    check(repository.reads).equals(2);
+    check(repository.conversationReads).equals(2);
     check(secondCompleted).isFalse();
 
     gate.complete();
@@ -217,12 +321,14 @@ void main() {
 
       final loadingMore = notifier.loadMore();
       await loadStarted.future;
-      repository.messages = [_message('refreshed')];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [_message('refreshed')];
       final refreshing = notifier.refresh();
       gate.complete();
       await Future.wait([loadingMore, refreshing]);
 
-      check(repository.requestedPages).deepEquals([1, 2, 1]);
+      check(repository.requestedPages).deepEquals([1, 2, 1, 2]);
       check(
         container.read(provider).requireValue.single.text,
       ).equals('refreshed');
@@ -233,7 +339,7 @@ void main() {
     final gate = Completer<void>();
     final refreshStarted = Completer<void>();
     final repository = _MessagesRepository()
-      ..beforeRead = (_, read) async {
+      ..beforeConversationRead = (read) async {
         if (read == 2) {
           refreshStarted.complete();
           await gate.future;
@@ -252,10 +358,11 @@ void main() {
     await container.read(provider.future);
     final notifier = container.read(provider.notifier);
 
+    repository.historyUpdatedAt = DateTime(2025);
     final refreshing = notifier.refresh();
     await refreshStarted.future;
     final loadingMore = notifier.loadMore();
-    check(repository.reads).equals(2);
+    check(repository.reads).equals(1);
     gate.complete();
     await Future.wait([refreshing, loadingMore]);
 
@@ -277,7 +384,9 @@ void main() {
     final provider = threadProvider('conversation');
     await container.read(provider.future);
 
-    repository.messages = [_message('refreshed')];
+    repository
+      ..historyUpdatedAt = DateTime(2025)
+      ..messages = [_message('refreshed')];
     await container.read(provider.notifier).refresh();
     check(
       container.read(provider).requireValue.single.text,
@@ -322,93 +431,104 @@ void main() {
     },
   );
 
-  test('refresh reloads page one and preserves loaded pagination', () async {
-    final repository = _MessagesRepository()
-      ..pages.addAll({
-        1: [_message('newest', id: 'newest'), _message('one', id: 'one')],
-        2: [_message('two', id: 'two'), _message('three', id: 'three')],
-        3: [_message('three', id: 'three')],
-        4: [_message('four', id: 'four')],
+  test(
+    'unchanged history revision skips history requests and preserves pagination',
+    () async {
+      final repository = _MessagesRepository()
+        ..pages.addAll({
+          1: [_message('newest', id: 'newest'), _message('one', id: 'one')],
+          2: [_message('two', id: 'two'), _message('three', id: 'three')],
+          3: [_message('three', id: 'three')],
+          4: [_message('four', id: 'four')],
+        });
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      await container.read(provider.notifier).loadMore();
+
+      repository.pages
+        ..[1] = [_message('newest', id: 'newest'), _message('one', id: 'one')]
+        ..[2] = [_message('one', id: 'one'), _message('two', id: 'two')]
+        ..[3] = [_message('three', id: 'three')]
+        ..[4] = [_message('four', id: 'four')];
+      await container.read(provider.notifier).refresh();
+
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.id)
+            .toList(),
+      ).deepEquals(['newest', 'one', 'two', 'three']);
+      check(repository.reads).equals(2);
+      await container.read(provider.notifier).loadMore();
+      check(repository.requestedPages.last).equals(3);
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.id)
+            .toList(),
+      ).deepEquals(['newest', 'one', 'two', 'three']);
+    },
+  );
+
+  test(
+    'history revision reloads loaded pages to avoid shifted-page gaps',
+    () async {
+      List<MessageSchema> range(String prefix, int start) => [
+        for (var index = start; index < start + 50; index++)
+          _message('$prefix-$index', id: '$prefix-$index'),
+      ];
+      final repository = _MessagesRepository()
+        ..pages.addAll({1: range('old', 0), 2: range('old', 50)});
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      await container.read(provider.notifier).loadMore();
+
+      repository
+        ..totalCount = 1100
+        ..historyUpdatedAt = DateTime(2025);
+      repository.pages.addAll({
+        1: range('new', 0),
+        2: range('new', 50),
+        3: range('new', 100),
+        4: range('new', 150),
       });
-    final container = ProviderContainer(
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(AuthState.authenticated(user: _user())),
-        ),
-        messagesRepositoryProvider.overrideWithValue(repository),
-      ],
-    );
-    addTearDown(container.dispose);
-    final provider = threadProvider('conversation');
-    await container.read(provider.future);
-    await container.read(provider.notifier).loadMore();
+      await container.read(provider.notifier).refresh();
 
-    repository.pages
-      ..[1] = [_message('newest', id: 'newest'), _message('one', id: 'one')]
-      ..[2] = [_message('one', id: 'one'), _message('two', id: 'two')]
-      ..[3] = [_message('three', id: 'three')]
-      ..[4] = [_message('four', id: 'four')];
-    await container.read(provider.notifier).refresh();
-
-    check(
-      container
-          .read(provider)
-          .requireValue
-          .map((message) => message.id)
-          .toList(),
-    ).deepEquals(['newest', 'one', 'two', 'three']);
-    check(repository.reads).equals(3);
-    await container.read(provider.notifier).loadMore();
-    check(repository.requestedPages.last).equals(3);
-    check(
-      container
-          .read(provider)
-          .requireValue
-          .map((message) => message.id)
-          .toList(),
-    ).deepEquals(['newest', 'one', 'two', 'three']);
-  });
-
-  test('refresh does not walk pages to follow shifted history', () async {
-    List<MessageSchema> range(String prefix, int start) => [
-      for (var index = start; index < start + 50; index++)
-        _message('$prefix-$index', id: '$prefix-$index'),
-    ];
-    final repository = _MessagesRepository()
-      ..pages.addAll({1: range('old', 0), 2: range('old', 50)});
-    final container = ProviderContainer(
-      overrides: [
-        authControllerProvider.overrideWith(
-          () => FakeAuthController(AuthState.authenticated(user: _user())),
-        ),
-        messagesRepositoryProvider.overrideWithValue(repository),
-      ],
-    );
-    addTearDown(container.dispose);
-    final provider = threadProvider('conversation');
-    await container.read(provider.future);
-    await container.read(provider.notifier).loadMore();
-
-    repository.totalCount = 1100;
-    repository.pages.addAll({
-      1: range('new', 0),
-      2: range('new', 50),
-      3: range('old', 0),
-      4: range('old', 50),
-    });
-    await container.read(provider.notifier).refresh();
-
-    final messages = container.read(provider).requireValue;
-    check(messages).length.equals(150);
-    check(messages.first.id).equals('new-0');
-    check(messages.last.id).equals('old-99');
-    check(repository.requestedPages.sublist(2)).deepEquals([1]);
-  });
+      final messages = container.read(provider).requireValue;
+      check(messages).length.equals(100);
+      check(messages.first.id).equals('new-0');
+      check(messages.last.id).equals('new-99');
+      check(repository.requestedPages.sublist(2)).deepEquals([1, 2]);
+      await container.read(provider.notifier).loadMore();
+      check(repository.requestedPages.last).equals(3);
+      check(container.read(provider).requireValue.last.id).equals('new-149');
+    },
+  );
 
   test('edit completed during refresh wins over stale history', () async {
     final repository = _MessagesRepository();
     final refreshGate = Completer<void>();
-    repository.beforeRead = (_, read) async {
+    repository.beforeConversationRead = (read) async {
       if (read == 2) await refreshGate.future;
     };
     final container = ProviderContainer(
@@ -432,7 +552,9 @@ void main() {
 
     check(container.read(provider).requireValue.single.text).equals('edited');
 
-    repository.messages = [_message('new remote edit')];
+    repository
+      ..historyUpdatedAt = DateTime(2025)
+      ..messages = [_message('new remote edit')];
     await notifier.refresh();
     check(
       container.read(provider).requireValue.single.text,
@@ -444,7 +566,7 @@ void main() {
     () async {
       final repository = _MessagesRepository();
       final refreshGate = Completer<void>();
-      repository.beforeRead = (_, read) async {
+      repository.beforeConversationRead = (read) async {
         if (read == 2) await refreshGate.future;
       };
       final container = ProviderContainer(
@@ -472,7 +594,9 @@ void main() {
       check(deleted.text).isNull();
       check(deleted.deletedAt.value).equals(DateTime(2025));
 
-      repository.messages = [_message('later remote version')];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [_message('later remote version')];
       await notifier.refresh();
       check(
         container.read(provider).requireValue.single.text,
@@ -553,15 +677,17 @@ void main() {
 
       final sending = notifier.send('confirmed');
       final clientMessageId = repository.sent.single.clientMessageId!;
-      repository.messages = [
-        _message(
-          'confirmed',
-          id: 'server-message',
-          clientMessageId: clientMessageId,
-          isOwn: true,
-        ),
-        _message('original'),
-      ];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [
+          _message(
+            'confirmed',
+            id: 'server-message',
+            clientMessageId: clientMessageId,
+            isOwn: true,
+          ),
+          _message('original'),
+        ];
       await notifier.refresh();
 
       sendGate.complete();
@@ -593,15 +719,17 @@ void main() {
       final clientMessageId = repository.sent.single.clientMessageId!;
       check(notifier.pendingMessages).length.equals(1);
 
-      repository.messages = [
-        _message(
-          'persisted',
-          id: 'server-message',
-          clientMessageId: clientMessageId,
-          isOwn: true,
-        ),
-        _message('original'),
-      ];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [
+          _message(
+            'persisted',
+            id: 'server-message',
+            clientMessageId: clientMessageId,
+            isOwn: true,
+          ),
+          _message('original'),
+        ];
       await notifier.refresh();
 
       check(notifier.pendingMessages).isEmpty();
@@ -614,7 +742,7 @@ void main() {
   test('pending send added during refresh survives reconciliation', () async {
     final repository = _MessagesRepository()..sendError = StateError('offline');
     final refreshGate = Completer<void>();
-    repository.beforeRead = (_, read) async {
+    repository.beforeConversationRead = (read) async {
       if (read == 2) await refreshGate.future;
     };
     final container = ProviderContainer(
@@ -648,7 +776,7 @@ void main() {
     () async {
       final repository = _MessagesRepository();
       final refreshGate = Completer<void>();
-      repository.beforeRead = (_, read) async {
+      repository.beforeConversationRead = (read) async {
         if (read == 2) await refreshGate.future;
       };
       final container = ProviderContainer(
@@ -670,7 +798,7 @@ void main() {
       refreshGate.complete();
       await oldRefresh;
 
-      check(repository.reads).equals(4);
+      check(repository.reads).equals(2);
     },
   );
 
@@ -735,7 +863,9 @@ void main() {
         isOwn: true,
         senderId: 'me',
       ).copyWith(deletedAt: Omittable(DateTime(2025)));
-      repository.messages = [canonical, _message('original')];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [canonical, _message('original')];
       await notifier.refresh();
       repository.sendResult!.complete(
         _message(
@@ -786,6 +916,7 @@ void main() {
       final provider = threadProvider('conversation');
       await container.read(provider.future);
 
+      repository.historyUpdatedAt = DateTime(2025);
       await container.read(provider.notifier).refresh();
 
       check(container.read(provider).requireValue).length.equals(2);
@@ -812,15 +943,17 @@ void main() {
 
       await check(notifier.send('outgoing')).throws<StateError>();
       final clientMessageId = repository.sent.single.clientMessageId!;
-      repository.messages = [
-        _message(
-          'peer collision',
-          id: 'peer-message',
-          clientMessageId: clientMessageId,
-          senderId: 'peer',
-        ),
-        _message('original'),
-      ];
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [
+          _message(
+            'peer collision',
+            id: 'peer-message',
+            clientMessageId: clientMessageId,
+            senderId: 'peer',
+          ),
+          _message('original'),
+        ];
       await notifier.refresh();
 
       check(notifier.pendingMessages).length.equals(1);
@@ -854,6 +987,7 @@ void main() {
       final provider = threadProvider('conversation');
       await container.read(provider.future);
       await container.read(provider.notifier).loadMore();
+      repository.historyUpdatedAt = DateTime(2025);
       repository.pages
         ..[1] = [
           _message('newest', id: 'newest'),
@@ -869,7 +1003,7 @@ void main() {
             .requireValue
             .map((message) => message.id)
             .toList(),
-      ).deepEquals(['newest', 'middle', 'deleted']);
+      ).deepEquals(['newest', 'middle']);
     },
   );
 
@@ -979,7 +1113,12 @@ void main() {
       final oldResponse = Completer<MessagePageSchema>();
       repository.onRead = (_, _) => oldResponse.future;
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -1007,7 +1146,12 @@ void main() {
         ..onRead = (_, _) async =>
             throw AppDataException('missing', code: 'HTTP_ERROR_404');
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
@@ -1032,12 +1176,17 @@ void main() {
         ..onRead = (_, _) async =>
             MessagePageSchema(count: 1, items: [_message('initial')]);
       final container = ProviderContainer(
-        overrides: [messagesRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
       final provider = threadProvider('conversation');
       await container.read(provider.future);
-      repository.onRead = (_, _) async =>
+      repository.onConversation = (_) async =>
           throw AppDataException('missing', code: 'HTTP_ERROR_404');
 
       await check(

@@ -19,7 +19,7 @@ import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 import '../../livekit_mocks.dart';
-import '../../media/test_participants.dart';
+
 import '../../media/test_room_transport.dart';
 import '../../transport/fake_session_transport.dart';
 import '../core/session_controller_mock.dart';
@@ -29,8 +29,7 @@ void main() {
     test('publishes the stable topic names used by session peers', () {
       final topicNames = <SessionCommunicationTopics, String>{
         SessionCommunicationTopics.emoji: 'lk-emoji-topic',
-        SessionCommunicationTopics.chat: 'lk-chat-topic',
-        SessionCommunicationTopics.chatUnsend: 'lk-chat-unsend-v1',
+        SessionCommunicationTopics.chat: 'totem-everyone-message',
         SessionCommunicationTopics.participantRemoved:
             'lk-participant-removed-topic',
       };
@@ -80,33 +79,37 @@ void main() {
       check(mockSession.receivedReactions).length.equals(1);
     });
 
-    group('Data Reception - Chat Events', () {
-      test('handleDataReceived adds chat message for chat topic', () async {
-        final mockSession = FakeSessionController();
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
+    group('Data Reception - Everyone Events', () {
+      test(
+        'rejects received packets without verifiable server origin',
+        () async {
+          final mockSession = FakeSessionController();
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+          final controller = container.read(
+            sessionMessagingControllerProvider(mockSession).notifier,
+          );
 
-        final timestamp = DateTime.now().millisecondsSinceEpoch;
-        final messageData = {
-          'message': 'Hello',
-          'timestamp': timestamp,
-          'id': 'msg-1',
-        };
+          controller.handleDataReceived(
+            packetFromSdk(
+              DataReceivedEvent(
+                data: utf8.encode(
+                  jsonEncode({
+                    'action': 'send',
+                    'message_id': 'spoofed',
+                    'message': 'Unverified',
+                  }),
+                ),
+                participant: MockRemoteParticipant('keeper-1', 'Keeper'),
+                participantIdentity: 'keeper-1',
+                topic: SessionCommunicationTopics.chat.topic,
+              ),
+            ),
+          );
 
-        final chatEvent = DataReceivedEvent(
-          data: utf8.encode(jsonEncode(messageData)),
-          participant: MockRemoteParticipant('keeper-1', 'Keeper'),
-          topic: SessionCommunicationTopics.chat.topic,
-        );
-
-        controller.handleDataReceived(packetFromSdk(chatEvent));
-
-        check(mockSession.addedChatMessages).isNotEmpty();
-        check(mockSession.addedChatMessages.first.message).equals('Hello');
-      });
+          check(mockSession.addedChatMessages).isEmpty();
+        },
+      );
     });
 
     group('Data Reception - Participant Removed Events', () {
@@ -409,19 +412,10 @@ void main() {
     });
 
     group('Send Message', () {
-      test('adds a message after reliable publication succeeds', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: null,
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
+      test('adds a message after the server send succeeds', () async {
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
+          ..mockRoom = FakeRoom(MockLocalParticipant('keeper-1'));
 
         final container = ProviderContainer();
         addTearDown(container.dispose);
@@ -436,37 +430,11 @@ void main() {
         check(
           mockSession.addedChatMessages.first.message,
         ).equals('Hello everyone!');
-        check(mockSession.addedChatMessages.first.recipientIdentity).isNull();
       });
 
       test('does not add a message when the room is unavailable', () async {
         final mockSession = FakeSessionController()
           ..isCurrentUserKeeperValue = true;
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        final accepted = await controller.sendMessage('Hello everyone!');
-
-        check(accepted).isFalse();
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-
-      test('does not add a message when publication fails', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: null,
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenThrow(StateError('publication failed'));
-        final mockSession = FakeSessionController()
-          ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         final controller = container.read(
@@ -496,356 +464,6 @@ void main() {
           check(mockSession.addedChatMessages).isEmpty();
         },
       );
-
-      test('keeper can send a private message', () async {
-        final keeper = MockLocalParticipant('keeper-1');
-        when(
-          () => keeper.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: const ['lucas'],
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
-        final mockSession = FakeSessionController()
-          ..isCurrentUserKeeperValue = true
-          ..mockRoom = FakeRoom(keeper);
-
-        mockSession.mockTransport = FakeSessionTransport()
-          ..localIdentity = 'keeper-1'
-          ..connectionState = SessionTransportConnectionState.connected
-          ..participants = [
-            testParticipant('keeper-1', isLocal: true),
-            testParticipant('lucas'),
-          ];
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        await controller.sendMessage('Hi Lucas', recipientIdentity: 'lucas');
-
-        check(mockSession.addedChatMessages).length.equals(1);
-        check(
-          mockSession.addedChatMessages.first.recipientIdentity,
-        ).equals('lucas');
-        check(
-          mockSession.addedChatMessages.first.toMap()['recipientIdentity'],
-        ).equals('lucas');
-      });
-
-      test('participant can send a private message to the keeper', () async {
-        final participant = MockLocalParticipant('user-1');
-        when(
-          () => participant.publishData(
-            any(),
-            reliable: true,
-            destinationIdentities: const ['keeper-1'],
-            topic: SessionCommunicationTopics.chat.topic,
-          ),
-        ).thenAnswer((_) async {});
-        final mockSession = FakeSessionController()
-          ..isCurrentUserKeeperValue = false
-          ..mockRoom = FakeRoom(participant);
-
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        await controller.sendMessage(
-          'I need help',
-          recipientIdentity: 'keeper-1',
-        );
-
-        check(mockSession.addedChatMessages).length.equals(1);
-        check(
-          mockSession.addedChatMessages.first.recipientIdentity,
-        ).equals('keeper-1');
-      });
-
-      test('participant cannot DM another participant', () async {
-        final mockSession = FakeSessionController();
-        mockSession.isCurrentUserKeeperValue = false;
-
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        final accepted = await controller.sendMessage(
-          'Nope',
-          recipientIdentity: 'lucas',
-        );
-
-        // The composer relies on this to keep the user's text.
-        check(accepted).isFalse();
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-
-      DataReceivedEvent privateChatEvent({
-        required String senderIdentity,
-        required String recipientIdentity,
-        String id = 'dm-1',
-      }) {
-        return DataReceivedEvent(
-          data: utf8.encode(
-            jsonEncode({
-              'message': 'Private',
-              'timestamp': 1,
-              'id': id,
-              'recipientIdentity': recipientIdentity,
-            }),
-          ),
-          participant: MockRemoteParticipant(senderIdentity, senderIdentity),
-          topic: SessionCommunicationTopics.chat.topic,
-        );
-      }
-
-      test('ignores a participant-to-participant DM', () async {
-        // LiveKit lets a patched client publish straight to another
-        // participant; the receive side has to drop it.
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        controller.handleDataReceived(
-          packetFromSdk(
-            privateChatEvent(
-              senderIdentity: 'lucas',
-              recipientIdentity: 'user-2',
-            ),
-          ),
-        );
-
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-
-      test('accepts a DM from the keeper', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        controller.handleDataReceived(
-          packetFromSdk(
-            privateChatEvent(
-              senderIdentity: 'keeper-1',
-              recipientIdentity: 'user-2',
-            ),
-          ),
-        );
-
-        check(mockSession.addedChatMessages).length.equals(1);
-        check(
-          mockSession.addedChatMessages.first.recipientIdentity,
-        ).equals('user-2');
-      });
-
-      test('ignores a keeper DM delivered to another participant', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('bob'));
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        controller.handleDataReceived(
-          packetFromSdk(
-            privateChatEvent(
-              senderIdentity: 'keeper-1',
-              recipientIdentity: 'alice',
-            ),
-          ),
-        );
-
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-
-      test('keeper accepts a DM addressed to them', () async {
-        final mockSession = FakeSessionController()
-          ..mockRoom = FakeRoom(MockLocalParticipant('keeper-1'));
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        controller.handleDataReceived(
-          packetFromSdk(
-            privateChatEvent(
-              senderIdentity: 'lucas',
-              recipientIdentity: 'keeper-1',
-            ),
-          ),
-        );
-
-        check(mockSession.addedChatMessages).length.equals(1);
-      });
-
-      test(
-        'ignores a DM to the keeper that was fanned out to others',
-        () async {
-          // Same payload as above, but delivered to a non-keeper client.
-          final mockSession = FakeSessionController()
-            ..mockRoom = FakeRoom(MockLocalParticipant('user-2'));
-          final container = ProviderContainer();
-          final controller = container.read(
-            sessionMessagingControllerProvider(mockSession).notifier,
-          );
-
-          controller.handleDataReceived(
-            packetFromSdk(
-              privateChatEvent(
-                senderIdentity: 'lucas',
-                recipientIdentity: 'keeper-1',
-              ),
-            ),
-          );
-
-          check(mockSession.addedChatMessages).isEmpty();
-        },
-      );
-
-      test('ignores Everyone messages without a sender', () async {
-        final mockSession = FakeSessionController();
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        final chatEvent = DataReceivedEvent(
-          data: utf8.encode(
-            jsonEncode({
-              'message': 'Unattributed',
-              'timestamp': 1,
-              'id': 'bad-0',
-            }),
-          ),
-          participant: null,
-          topic: SessionCommunicationTopics.chat.topic,
-        );
-
-        controller.handleDataReceived(packetFromSdk(chatEvent));
-
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-
-      test('ignores Everyone messages from a non-keeper sender', () async {
-        final mockSession = FakeSessionController();
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        final controller = container.read(
-          sessionMessagingControllerProvider(mockSession).notifier,
-        );
-
-        final chatEvent = DataReceivedEvent(
-          data: utf8.encode(
-            jsonEncode({'message': 'Hijack', 'timestamp': 1, 'id': 'bad-1'}),
-          ),
-          participant: MockRemoteParticipant('lucas', 'Lucas'),
-          topic: SessionCommunicationTopics.chat.topic,
-        );
-
-        controller.handleDataReceived(packetFromSdk(chatEvent));
-
-        check(mockSession.addedChatMessages).isEmpty();
-      });
-    });
-
-    group('Thread filtering', () {
-      test('belongsToThread keeps Everyone and private messages apart', () {
-        const everyone = SessionChatMessage(
-          id: 'g1',
-          sender: true,
-          message: 'hi all',
-          timestamp: 1,
-        );
-        final private = SessionChatMessage(
-          id: 'd1',
-          sender: true,
-          message: 'hi lucas',
-          timestamp: 2,
-          recipientIdentity: 'lucas',
-          participant: testParticipant('keeper-1', isLocal: true),
-        );
-
-        check(
-          everyone.belongsToThread(
-            localIdentity: 'keeper-1',
-            threadTarget: null,
-          ),
-        ).isTrue();
-        check(
-          private.belongsToThread(
-            localIdentity: 'keeper-1',
-            threadTarget: null,
-          ),
-        ).isFalse();
-        check(
-          private.belongsToThread(
-            localIdentity: 'keeper-1',
-            threadTarget: 'lucas',
-          ),
-        ).isTrue();
-        check(
-          everyone.belongsToThread(
-            localIdentity: 'keeper-1',
-            threadTarget: 'lucas',
-          ),
-        ).isFalse();
-      });
-
-      test('threadTargetFor opens the other party, not Everyone', () {
-        const everyone = SessionChatMessage(
-          id: 'g1',
-          sender: false,
-          message: 'hi all',
-          timestamp: 1,
-        );
-        final incoming = SessionChatMessage(
-          id: 'd1',
-          sender: false,
-          message: 'need help',
-          timestamp: 2,
-          recipientIdentity: 'keeper-1',
-          participant: testParticipant('lucas', name: 'Lucas'),
-        );
-        final echo = SessionChatMessage(
-          id: 'd2',
-          sender: false,
-          message: 'hang tight',
-          timestamp: 3,
-          recipientIdentity: 'lucas',
-          participant: testParticipant('keeper-1', name: 'Heather'),
-        );
-        final sent = SessionChatMessage(
-          id: 'd3',
-          sender: true,
-          message: 'hang tight',
-          timestamp: 4,
-          recipientIdentity: 'lucas',
-          participant: testParticipant('keeper-1', isLocal: true),
-        );
-
-        check(everyone.threadTargetFor('keeper-1')).isNull();
-        check(incoming.threadTargetFor('keeper-1')).equals('lucas');
-        check(incoming.threadTargetFor('lucas')).equals('keeper-1');
-        check(echo.threadTargetFor('keeper-1')).equals('lucas');
-        check(sent.threadTargetFor('keeper-1')).equals('lucas');
-      });
     });
   });
 }

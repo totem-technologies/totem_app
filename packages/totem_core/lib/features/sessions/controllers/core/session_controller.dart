@@ -10,6 +10,8 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/api_service.dart';
+import 'package:totem_core/core/services/repository_utils.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
@@ -250,7 +252,6 @@ class SessionController extends _$SessionController {
   SessionRoomState build(SessionOptions options) {
     _transportFactory = ref.read(sessionTransportFactoryProvider(options));
     _chat = SessionChatService(
-      sessionSlug: options.sessionSlug,
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
@@ -258,6 +259,17 @@ class SessionController extends _$SessionController {
           ref.mounted &&
           !runtime.isLeaving &&
           state.roomState.status != RoomStatus.ended,
+      sendEveryoneMessage: (request) => RepositoryUtils.handleApiCall<void>(
+        apiCall: () => ref
+            .read(apiServiceProvider)
+            .messages
+            .messagesEveryone(sessionSlug: options.sessionSlug, body: request),
+        operationName: switch (request.action) {
+          EveryoneMessageRequestAction.send => 'send Everyone message',
+          EveryoneMessageRequestAction.unsend => 'unsend Everyone message',
+          _ => 'send Everyone message',
+        },
+      ),
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),

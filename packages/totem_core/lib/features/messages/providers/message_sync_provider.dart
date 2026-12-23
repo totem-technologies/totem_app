@@ -13,6 +13,7 @@ part 'message_sync_provider.g.dart';
 class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   static const _interval = Duration(seconds: 60);
   static const _maxRetryDelayExponent = 5;
+  static const _maxRetries = 5;
 
   Timer? _timer;
   int _retryAttempt = 0;
@@ -82,8 +83,9 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     refresh();
   }
 
-  Future<void> refresh() {
+  Future<void> refresh({bool resetRetryBudget = true}) {
     if (!ref.mounted) return Future<void>.value();
+    if (resetRetryBudget) _resetRetryBackoff();
     _refreshRequested = true;
     _cancelTimer();
     final pending = _outstanding;
@@ -106,9 +108,6 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   }
 
   Future<void> refreshFromNotification() {
-    if (_sessionActive) {
-      return Future<void>.value();
-    }
     _notificationRequested = true;
     return refresh();
   }
@@ -166,7 +165,8 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     if (!ref.mounted ||
         !_foreground! ||
         _accountSlug == null ||
-        _timer != null) {
+        _timer != null ||
+        _retryAttempt >= _maxRetries) {
       return;
     }
     final delay = Duration(
@@ -174,7 +174,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     );
     _timer = Timer(delay, () {
       _timer = null;
-      unawaited(refresh());
+      unawaited(refresh(resetRetryBudget: false));
     });
   }
 
@@ -189,18 +189,13 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       ref.read(authControllerProvider).user?.slug.value == account;
 
   void _scheduleIfAllowed() {
-    if (_sessionActive) return;
-    _schedule();
-  }
-
-  void _schedule() {
-    if (_timer != null ||
+    if (_sessionActive ||
+        _timer != null ||
         !ref.mounted ||
         !_foreground! ||
         _accountSlug == null) {
       return;
     }
-    if (_sessionActive) return;
     _timer = Timer(_interval, () {
       _timer = null;
       unawaited(refresh());

@@ -44,6 +44,7 @@ ConversationSummarySchema _conversation(String id) {
     ),
     lastMessage: null,
     latestActivityAt: messages.first.sentAt,
+    historyUpdatedAt: messages.first.sentAt,
     isUnread: unread > 0,
     canSend: true,
   );
@@ -187,6 +188,16 @@ class CatalogMessagesRepository implements MessagesRepository {
         ? catalogConversations[conversationId]?.$2 ?? const []
         : const [],
   );
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async {
+    if (empty || !catalogConversations.containsKey(conversationId)) {
+      throw StateError('Conversation not found: $conversationId');
+    }
+    return _conversation(conversationId);
+  }
 
   @override
   Future<ConversationSummarySchema> openConversation(String recipientSlug) =>

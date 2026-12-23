@@ -317,6 +317,7 @@ void main() {
             ),
             lastMessage: null,
             latestActivityAt: DateTime(2024),
+            historyUpdatedAt: DateTime(2024),
             isUnread: false,
             canSend: true,
           ),

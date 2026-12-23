@@ -122,6 +122,7 @@ class _FakeMessagesRepository implements MessagesRepository {
         ),
         lastMessage: null,
         latestActivityAt: DateTime(2024),
+        historyUpdatedAt: DateTime(2024),
         isUnread: false,
         canSend: true,
       );
@@ -452,6 +453,7 @@ void main() {
             peer: repository.peer,
             lastMessage: null,
             latestActivityAt: DateTime(2024),
+            historyUpdatedAt: DateTime(2024),
             isUnread: false,
             canSend: true,
           ),

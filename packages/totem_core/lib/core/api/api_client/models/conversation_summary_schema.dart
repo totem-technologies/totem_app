@@ -11,6 +11,7 @@ final class ConversationSummarySchema {
     required this.peer,
     required this.lastMessage,
     required this.latestActivityAt,
+    required this.historyUpdatedAt,
     required this.isUnread,
     required this.canSend,
   });
@@ -25,6 +26,7 @@ final class ConversationSummarySchema {
       latestActivityAt: json['latest_activity_at'] != null
           ? DateTime.parse(json['latest_activity_at'] as String)
           : null,
+      historyUpdatedAt: DateTime.parse(json['history_updated_at'] as String),
       isUnread: json['is_unread'] as bool,
       canSend: json['can_send'] as bool,
     );
@@ -38,6 +40,8 @@ final class ConversationSummarySchema {
 
   final DateTime? latestActivityAt;
 
+  final DateTime historyUpdatedAt;
+
   final bool isUnread;
 
   final bool canSend;
@@ -48,6 +52,7 @@ final class ConversationSummarySchema {
       'peer': peer.toJson(),
       'last_message': lastMessage?.toJson(),
       'latest_activity_at': latestActivityAt?.toIso8601String(),
+      'history_updated_at': historyUpdatedAt.toIso8601String(),
       'is_unread': isUnread,
       'can_send': canSend,
     };
@@ -61,6 +66,8 @@ final class ConversationSummarySchema {
         json.containsKey('latest_activity_at') &&
         (json['latest_activity_at'] == null ||
             json['latest_activity_at'] is String) &&
+        json.containsKey('history_updated_at') &&
+        json['history_updated_at'] is String &&
         json.containsKey('is_unread') &&
         json['is_unread'] is bool &&
         json.containsKey('can_send') &&
@@ -72,6 +79,7 @@ final class ConversationSummarySchema {
     PeerSchema? peer,
     MessageSchema? Function()? lastMessage,
     DateTime? Function()? latestActivityAt,
+    DateTime? historyUpdatedAt,
     bool? isUnread,
     bool? canSend,
   }) {
@@ -82,6 +90,7 @@ final class ConversationSummarySchema {
       latestActivityAt: latestActivityAt != null
           ? latestActivityAt()
           : this.latestActivityAt,
+      historyUpdatedAt: historyUpdatedAt ?? this.historyUpdatedAt,
       isUnread: isUnread ?? this.isUnread,
       canSend: canSend ?? this.canSend,
     );
@@ -95,6 +104,7 @@ final class ConversationSummarySchema {
             peer == other.peer &&
             lastMessage == other.lastMessage &&
             latestActivityAt == other.latestActivityAt &&
+            historyUpdatedAt == other.historyUpdatedAt &&
             isUnread == other.isUnread &&
             canSend == other.canSend;
   }
@@ -106,6 +116,7 @@ final class ConversationSummarySchema {
       peer,
       lastMessage,
       latestActivityAt,
+      historyUpdatedAt,
       isUnread,
       canSend,
     );
@@ -113,6 +124,6 @@ final class ConversationSummarySchema {
 
   @override
   String toString() {
-    return 'ConversationSummarySchema(id: $id, peer: $peer, lastMessage: $lastMessage, latestActivityAt: $latestActivityAt, isUnread: $isUnread, canSend: $canSend)';
+    return 'ConversationSummarySchema(id: $id, peer: $peer, lastMessage: $lastMessage, latestActivityAt: $latestActivityAt, historyUpdatedAt: $historyUpdatedAt, isUnread: $isUnread, canSend: $canSend)';
   }
 }
