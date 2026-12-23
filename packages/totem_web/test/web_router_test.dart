@@ -3,27 +3,27 @@ library;
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
+import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
-import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
+import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/shared/router.dart';
-import 'package:totem_web/core/navigation/web_router.dart';
 import 'package:totem_web/core/navigation/browser_environment.dart';
+import 'package:totem_web/core/navigation/web_router.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -79,6 +79,8 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
 
 class _FakeMessagesRepository extends MessagesRepository {
   final openedRecipients = <String>[];
+  final inboxRequests = <int>[];
+  final readAcknowledgements = <String>[];
   bool failOpen = false;
   Completer<void>? openGate;
 
@@ -96,6 +98,24 @@ class _FakeMessagesRepository extends MessagesRepository {
     isUnread: false,
     canSend: true,
   );
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    inboxRequests.add(page);
+    return ConversationPageSchema(
+      count: 1,
+      items: [_conversation.copyWith(isUnread: true)],
+      totalUnreadCount: 1,
+    );
+  }
+
+  @override
+  Future<void> markAsRead(String conversationId) async {
+    readAcknowledgements.add(conversationId);
+  }
 
   @override
   Future<ConversationSummarySchema> openConversation(
@@ -180,6 +200,7 @@ final _fakeUser = UserSchema(
   isMessagingKeeper: false,
   email: 'test@totem.org',
   dateCreated: DateTime(2024),
+  slug: const Omittable('test-user'),
 );
 
 SessionDetailSchema _sessionDetail() => SessionDetailSchema(
@@ -407,6 +428,7 @@ void main() {
       (tester) async {
         const slug = 'test-session';
         final messages = _FakeMessagesRepository();
+
         late _FakeAuthController authController;
         final router = await _pumpTestRouter(
           tester,
@@ -446,6 +468,13 @@ void main() {
 
         check(messages.openedRecipients).deepEquals(['keeper']);
         check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        check(messages.inboxRequests.isNotEmpty).isTrue();
+        check(
+          messages.readAcknowledgements,
+        ).deepEquals(['keeper-conversation']);
         check(
           tester
               .widget<PrivateThreadContent>(find.byType(PrivateThreadContent))
@@ -453,6 +482,14 @@ void main() {
         ).equals(slug);
         check(find.text('Close').evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
+
+        await ProviderScope.containerOf(
+          tester.element(find.byType(PreJoinScreen)),
+        ).read(messageSyncProvider.notifier).refresh();
+        await tester.pump();
+        check(
+          messages.readAcknowledgements,
+        ).deepEquals(['keeper-conversation', 'keeper-conversation']);
 
         unawaited(
           showDialog<void>(
@@ -469,13 +506,28 @@ void main() {
           ),
         );
         await tester.pump();
-        authController.update(AuthState.unauthenticated());
-        await tester.pumpAndSettle();
-
-        check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
+        check(
+          messages.readAcknowledgements,
+        ).deepEquals(['keeper-conversation', 'keeper-conversation']);
         check(find.text('Unrelated dialog').evaluate()).length.equals(1);
         check(router.state.uri.path).equals('/$slug');
         await tester.tap(find.text('Dismiss unrelated'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
+
+        final acknowledgementsAfterDismissal =
+            messages.readAcknowledgements.length;
+        await ProviderScope.containerOf(
+          tester.element(find.byType(PreJoinScreen)),
+        ).read(messageSyncProvider.notifier).refresh();
+        await tester.pump();
+        check(
+          messages.readAcknowledgements.length,
+        ).equals(acknowledgementsAfterDismissal);
+
+        authController.update(AuthState.unauthenticated());
         await tester.pumpAndSettle();
         check(find.text('Message Keeper').evaluate()).isEmpty();
 

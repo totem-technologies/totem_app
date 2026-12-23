@@ -11,6 +11,7 @@ import 'package:totem_core/auth/models/auth_state.dart';
 
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
@@ -314,7 +315,7 @@ class _VersionScreenState extends State<_VersionScreen> {
   }
 }
 
-class _KeeperConversationDialog extends StatelessWidget {
+class _KeeperConversationDialog extends ConsumerStatefulWidget {
   const _KeeperConversationDialog({
     required this.conversationId,
     required this.canSend,
@@ -324,6 +325,50 @@ class _KeeperConversationDialog extends StatelessWidget {
   final String conversationId;
   final bool canSend;
   final String sessionSlug;
+
+  @override
+  ConsumerState<_KeeperConversationDialog> createState() =>
+      _KeeperConversationDialogState();
+}
+
+class _KeeperConversationDialogState
+    extends ConsumerState<_KeeperConversationDialog> {
+  MessageSync? _messageSync;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reportVisibility();
+  }
+
+  @override
+  void didUpdateWidget(covariant _KeeperConversationDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      _messageSync?.clearVisibleConversation(oldWidget.conversationId);
+      _reportVisibility();
+    }
+  }
+
+  void _reportVisibility() {
+    final conversationId = widget.conversationId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.conversationId != conversationId) return;
+      final messageSync = ref.read(messageSyncProvider.notifier);
+      _messageSync = messageSync;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        messageSync.setVisibleConversation(conversationId);
+      } else {
+        messageSync.clearVisibleConversation(conversationId);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _messageSync?.clearVisibleConversation(widget.conversationId);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -355,9 +400,9 @@ class _KeeperConversationDialog extends StatelessWidget {
                 const Divider(height: 1),
                 Expanded(
                   child: PrivateThreadContent(
-                    conversationId: conversationId,
-                    canSend: canSend,
-                    sessionSlug: sessionSlug,
+                    conversationId: widget.conversationId,
+                    canSend: widget.canSend,
+                    sessionSlug: widget.sessionSlug,
                     padding: const EdgeInsetsDirectional.all(16),
                   ),
                 ),
