@@ -429,6 +429,90 @@ void main() {
     check(container.read(provider).requireValue.last.id).equals('message');
   });
 
+  test(
+    'refresh updates conversation authorization without a history revision',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+
+      repository.canSend = false;
+      await container.read(provider.notifier).refresh();
+
+      check(container.read(provider.notifier).canSend).equals(false);
+      check(repository.reads).equals(1);
+    },
+  );
+
+  test(
+    'refresh bounds retries when history changes during reconciliation',
+    () async {
+      final repository = _MessagesRepository();
+      repository.beforeConversationRead = (read) async {
+        if (read > 1) repository.historyUpdatedAt = DateTime(2024, 1, read);
+      };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+
+      repository.historyUpdatedAt = DateTime(2025);
+      await check(
+        container.read(provider.notifier).refresh(),
+      ).throws<StateError>();
+
+      check(repository.conversationReads).equals(7);
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('original');
+    },
+  );
+
+  test(
+    'loadMore requested during refresh completes after a revision retry',
+    () async {
+      final repository = _MessagesRepository();
+      repository.beforeConversationRead = (read) async {
+        if (read == 3) repository.historyUpdatedAt = DateTime(2026);
+      };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      repository.historyUpdatedAt = DateTime(2025);
+      final notifier = container.read(provider.notifier);
+
+      final refreshing = notifier.refresh();
+      final loadingMore = notifier.loadMore();
+      await Future.wait([refreshing, loadingMore]);
+
+      check(repository.requestedPages.last).equals(2);
+    },
+  );
+
   test('refresh and edit replace messages with the same id', () async {
     final repository = _MessagesRepository();
     final container = ProviderContainer(
@@ -853,10 +937,58 @@ void main() {
       check(container.read(provider.notifier).isRevoked).isFalse();
       check(container.read(provider.notifier).canSend).equals(false);
       check(
+        container.read(provider.notifier).historyUpdatedAt,
+      ).equals(DateTime(2025));
+      check(
         container.read(provider).requireValue.single.text,
       ).equals('current history');
       check(repository.requestedPages).deepEquals([1, 1, 2]);
       check(repository.inboxReads).equals(1);
+    },
+  );
+
+  test(
+    'failed 404 revalidation revokes without refreshing unread inbox',
+    () async {
+      final repository = _MessagesRepository();
+      Future<MessageSchema> onEdit(String _) => Future<MessageSchema>.error(
+        AppDataException('message missing', code: 'HTTP_ERROR_404'),
+      );
+      repository.onEdit = onEdit;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final inboxSubscription = container.listen(
+        inboxUnreadProvider('me'),
+        (_, _) {},
+        fireImmediately: true,
+      );
+      addTearDown(inboxSubscription.close);
+      final provider = threadProvider('conversation');
+      final threadSubscription = container.listen(
+        provider,
+        (_, _) {},
+        fireImmediately: true,
+      );
+      addTearDown(threadSubscription.close);
+      await container.read(provider.future);
+      repository.conversationError = AppDataException(
+        'conversation missing',
+        code: 'HTTP_ERROR_404',
+      );
+
+      await check(
+        container.read(provider.notifier).edit('missing', 'edited'),
+      ).throws<AppDataException>();
+
+      check(container.read(provider.notifier).isRevoked).isTrue();
+      check(repository.inboxReads).equals(0);
     },
   );
 
@@ -1264,7 +1396,7 @@ void main() {
   );
 
   test(
-    'API authentication statuses revoke instead of becoming permanent sends',
+    'send authentication failures revoke while permission failures revalidate',
     () async {
       for (final statusCode in [401, 403]) {
         final repository = _MessagesRepository()
@@ -1287,8 +1419,10 @@ void main() {
           await check(
             notifier.send('reply'),
           ).throws<ApiError<dynamic, dynamic>>();
-          check(notifier.isRevoked).isTrue();
-          check(notifier.pendingMessages).isEmpty();
+          check(notifier.isRevoked).equals(statusCode == 401);
+          check(
+            notifier.pendingMessages,
+          ).length.equals(statusCode == 401 ? 0 : 1);
         } finally {
           container.dispose();
         }
@@ -1322,6 +1456,7 @@ void main() {
           error: AppDataException('rate limited', code: 'HTTP_ERROR_429'),
           permanent: false,
         ),
+        (error: AppNetworkException.serverError(400), permanent: true),
         (error: AppNetworkException.serverError(503), permanent: false),
       ];
 

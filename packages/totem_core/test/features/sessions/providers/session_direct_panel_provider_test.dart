@@ -87,6 +87,24 @@ void main() {
     check(selectedIds).deepEquals(['conversation-1', null]);
   });
 
+  test('a completed request after disposal does not access the ref', () async {
+    final repository = _MessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_MutableAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    final notifier = container.read(sessionDirectPanelProvider.notifier);
+    final opening = notifier.openConversation('peer-a');
+
+    container.dispose();
+    repository.requests['peer-a']!.complete(_conversation('conversation-a'));
+
+    final conversation = await opening;
+    check(conversation.id).equals('conversation-a');
+  });
+
   test(
     'an old account conversation request cannot replace the new account',
     () async {

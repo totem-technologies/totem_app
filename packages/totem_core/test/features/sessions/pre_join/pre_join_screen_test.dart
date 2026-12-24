@@ -16,7 +16,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
-import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
@@ -33,13 +33,14 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
+import 'package:totem_core/features/sessions/screens/session_chat_panel.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
-import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
+
 import 'package:totem_core/features/sessions/widgets/session_waiting_view.dart';
 import 'package:totem_core/shared/router.dart';
 
@@ -112,6 +113,13 @@ class _KeeperMessagesRepository extends Fake implements MessagesRepository {
     openedRecipients.add(recipientSlug);
     return conversation;
   }
+
+  @override
+  Future<PagedRecipientSchema> getRecipients({
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) async => const PagedRecipientSchema(items: [], count: 0);
 
   @override
   Future<ConversationSummarySchema> getConversation(
@@ -508,29 +516,25 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('Keeper contact opens the existing session chat pane', (
-    tester,
-  ) async {
-    _FailingSessionController.cause = StateError('join failed');
-    addTearDown(() => _FailingSessionController.cause = null);
-    final messages = _KeeperMessagesRepository();
-    await pumpScreen(
-      tester,
-      failingJoin: true,
-      messagesRepository: messages,
-      getSession: () async => _event().copyWith(canMessageKeeper: () => true),
+  for (final isKeeper in [false, true]) {
+    testWidgets(
+      '${isKeeper ? 'Keeper' : 'participant'} opens the shared Direct inbox before joining',
+      (tester) async {
+        await pumpScreen(
+          tester,
+          earlyParticipant: !isKeeper,
+          messagesRepository: _KeeperMessagesRepository(),
+        );
+
+        await tester.tap(find.bySemanticsLabel('Direct messages'));
+        await tester.pump();
+        await tester.pump();
+
+        check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
+        check(find.text('Direct messages').evaluate()).length.equals(1);
+      },
     );
-
-    await tester.tap(find.bySemanticsLabel('Message Keeper'));
-    await tester.pump();
-    await tester.pump();
-
-    check(messages.openedRecipients).deepEquals(['keeper']);
-    check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
-    check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
-    check(find.text('Direct messages').evaluate()).length.equals(1);
-    check(find.text('Everyone').evaluate()).isEmpty();
-  });
+  }
 
   testWidgets('closes the Keeper panel when the account changes', (
     tester,
@@ -543,28 +547,23 @@ void main() {
       getSession: () async => _event().copyWith(canMessageKeeper: () => true),
     );
 
-    await tester.tap(find.bySemanticsLabel('Message Keeper'));
+    await tester.tap(find.bySemanticsLabel('Direct messages'));
     await tester.pump();
     await tester.pump();
-    check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
+    check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
 
     authController.update(AuthState.unauthenticated());
     await tester.pumpAndSettle();
 
-    check(find.byType(SessionPanelScaffold).evaluate()).isEmpty();
-    check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
+    check(find.byType(SessionChatPanel).evaluate()).isEmpty();
   });
 
-  testWidgets('shows Keeper contact while waiting when allowed by the server', (
+  testWidgets('Direct inbox remains available while waiting for admission', (
     tester,
   ) async {
-    await pumpScreen(
-      tester,
-      waitingForAdmission: true,
-      getSession: () async => _event().copyWith(canMessageKeeper: () => true),
-    );
+    await pumpScreen(tester, waitingForAdmission: true);
 
-    check(find.bySemanticsLabel('Message Keeper').evaluate()).length.equals(1);
+    check(find.bySemanticsLabel('Direct messages').evaluate()).length.equals(1);
   });
 
   for (final (label, cause, note) in <(String, Object?, String)>[
@@ -999,7 +998,12 @@ void main() {
             ..setPhase(PreJoinFlowPhase.joining);
       await tester.pump();
       final preview = tester.element(find.byType(LocalParticipantCard));
-      final controls = tester.element(find.byType(SessionKeyboardShortcuts));
+      final controls = tester.element(
+        find.descendant(
+          of: find.byType(PreJoinView),
+          matching: find.byType(SessionKeyboardShortcuts),
+        ),
+      );
       check(factory.videoTracks).length.equals(1);
       check(factory.audioTracks).length.equals(1);
 
@@ -1012,7 +1016,12 @@ void main() {
         tester.element(find.byType(LocalParticipantCard)),
       ).identicalTo(preview);
       check(
-        tester.element(find.byType(SessionKeyboardShortcuts)),
+        tester.element(
+          find.descendant(
+            of: find.byType(PreJoinView),
+            matching: find.byType(SessionKeyboardShortcuts),
+          ),
+        ),
       ).identicalTo(controls);
 
       flow.setPhase(
@@ -1024,7 +1033,12 @@ void main() {
         tester.element(find.byType(LocalParticipantCard)),
       ).identicalTo(preview);
       check(
-        tester.element(find.byType(SessionKeyboardShortcuts)),
+        tester.element(
+          find.descendant(
+            of: find.byType(PreJoinView),
+            matching: find.byType(SessionKeyboardShortcuts),
+          ),
+        ),
       ).identicalTo(controls);
       check(factory.videoTracks).length.equals(1);
       check(factory.audioTracks).length.equals(1);

@@ -95,24 +95,39 @@ class _MessagesRepository implements MessagesRepository {
   int failInboxRequests = 0;
   int conversationReads = 0;
   bool inboxConversationUnread = false;
+  bool conversationUnread = false;
+  int conversationRevision = 2;
+  int? changeRevisionOnRead;
+  bool _revisionAdvanced = false;
 
   @override
   Future<ConversationSummarySchema> getConversation(
     String conversationId,
-  ) async => ConversationSummarySchema(
-    id: conversationId,
-    peer: const PeerSchema(
-      name: 'Peer',
-      slug: 'peer',
-      profileAvatarSeed: null,
-      profileImage: null,
-    ),
-    lastMessage: null,
-    latestActivityAt: null,
-    historyUpdatedAt: DateTime(2024, 1, ++conversationReads),
-    isUnread: false,
-    canSend: true,
-  );
+  ) async {
+    final read = ++conversationReads;
+    if (changeRevisionOnRead == read) {
+      _revisionAdvanced = true;
+      conversationRevision++;
+    }
+    return ConversationSummarySchema(
+      id: conversationId,
+      peer: const PeerSchema(
+        name: 'Peer',
+        slug: 'peer',
+        profileAvatarSeed: null,
+        profileImage: null,
+      ),
+      lastMessage: null,
+      latestActivityAt: null,
+      historyUpdatedAt: DateTime(
+        2024,
+        1,
+        _revisionAdvanced ? conversationRevision : (read == 1 ? 1 : 2),
+      ),
+      isUnread: conversationUnread,
+      canSend: true,
+    );
+  }
 
   @override
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
@@ -169,6 +184,7 @@ class _MessagesRepository implements MessagesRepository {
   @override
   Future<void> markAsRead(String conversationId) async {
     readAcknowledgements++;
+    conversationUnread = false;
   }
 
   @override
@@ -458,7 +474,7 @@ void main() {
   test(
     'refreshes the visible conversation and acknowledges it as read',
     () async {
-      final repository = _MessagesRepository()..inboxConversationUnread = true;
+      final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -480,9 +496,9 @@ void main() {
   );
 
   test(
-    'does not acknowledge a visible thread without inbox unread state',
+    'acknowledges absent inbox metadata and later unread while visible',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -497,8 +513,38 @@ void main() {
       final notifier = container.read(messageSyncProvider.notifier);
 
       await (notifier..setVisibleConversation('conversation')).refresh();
+      check(repository.readAcknowledgements).equals(1);
+
+      repository.conversationUnread = true;
+      await notifier.refresh();
 
       check(repository.threadRequests).isGreaterThan(0);
+      check(repository.readAcknowledgements).equals(2);
+      check(repository.inboxRequests).isGreaterThan(0);
+    },
+  );
+
+  test(
+    'does not acknowledge when detail revision diverges from synced thread',
+    () async {
+      final repository = _MessagesRepository()
+        ..conversationUnread = true
+        ..changeRevisionOnRead = 4;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      addTearDown(subscription.close);
+
+      final notifier = container.read(messageSyncProvider.notifier);
+      await (notifier..setVisibleConversation('conversation')).refresh();
+
       check(repository.readAcknowledgements).equals(0);
     },
   );
@@ -566,7 +612,7 @@ void main() {
     () async {
       final repository = _MessagesRepository()
         ..holdThreadRefresh = true
-        ..inboxConversationUnread = true;
+        ..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(

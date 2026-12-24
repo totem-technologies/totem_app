@@ -471,7 +471,7 @@ class PrejoinActionBar extends ConsumerWidget {
     required this.onCameraDeviceSelected,
     this.microphoneProblem,
     this.cameraProblem,
-    this.onMessageKeeper,
+    this.onOpenChat,
     super.key,
   });
 
@@ -481,7 +481,7 @@ class PrejoinActionBar extends ConsumerWidget {
   /// Why each preview device isn't working, for its badge.
   final DeviceProblem? microphoneProblem;
   final DeviceProblem? cameraProblem;
-  final VoidCallback? onMessageKeeper;
+  final VoidCallback? onOpenChat;
   final bool isMicOn;
   final AsyncCallback onToggleMic;
   final bool isSpeakerOn;
@@ -522,7 +522,7 @@ class PrejoinActionBar extends ConsumerWidget {
         cameraProblem,
         platform,
       ),
-      onMessageKeeper: onMessageKeeper,
+      onOpenChat: onOpenChat,
     );
   }
 }
@@ -545,7 +545,7 @@ class PrejoinActionBarView extends StatelessWidget {
     required this.onCameraFacingChanged,
     required this.onCameraDeviceSelected,
     required this.cameraNeedsAttention,
-    this.onMessageKeeper,
+    this.onOpenChat,
     super.key,
   });
 
@@ -564,7 +564,7 @@ class PrejoinActionBarView extends StatelessWidget {
   final ValueChanged<CameraFacing> onCameraFacingChanged;
   final ValueChanged<MediaDeviceInfo> onCameraDeviceSelected;
   final bool cameraNeedsAttention;
-  final VoidCallback? onMessageKeeper;
+  final VoidCallback? onOpenChat;
 
   @override
   Widget build(BuildContext context) {
@@ -603,12 +603,12 @@ class PrejoinActionBarView extends StatelessWidget {
         //       : (v) => onToggleSpeaker(),
         // ),
         cameraButton,
-        if (onMessageKeeper != null)
+        if (onOpenChat != null)
           ActionBarTooltip(
-            message: 'Message Keeper',
+            message: 'Direct messages',
             child: ActionBarButton(
-              semanticsLabel: 'Message Keeper',
-              onPressed: onMessageKeeper,
+              semanticsLabel: 'Direct messages',
+              onPressed: onOpenChat,
               child: const TotemIcon(TotemIcons.chat),
             ),
           ),

@@ -138,6 +138,9 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       if (participants.error != null) {
         return SelectAllParticipantsResult.loadFailed;
       }
+      if (participants.hasLoaded && participants.count > maxRecipients) {
+        return SelectAllParticipantsResult.limitExceeded;
+      }
       if (participants.hasLoaded &&
           participants.items.length >= participants.count) {
         break;

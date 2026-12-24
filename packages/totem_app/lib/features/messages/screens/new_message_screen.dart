@@ -23,11 +23,6 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
   var _searchTerm = '';
   bool _opening = false;
 
-  @override
-  void initState() {
-    super.initState();
-  }
-
   Future<void> _loadMore() =>
       ref.read(recipientsProvider(_searchTerm).notifier).loadNextPage();
 
@@ -69,13 +64,6 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
   @override
   Widget build(BuildContext context) {
     final recipients = ref.watch(recipientsProvider(_searchTerm));
-    if (!recipients.hasLoaded &&
-        !recipients.isLoading &&
-        recipients.error == null) {
-      Future.microtask(
-        () => ref.read(recipientsProvider(_searchTerm).notifier).loadNextPage(),
-      );
-    }
     return Scaffold(
       backgroundColor: AppTheme.cream,
       body: Column(

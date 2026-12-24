@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
@@ -88,6 +89,12 @@ class _DockedSessionPanels extends ConsumerWidget {
   }
 }
 
+/// Opens the shared room chat in Direct mode, even before a session connects.
+void openSessionDirectInbox(WidgetRef ref) {
+  ref.read(sessionDirectPanelProvider.notifier).clearConversation();
+  ref.read(sessionPresentationProvider.notifier).openDirectChat();
+}
+
 /// Closes the open session panel. Returns whether one was open.
 ///
 /// A busy panel stays open but still counts as handled, so Escape and back
@@ -121,6 +128,7 @@ class SessionPanels extends ConsumerStatefulWidget {
     this.roomStatus,
     this.enableEmojiReactions = false,
     this.orientationBuilder,
+    this.directInboxOnly = false,
     super.key,
   });
 
@@ -131,6 +139,9 @@ class SessionPanels extends ConsumerStatefulWidget {
   final RoomStatus? roomStatus;
   final bool enableEmojiReactions;
   final Widget Function(BuildContext context, bool docked)? orientationBuilder;
+
+  /// Hosts the shared Direct inbox before a LiveKit session exists.
+  final bool directInboxOnly;
 
   @override
   ConsumerState<SessionPanels> createState() => _SessionPanelsState();
@@ -286,8 +297,78 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     final connectionState = widget.connectionState;
     final roomStatus = widget.roomStatus;
     if (session == null || connectionState == null || roomStatus == null) {
-      _lastDocked = null;
-      return widget.child;
+      if (!widget.directInboxOnly) {
+        _lastDocked = null;
+        return widget.child;
+      }
+
+      final desired = ref.watch(
+        sessionPresentationProvider.select((state) => state.panel),
+      );
+      if (desired != SessionPanel.none && desired != SessionPanel.chat) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref
+                .read(sessionPresentationProvider.notifier)
+                .closePanel(expectedPanel: desired);
+          }
+        });
+      }
+      _renderedPanel = desired;
+      final docked = shouldDockSessionChat(context);
+      ref.listen(sessionPresentationProvider, (previous, next) {
+        _schedulePresentationSync();
+      });
+      ref.listen(
+        authControllerProvider.select((auth) => auth.user?.slug.value),
+        (previousAccount, nextAccount) {
+          if (previousAccount != nextAccount &&
+              ref.read(sessionPresentationProvider).panel ==
+                  SessionPanel.chat) {
+            ref
+                .read(sessionPresentationProvider.notifier)
+                .closePanel(expectedPanel: SessionPanel.chat);
+          }
+        },
+      );
+      if (_lastDocked != docked) {
+        _lastDocked = docked;
+        _schedulePresentationSync();
+      }
+
+      return SessionNavigatorScope(
+        navigatorKey: _roomNavigatorKey,
+        child: SessionKeyboardShortcuts(
+          navigatorKey: _roomNavigatorKey,
+          onEscape: () => docked && closeDockedSessionPanel(ref),
+          child: RoomBackground(
+            status: RoomStatus.waitingRoom,
+            child: Navigator(
+              key: _roomNavigatorKey,
+              observers: [_roomNavigatorObserver],
+              clipBehavior: Clip.none,
+              onDidRemovePage: (page) {},
+              pages: [
+                MaterialPage(
+                  child: Stack(
+                    children: [
+                      Positioned.fill(child: widget.child),
+                      if (docked &&
+                          !_roomNavigatorObserver.panelRoutes.any(
+                            (route) => route.isActive,
+                          ))
+                        _DockedSessionPanels(
+                          sessionSlug: widget.sessionSlug,
+                          panel: _renderedPanel,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
 
     final desired = ref.watch(
@@ -421,7 +502,9 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     _presentationSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _presentationSyncScheduled = false;
-      if (!mounted || widget.session == null) return;
+      if (!mounted || (widget.session == null && !widget.directInboxOnly)) {
+        return;
+      }
       // Read live values — a prior frame's captured flag/layout can be stale
       // (e.g. room-entry invalidate clearing the keepAlive flag).
       setState(() {});

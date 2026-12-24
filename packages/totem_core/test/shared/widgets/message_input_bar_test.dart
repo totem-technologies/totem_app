@@ -41,6 +41,43 @@ void main() {
     check(sendCount).equals(2);
   });
 
+  testWidgets('send button reflects initial and replacement controllers', (
+    tester,
+  ) async {
+    final initialController = TextEditingController(text: 'Initial draft');
+    final replacementController = TextEditingController(text: 'Replacement');
+    addTearDown(initialController.dispose);
+    addTearDown(replacementController.dispose);
+    late StateSetter update;
+    var controller = initialController;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return MessageInputBar(controller: controller);
+            },
+          ),
+        ),
+      ),
+    );
+
+    final sendButton = tester.widget<IconButton>(
+      find.byKey(const ValueKey('message-input-send')),
+    );
+    check(sendButton.onPressed).isNotNull();
+
+    update(() => controller = replacementController);
+    await tester.pump();
+    check(
+      tester
+          .widget<IconButton>(find.byKey(const ValueKey('message-input-send')))
+          .onPressed,
+    ).isNotNull();
+  });
+
   testWidgets('does not clear a new draft typed while sending', (tester) async {
     final sendCompleter = Completer<bool>();
     await tester.pumpWidget(

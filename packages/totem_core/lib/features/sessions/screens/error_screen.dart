@@ -16,14 +16,14 @@ import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 class SessionErrorScreen extends ConsumerWidget {
   const SessionErrorScreen({
     this.onRetry,
-    this.onMessageKeeper,
+    this.onOpenChat,
     this.error,
     this.session,
     super.key,
   });
 
   final AsyncCallback? onRetry;
-  final VoidCallback? onMessageKeeper;
+  final VoidCallback? onOpenChat;
   final Object? error;
 
   /// The session detail, when available. Forwarded to
@@ -163,7 +163,7 @@ class SessionErrorScreen extends ConsumerWidget {
                         Text(subtitle, textAlign: TextAlign.center),
                       ],
                     ),
-                    if (onRetry != null || onMessageKeeper != null)
+                    if (onRetry != null || onOpenChat != null)
                       SizedBox(
                         width: double.infinity,
                         child: Column(
@@ -177,10 +177,10 @@ class SessionErrorScreen extends ConsumerWidget {
                                 disabled: onRetry == null,
                                 child: const Text('Try Joining Again'),
                               ),
-                            if (onMessageKeeper != null)
+                            if (onOpenChat != null)
                               OutlinedButton(
-                                onPressed: onMessageKeeper,
-                                child: const Text('Message Keeper'),
+                                onPressed: onOpenChat,
+                                child: const Text('Direct messages'),
                               ),
                             InkWell(
                               onTap: pop,

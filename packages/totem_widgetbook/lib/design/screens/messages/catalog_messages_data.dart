@@ -1,17 +1,31 @@
 // Sample conversations for the Messages tab stories, copied from the
 // app's stub messages repository with fixed message ids.
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 export 'package:totem_core/features/messages/repositories/messages_repository.dart'
     show messagesRepositoryProvider;
+
+class CatalogInboxNotifier extends InboxUnread {
+  CatalogInboxNotifier(this.empty);
+
+  final bool empty;
+
+  @override
+  InboxState build(String accountSlug) => InboxState(
+    items: catalogInbox(empty: empty),
+    count: empty ? 0 : catalogInbox(empty: empty).length,
+    page: 1,
+  );
+}
 
 /// The conversation the thread and split view stories open (Vanessa).
 const catalogConversationId = 'conv_1';
 
 PublicUserSchema _peer(String name, String slug) => PublicUserSchema(
   profileAvatarType: ProfileAvatarTypeEnum.td,
-  dateCreated: DateTime.utc(2026, 1, 1),
+  dateCreated: DateTime.utc(2026),
   name: Omittable(name),
   slug: Omittable(slug),
   profileAvatarSeed: '$slug-seed',

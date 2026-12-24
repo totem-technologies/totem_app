@@ -58,7 +58,7 @@ final class RecipientsProvider
   }
 }
 
-String _$recipientsHash() => r'5a6f2fbecb713d0ca20cc6fe75a8a76394e38498';
+String _$recipientsHash() => r'b77c3641ab3419d28c0bd60f00ef9526b798759c';
 
 final class RecipientsFamily extends $Family
     with

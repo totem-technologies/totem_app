@@ -69,9 +69,10 @@ class SessionDirectPanel extends _$SessionDirectPanel {
   ) async {
     try {
       final conversation = await request;
+      if (!ref.mounted) return conversation;
+
       final currentAccount = ref.read(authControllerProvider).user?.slug.value;
-      if (ref.mounted &&
-          identical(_openingConversation, request) &&
+      if (identical(_openingConversation, request) &&
           currentAccount == accountSlug) {
         state = state.copyWith(conversationId: conversation.id);
       }

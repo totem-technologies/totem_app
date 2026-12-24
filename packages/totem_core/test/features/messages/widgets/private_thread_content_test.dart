@@ -42,86 +42,91 @@ class _AuthController extends AuthController {
 }
 
 void main() {
-  testWidgets('failed send keeps the draft and retries only that message', (
-    tester,
-  ) async {
-    final sendGate = Completer<void>();
-    final sendFailures = <Exception>[
-      AppDataException('Rate limited', code: 'HTTP_ERROR_429'),
-    ];
-    final repository = FakeMessagesRepository()
-      ..onSend = (conversationId, text, clientMessageId) async {
-        await sendGate.future;
-        if (sendFailures.isNotEmpty) throw sendFailures.removeAt(0);
-        return MessageSchema(
-          id: 'sent',
-          conversationId: conversationId,
-          senderId: 'me',
-          text: text,
-          clientMessageId: clientMessageId ?? text,
-          sentAt: DateTime(2024),
-        );
-      };
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authControllerProvider.overrideWith(_AuthController.new),
-          messagesRepositoryProvider.overrideWithValue(repository),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(
-            body: PrivateThreadContent(
-              conversationId: 'conversation',
-              canSend: true,
+  testWidgets(
+    'failed send retains one pending message and preserves new drafts',
+    (tester) async {
+      final sendGate = Completer<void>();
+      final sendFailures = <Exception>[
+        AppDataException('Rate limited', code: 'HTTP_ERROR_429'),
+      ];
+      final repository = FakeMessagesRepository()
+        ..onSend = (conversationId, text, clientMessageId) async {
+          await sendGate.future;
+          if (sendFailures.isNotEmpty) throw sendFailures.removeAt(0);
+          return MessageSchema(
+            id: 'sent',
+            conversationId: conversationId,
+            senderId: 'me',
+            text: text,
+            clientMessageId: clientMessageId ?? text,
+            sentAt: DateTime(2024),
+          );
+        };
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(_AuthController.new),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: PrivateThreadContent(
+                conversationId: 'conversation',
+                canSend: true,
+              ),
             ),
           ),
         ),
-      ),
-    );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-    await tester.pump();
-    await tester.pump();
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+      await tester.pump();
+      await tester.pump();
 
-    await tester.enterText(find.byType(TextFormField), 'hello');
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('message-input-send')));
-    await tester.pump();
+      await tester.enterText(find.byType(TextFormField), 'hello');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('message-input-send')));
+      await tester.pump();
 
-    check(
-      repository.sent.map((message) => message.text).toList(),
-    ).deepEquals(['hello']);
-    check(tester.widgetList(find.text('Sending…')).length).equals(1);
-    check(tester.widgetList(find.text('Retry')).length).equals(0);
+      check(
+        repository.sent.map((message) => message.text).toList(),
+      ).deepEquals(['hello']);
+      check(tester.widgetList(find.text('Sending…')).length).equals(1);
+      check(tester.widgetList(find.text('Retry')).length).equals(0);
 
-    sendGate.complete();
-    await tester.pump();
-    await tester.pump();
-    check(
-      tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
-    ).equals('hello');
-    check(tester.widgetList(find.text('hello')).length).equals(2);
-    check(tester.widgetList(find.text('Sending…')).length).equals(0);
-    check(tester.widgetList(find.text('Retry')).length).equals(1);
-    check(
-      find
-          .text('You are sending messages too quickly. Try again shortly.')
-          .evaluate()
-          .length,
-    ).equals(1);
-    await tester.pump(const Duration(seconds: 5));
+      await tester.enterText(find.byType(TextFormField), 'next draft');
+      sendGate.complete();
+      await tester.pump();
+      await tester.pump();
+      check(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField))
+            .controller!
+            .text,
+      ).equals('next draft');
+      check(tester.widgetList(find.text('hello')).length).equals(1);
+      check(tester.widgetList(find.text('Sending…')).length).equals(0);
+      check(tester.widgetList(find.text('Retry')).length).equals(1);
+      check(
+        find
+            .text('You are sending messages too quickly. Try again shortly.')
+            .evaluate()
+            .length,
+      ).equals(1);
+      await tester.pump(const Duration(seconds: 5));
 
-    await tester.tap(find.text('Retry'));
-    await tester.pump();
-    await tester.pump();
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
 
-    check(
-      repository.sent.map((message) => message.text).toList(),
-    ).deepEquals(['hello', 'hello']);
-    check(tester.widgetList(find.text('hello')).length).equals(2);
-    check(tester.widgetList(find.text('Retry')).length).equals(0);
-  });
+      check(
+        repository.sent.map((message) => message.text).toList(),
+      ).deepEquals(['hello', 'hello']);
+      check(tester.widgetList(find.text('hello')).length).equals(1);
+      check(tester.widgetList(find.text('Retry')).length).equals(0);
+    },
+  );
 
   testWidgets(
     'service unavailable feedback keeps a transient retry available',
@@ -242,7 +247,7 @@ void main() {
     await tester.tap(find.text('Send'));
     await tester.pump();
     await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(2);
+    check(find.text('invalid').evaluate().length).equals(1);
     check(tester.widgetList(find.text('Edit')).length).equals(1);
 
     await tester.tap(find.text('Edit'));
@@ -262,7 +267,7 @@ void main() {
     check(
       repository.sent.map((message) => message.text).toList(),
     ).deepEquals(['invalid', 'still invalid', correctedText]);
-    check(find.text('invalid').evaluate().length).equals(1);
+    check(find.text('invalid').evaluate().length).equals(0);
     check(tester.widgetList(find.text('Edit')).length).equals(0);
   });
 
@@ -296,22 +301,22 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('message-input-send')));
     await tester.pumpAndSettle();
-    check(find.text('invalid').evaluate().length).equals(2);
+    check(find.text('invalid').evaluate().length).equals(1);
     check(tester.widgetList(find.text('Retry')).length).equals(0);
 
     await tester.tap(find.text('Discard'));
     await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(1);
+    check(find.text('invalid').evaluate().length).equals(0);
     check(
       tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
-    ).equals('invalid');
+    ).equals('');
     check(tester.widgetList(find.text('Discard')).length).equals(0);
   });
 
-  testWidgets('mutation revalidation updates composer send permission', (
+  testWidgets('mutation revalidation can enable composer sending', (
     tester,
   ) async {
-    var canSend = true;
+    var canSend = false;
     final repository = FakeMessagesRepository()
       ..onConversation = (conversationId) async {
         return ConversationSummarySchema(
@@ -345,7 +350,7 @@ void main() {
         );
       }
       ..onEdit = (_, _, _) async {
-        canSend = false;
+        canSend = true;
         throw AppDataException('Message unavailable', code: 'HTTP_ERROR_404');
       };
     final container = ProviderContainer(
@@ -363,7 +368,7 @@ void main() {
           home: Scaffold(
             body: PrivateThreadContent(
               conversationId: 'conversation',
-              canSend: true,
+              canSend: false,
             ),
           ),
         ),
@@ -372,6 +377,9 @@ void main() {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
     await tester.pump();
     await tester.pump();
+    check(
+      tester.widget<TextFormField>(find.byType(TextFormField)).enabled,
+    ).equals(false);
 
     await check(
       container
@@ -382,26 +390,44 @@ void main() {
 
     check(
       tester.widget<TextFormField>(find.byType(TextFormField)).enabled,
-    ).equals(false);
+    ).equals(true);
   });
 
   testWidgets('read-only history keeps own edit and delete actions available', (
     tester,
   ) async {
     final repository = FakeMessagesRepository()
-      ..onRead = (conversationId, _) async => MessagePageSchema(
-        count: 1,
-        items: [
-          MessageSchema(
-            id: 'own-message',
-            clientMessageId: 'own-message',
-            conversationId: conversationId,
-            senderId: 'me',
-            text: 'Earlier message',
-            sentAt: DateTime(2024),
+      ..onRead = (conversationId, _) async {
+        return MessagePageSchema(
+          count: 1,
+          items: [
+            MessageSchema(
+              id: 'own-message',
+              clientMessageId: 'own-message',
+              conversationId: conversationId,
+              senderId: 'me',
+              text: 'Earlier message',
+              sentAt: DateTime(2024),
+            ),
+          ],
+        );
+      }
+      ..onConversation = (conversationId) async {
+        return ConversationSummarySchema(
+          id: conversationId,
+          peer: const PeerSchema(
+            name: 'Peer',
+            slug: 'peer',
+            profileAvatarSeed: null,
+            profileImage: null,
           ),
-        ],
-      );
+          lastMessage: null,
+          latestActivityAt: null,
+          historyUpdatedAt: DateTime(2024),
+          isUnread: false,
+          canSend: false,
+        );
+      };
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -429,7 +455,7 @@ void main() {
 
     final history = find.text('Earlier message');
     await tester.ensureVisible(history);
-    await tester.longPressAt(tester.getCenter(history));
+    await tester.tap(find.byTooltip('Message actions').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit message'));
     await tester.pumpAndSettle();

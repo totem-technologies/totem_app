@@ -18,7 +18,7 @@ import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
-import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
+
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
@@ -79,11 +79,7 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
 }
 
 class _FakeMessagesRepository extends MessagesRepository {
-  final openedRecipients = <String>[];
   final inboxRequests = <int>[];
-  final readAcknowledgements = <String>[];
-  bool failOpen = false;
-  Completer<void>? openGate;
 
   static final _conversation = ConversationSummarySchema(
     id: 'keeper-conversation',
@@ -111,21 +107,6 @@ class _FakeMessagesRepository extends MessagesRepository {
       items: [_conversation.copyWith(isUnread: true)],
       totalUnreadCount: 1,
     );
-  }
-
-  @override
-  Future<void> markAsRead(String conversationId) async {
-    readAcknowledgements.add(conversationId);
-  }
-
-  @override
-  Future<ConversationSummarySchema> openConversation(
-    String recipientSlug,
-  ) async {
-    openedRecipients.add(recipientSlug);
-    await openGate?.future;
-    if (failOpen) throw StateError('open failed');
-    return _conversation;
   }
 
   @override
@@ -425,7 +406,7 @@ void main() {
     );
 
     testWidgets(
-      'Keeper contact opens shared thread and closing returns to pre-join',
+      'pre-join Direct inbox is account-gated and stays on the session route',
       (tester) async {
         const slug = 'test-session';
         final messages = _FakeMessagesRepository();
@@ -450,72 +431,37 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        check(find.bySemanticsLabel('Message Keeper').evaluate()).isEmpty();
-        check(messages.openedRecipients).isEmpty();
+        check(find.text('Direct messages').evaluate()).isEmpty();
+        check(messages.inboxRequests).isEmpty();
 
         authController.update(AuthState.authenticated(user: _fakeUser));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        check(
-          find.bySemanticsLabel('Message Keeper').evaluate(),
-        ).length.equals(1);
-        messages.openGate = Completer<void>();
-        await tester.tap(find.bySemanticsLabel('Message Keeper'));
-        await tester.tap(find.bySemanticsLabel('Message Keeper'));
-        check(messages.openedRecipients).deepEquals(['keeper']);
-        messages.openGate!.complete();
+        final directMessages = find.bySemanticsLabel('Direct messages');
+        check(directMessages.evaluate()).length.equals(1);
+        await tester.tap(directMessages);
         await tester.pumpAndSettle();
 
-        check(messages.openedRecipients).deepEquals(['keeper']);
-        check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
+        check(messages.inboxRequests.isNotEmpty).isTrue();
+        check(find.text('Morgan Keeper').evaluate()).isNotEmpty();
+        check(router.state.uri.path).equals('/$slug');
+
+        await tester.tap(find.text('Morgan Keeper').last);
+        await tester.pumpAndSettle();
+
         check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
         check(find.text('Everyone').evaluate()).isEmpty();
-        await tester.pump();
-        await tester.pump();
-        await tester.pump();
-        check(messages.inboxRequests.isNotEmpty).isTrue();
-
-        check(find.text('Close').evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
 
-        unawaited(
-          showDialog<void>(
-            context: tester.element(find.byType(PreJoinScreen)),
-            builder: (context) => AlertDialog(
-              title: const Text('Unrelated dialog'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Dismiss unrelated'),
-                ),
-              ],
-            ),
-          ),
-        );
-        await tester.pump();
-        check(find.text('Unrelated dialog').evaluate()).length.equals(1);
-        check(router.state.uri.path).equals('/$slug');
-        await tester.tap(find.text('Dismiss unrelated'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Close'));
+        await tester.tap(find.text('Back to conversations'));
         await tester.pumpAndSettle();
         check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
+        check(find.text('Morgan Keeper').evaluate()).isNotEmpty();
 
         authController.update(AuthState.unauthenticated());
         await tester.pumpAndSettle();
-        check(find.bySemanticsLabel('Message Keeper').evaluate()).isEmpty();
-
-        authController.update(AuthState.authenticated(user: _fakeUser));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-        messages.failOpen = true;
-        await tester.tap(find.bySemanticsLabel('Message Keeper'));
-        await tester.pump();
-        await tester.pump();
-        check(
-          find.text('Could not message Keeper').evaluate(),
-        ).length.equals(1);
+        check(find.bySemanticsLabel('Direct messages').evaluate()).isEmpty();
         check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
       },

@@ -15,7 +15,7 @@ import 'package:totem_core/core/config/app_config.dart';
 
 import 'package:totem_core/core/repositories/user_repository.dart';
 
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -50,6 +50,16 @@ class _TestParticipantsNotifier extends Notifier<List<ParticipantInfo>> {
 
   void remove(ParticipantInfo participant) =>
       state = state.where((item) => item != participant).toList();
+}
+
+class _TestInboxNotifier extends InboxUnread {
+  _TestInboxNotifier(this.items);
+
+  final List<ConversationSummarySchema> items;
+
+  @override
+  InboxState build(String accountSlug) =>
+      InboxState(items: items, count: items.length, page: 1);
 }
 
 class _FakeMessagesRepository extends Mock implements MessagesRepository {}
@@ -145,7 +155,9 @@ List<Object?> _sharedOverrides({
   return [
     authControllerProvider.overrideWith(() => FakeAuthController(authState)),
     currentSessionProvider.overrideWith((ref) => session),
-    conversationsProvider.overrideWith((ref) => conversations),
+    inboxUnreadProvider(
+      authState.user?.slug.value ?? '',
+    ).overrideWith(() => _TestInboxNotifier(conversations)),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
     currentSessionEventProvider.overrideWith(
       (ref) => _createSessionEvent().copyWith(

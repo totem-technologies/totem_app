@@ -479,7 +479,8 @@ void main() {
       check(container.read(provider).selected).deepEquals(initialSelection);
       check(
         container.read(sessionParticipantsProvider(_session().slug)).items,
-      ).length.equals(101);
+      ).length.equals(50);
+      check(repository.participantOffsets).deepEquals([0]);
     },
   );
 
@@ -487,7 +488,7 @@ void main() {
     'select all does not change selection after incomplete pagination',
     (tester) async {
       final repository = _ComposeRepository()
-        ..participantTotal = 101
+        ..participantTotal = 75
         ..incompleteAfterOffset = 50;
       await tester.pumpWidget(
         ProviderScope(

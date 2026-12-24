@@ -182,6 +182,7 @@ class _SendButtonState extends State<_SendButton> {
   @override
   void initState() {
     super.initState();
+    _hasText = widget.controller.text.trim().isNotEmpty;
     widget.controller.addListener(_onTextChanged);
   }
 

@@ -11,9 +11,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
-import 'package:totem_core/features/messages/repositories/messages_repository.dart';
-import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -29,8 +27,7 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
-import 'package:totem_core/features/sessions/screens/chat.dart'
-    show sessionChatRouteName;
+
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
@@ -38,8 +35,7 @@ import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
-import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
-import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
+import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 import 'package:totem_core/features/sessions/widgets/transition_card.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -110,10 +106,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   bool _leavingWaiting = false;
   bool _wakeLockEnabled = false;
   bool _wakeLockRequested = false;
-  bool _openingKeeperConversation = false;
-  String? _keeperPanelAccountSlug;
-  Route<dynamic>? _keeperPanelRoute;
-  NavigatorState? _keeperPanelNavigator;
+
   bool _signingUpForOffer = false;
   String? _signedUpOfferSlug;
   final _notificationController = NotificationController();
@@ -135,7 +128,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
 
   @override
   void dispose() {
-    _dismissKeeperPanel();
     WidgetsBinding.instance.removeObserver(this);
     _joinWindowTimer?.cancel();
     _notificationController.dispose();
@@ -361,6 +353,12 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     unawaited(mediaController.releaseForTerminalOutcome());
   }
 
+  Widget _withDirectInbox(Widget child) => SessionPanels(
+    sessionSlug: widget.sessionSlug,
+    directInboxOnly: true,
+    child: child,
+  );
+
   Widget _buildEligibilityLoading() {
     const media = PreJoinMediaState(
       preferences: PreJoinMediaPreferences(isCameraOn: false, isMicOn: false),
@@ -398,117 +396,23 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   }
 
   Widget _buildErrorScreen(Object? error, {SessionDetailSchema? session}) {
-    final keeperSlug = session?.space.author.slug.value;
-    final isAuthenticated = ref.watch(authControllerProvider).user != null;
-    final canMessageKeeper =
-        isAuthenticated && session?.canMessageKeeperOrDefault == true;
-    final VoidCallback? onMessageKeeper;
-    if (canMessageKeeper && keeperSlug != null && keeperSlug.isNotEmpty) {
-      onMessageKeeper = () => _messageKeeper(keeperSlug);
-    } else {
-      onMessageKeeper = null;
-    }
+    final VoidCallback? onOpenChat =
+        ref.watch(authControllerProvider).user == null
+        ? null
+        : _openDirectInbox;
     return RoomBackground(
       child: SessionErrorScreen(
         error: error,
         session: session,
         onRetry: _onRetry,
-        onMessageKeeper: onMessageKeeper,
+        onOpenChat: onOpenChat,
       ),
     );
   }
 
-  Future<void> _messageKeeper(String keeperSlug) async {
-    if (_openingKeeperConversation) return;
-    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
-    if (accountSlug == null) return;
-    setState(() => _openingKeeperConversation = true);
-    try {
-      final conversation = await ref
-          .read(messagesRepositoryProvider)
-          .openConversation(keeperSlug);
-      if (!mounted ||
-          ref.read(authControllerProvider).user?.slug.value != accountSlug) {
-        return;
-      }
-      _keeperPanelAccountSlug = accountSlug;
-      final messageSync = ref.read(messageSyncProvider.notifier)
-        ..setVisibleConversation(conversation.id);
-      try {
-        await showSessionPanelOverlay(
-          context,
-          routeName: sessionChatRouteName,
-          builder: (sheet) => SessionPanelScaffold(
-            title: 'Direct messages',
-            onClose: () => Navigator.of(context).maybePop(),
-            sheet: sheet,
-            body: _PreJoinKeeperThread(
-              conversationId: conversation.id,
-              canSend: conversation.canSend,
-              sessionSlug: widget.sessionSlug,
-              onRouteReady: (route, navigator) =>
-                  _registerKeeperPanelRoute(accountSlug, route, navigator),
-            ),
-          ),
-        );
-      } finally {
-        messageSync.clearVisibleConversation(conversation.id);
-      }
-    } catch (error, stackTrace) {
-      ErrorHandler.logError(
-        error,
-        stackTrace: stackTrace,
-        message: 'Could not open Keeper conversation from pre-join',
-      );
-      if (mounted) {
-        _notificationController.showError(
-          context,
-          icon: TotemIcons.errorOutlined,
-          title: 'Could not message Keeper',
-          message: 'Please try again later.',
-        );
-      }
-    } finally {
-      if (_keeperPanelAccountSlug == accountSlug) {
-        _keeperPanelAccountSlug = null;
-        _keeperPanelRoute = null;
-        _keeperPanelNavigator = null;
-      }
-      if (mounted) setState(() => _openingKeeperConversation = false);
-    }
-  }
-
-  void _registerKeeperPanelRoute(
-    String accountSlug,
-    Route<dynamic> route,
-    NavigatorState navigator,
-  ) {
-    if (!mounted ||
-        ref.read(authControllerProvider).user?.slug.value != accountSlug) {
-      if (route.isActive) navigator.removeRoute(route);
-      return;
-    }
-    _keeperPanelAccountSlug = accountSlug;
-    _keeperPanelRoute = route;
-    _keeperPanelNavigator = navigator;
-  }
-
-  void _closeKeeperPanelForAccountChange(String? accountSlug) {
-    final panelAccount = _keeperPanelAccountSlug;
-    if (panelAccount == null || panelAccount == accountSlug) return;
-    _dismissKeeperPanel();
-  }
-
-  void _dismissKeeperPanel() {
-    final route = _keeperPanelRoute;
-    final navigator = _keeperPanelNavigator;
-    _keeperPanelAccountSlug = null;
-    _keeperPanelRoute = null;
-    _keeperPanelNavigator = null;
-    if (route == null || navigator == null || !route.isActive) return;
-    navigator
-      ..popUntil((candidate) => identical(candidate, route))
-      ..removeRoute(route);
+  void _openDirectInbox() {
+    if (ref.read(authControllerProvider).user == null) return;
+    openSessionDirectInbox(ref);
   }
 
   /// The preview's [kind], for the shared turn-on and recovery flow.
@@ -596,8 +500,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       }());
     }
 
-    final keeperSlug = session.space.author.slug.value;
-
     return PreJoinView(
       key: _preJoinViewKey,
       mediaState: media,
@@ -615,13 +517,9 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       onCameraDeviceSelected: mediaController.selectCameraDevice,
       previewKey: _previewKey,
       controlsKey: _controlsKey,
-      onMessageKeeper:
-          ref.read(authControllerProvider).user != null &&
-              session.canMessageKeeperOrDefault &&
-              keeperSlug != null &&
-              keeperSlug.isNotEmpty
-          ? () => _messageKeeper(keeperSlug)
-          : null,
+      onOpenChat: ref.read(authControllerProvider).user == null
+          ? null
+          : _openDirectInbox,
       notice: readiness == JoinReadiness.microphoneNeeded
           ? MediaRecoveryBanner(control: _control(MediaKind.microphone))
           : null,
@@ -649,25 +547,24 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(authControllerProvider, (previous, next) {
-      _closeKeeperPanelForAccountChange(next.user?.slug.value);
-    });
     final sessionData = ref.watch(sessionProvider(widget.sessionSlug));
     if (sessionData.hasError) {
       if (isTerminalSessionJoinError(sessionData.error)) {
         _releaseTerminalPreviewMedia();
       }
-      return _buildErrorScreen(sessionData.error, session: sessionData.value);
+      return _withDirectInbox(
+        _buildErrorScreen(sessionData.error, session: sessionData.value),
+      );
     }
 
     final loadingData = sessionData.isLoading && !sessionData.isRefreshing;
-    if (loadingData) return _buildEligibilityLoading();
+    if (loadingData) return _withDirectInbox(_buildEligibilityLoading());
 
     final session = sessionData.value;
     if (session?.ended ?? false) return _buildEndedScreen(session!);
 
     final flow = ref.watch(preJoinFlowControllerProvider(widget.sessionSlug));
-    if (session == null) return _buildEligibilityLoading();
+    if (session == null) return _withDirectInbox(_buildEligibilityLoading());
     _scheduleJoinWindow(session);
     final keeperIdentity = session.space.author.slug.value;
     final user = ref.watch(authControllerProvider).user;
@@ -701,7 +598,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     final hasStartedJoin =
         flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     if (!hasStartedJoin || loadingData) {
-      return preJoinView;
+      return _withDirectInbox(preJoinView);
     }
 
     return ProviderScope(
@@ -720,64 +617,4 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       ),
     );
   }
-}
-
-class _PreJoinKeeperThread extends ConsumerStatefulWidget {
-  const _PreJoinKeeperThread({
-    required this.conversationId,
-    required this.canSend,
-    required this.sessionSlug,
-    required this.onRouteReady,
-  });
-
-  final String conversationId;
-  final bool canSend;
-  final String sessionSlug;
-  final void Function(Route<dynamic> route, NavigatorState navigator)
-  onRouteReady;
-
-  @override
-  ConsumerState<_PreJoinKeeperThread> createState() =>
-      _PreJoinKeeperThreadState();
-}
-
-class _PreJoinKeeperThreadState extends ConsumerState<_PreJoinKeeperThread> {
-  MessageSync? _messageSync;
-  var _hasObservedRoute = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final route = ModalRoute.of(context);
-    if (route != null) widget.onRouteReady(route, Navigator.of(context));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final messageSync = ref.read(messageSyncProvider.notifier);
-      _messageSync = messageSync;
-      if (ModalRoute.of(context)?.isCurrent == true) {
-        messageSync.setVisibleConversation(widget.conversationId);
-      } else if (_hasObservedRoute) {
-        messageSync.clearVisibleConversation(widget.conversationId);
-      }
-      _hasObservedRoute = true;
-    });
-  }
-
-  @override
-  void dispose() {
-    _messageSync?.clearVisibleConversation(widget.conversationId);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => PrivateThreadContent(
-    conversationId: widget.conversationId,
-    canSend: widget.canSend,
-    sessionSlug: widget.sessionSlug,
-    padding: sessionPanelBodyPadding,
-    itemSpacing: 14,
-    composerHint: widget.canSend
-        ? 'Message privately'
-        : 'Messaging is unavailable',
-  );
 }

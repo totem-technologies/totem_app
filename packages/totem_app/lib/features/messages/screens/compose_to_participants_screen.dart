@@ -33,18 +33,6 @@ class _ComposeToParticipantsScreenState
 
   String get _sessionSlug => widget.session.slug;
 
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() {
-      if (mounted) {
-        ref
-            .read(composeToParticipantsProvider(_sessionSlug).notifier)
-            .loadParticipants();
-      }
-    });
-  }
-
   Future<void> _loadAllParticipants() async {
     if (_loadingAll ||
         ref.read(composeToParticipantsProvider(_sessionSlug)).isSending) {
@@ -165,15 +153,7 @@ class _ComposeToParticipantsScreenState
     final theme = Theme.of(context);
     final composeState = ref.watch(composeToParticipantsProvider(_sessionSlug));
     final participants = ref.watch(sessionParticipantsProvider(_sessionSlug));
-    if (!participants.hasLoaded &&
-        !participants.isLoading &&
-        participants.error == null) {
-      Future.microtask(
-        () => ref
-            .read(composeToParticipantsProvider(_sessionSlug).notifier)
-            .loadParticipants(),
-      );
-    }
+
     final selectedCount = composeState.selected.length;
     final sessionName = widget.session.space.title;
 

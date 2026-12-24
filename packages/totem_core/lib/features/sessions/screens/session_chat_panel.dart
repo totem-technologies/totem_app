@@ -13,7 +13,6 @@ import 'package:totem_core/core/api/api_client/models/conversation_summary_schem
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
@@ -21,6 +20,7 @@ import 'package:totem_core/features/messages/providers/recipients_provider.dart'
 
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
+import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
 import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
@@ -64,9 +64,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
   ScrollController get scrollController =>
       widget.scrollController ?? (_localController ??= ScrollController());
 
-  MessageSync? _messageSync;
   String? _visibleDirectConversationId;
-  var _directMode = false;
   var _lastDirectChatRequest = 0;
 
   @override
@@ -100,7 +98,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
 
   void _reportDirectVisibility() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_directMode || !ref.read(sessionChatSelectedProvider)) {
+      if (!mounted ||
+          !ref.read(sessionPresentationProvider).directChatMode ||
+          !ref.read(sessionChatSelectedProvider)) {
         return;
       }
       _showDirectConversation(
@@ -112,17 +112,21 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
   void _showDirectConversation(String? conversationId) {
     final previous = _visibleDirectConversationId;
     if (previous != null && previous != conversationId) {
-      _messageSync?.clearVisibleConversation(previous);
+      ref.read(messageSyncProvider.notifier).clearVisibleConversation(previous);
     }
     _visibleDirectConversationId = conversationId;
-    _messageSync?.setVisibleConversation(conversationId);
+    ref
+        .read(messageSyncProvider.notifier)
+        .setVisibleConversation(conversationId);
   }
 
   void _clearVisibleDirectConversation() {
     final conversationId = _visibleDirectConversationId;
     _visibleDirectConversationId = null;
     if (conversationId != null) {
-      _messageSync?.clearVisibleConversation(conversationId);
+      ref
+          .read(messageSyncProvider.notifier)
+          .clearVisibleConversation(conversationId);
     }
   }
 
@@ -177,14 +181,14 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
 
   @override
   Widget build(BuildContext context) {
-    _messageSync ??= ref.read(messageSyncProvider.notifier);
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
     final messages = ref.watch(sessionMessagesProvider);
     final directPanel = ref.watch(sessionDirectPanelProvider);
     ref.listen(
       sessionDirectPanelProvider.select((state) => state.conversationId),
       (previous, next) {
-        if (_directMode && ref.read(sessionChatSelectedProvider)) {
+        if (ref.read(sessionPresentationProvider).directChatMode &&
+            ref.read(sessionChatSelectedProvider)) {
           _showDirectConversation(next);
         }
       },
@@ -197,10 +201,11 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
     );
     if (request != _lastDirectChatRequest) {
       _lastDirectChatRequest = request;
-      _directMode = true;
       _reportDirectVisibility();
     }
-    final directMode = _directMode;
+    final directMode = ref.watch(
+      sessionPresentationProvider.select((state) => state.directChatMode),
+    );
     final chat = ref.watch(currentSessionProvider)?.chat;
 
     Future<bool> send(String text) async {
@@ -237,18 +242,20 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() => _directMode = !directMode);
-                      _setDirectChatMode(_directMode);
-                      if (_directMode) {
-                        _showDirectConversation(directPanel.conversationId);
-                      } else {
-                        _clearVisibleDirectConversation();
-                      }
-                    },
-                    child: Text(directMode ? 'Everyone' : 'Direct'),
-                  ),
+                  if (ref.watch(connectionStateProvider) ==
+                      RoomConnectionState.connected)
+                    TextButton(
+                      onPressed: () {
+                        final nextDirectMode = !directMode;
+                        _setDirectChatMode(nextDirectMode);
+                        if (nextDirectMode) {
+                          _showDirectConversation(directPanel.conversationId);
+                        } else {
+                          _clearVisibleDirectConversation();
+                        }
+                      },
+                      child: Text(directMode ? 'Everyone' : 'Direct'),
+                    ),
                   IconButton(
                     tooltip: 'Close chat',
                     onPressed: _closePanel,
@@ -333,9 +340,6 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   String _recipientSearch = '';
   bool _showRecipients = false;
   String? _loadedInboxAccount;
-  String? _cachedConversationAccount;
-  String? _cachedConversationId;
-  ConversationSummarySchema? _cachedConversation;
 
   @override
   void dispose() {
@@ -381,27 +385,20 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
       nextAccount,
     ) {
       if (previousAccount == nextAccount) return;
-      _loadedInboxAccount = null;
-      _cachedConversation = null;
-      _cachedConversationAccount = null;
-      _cachedConversationId = null;
+
       ref.read(sessionDirectPanelProvider.notifier).clearConversation();
     });
 
-    final inboxItems = ref.watch(conversationsProvider);
     final directState = ref.watch(sessionDirectPanelProvider);
-    final recipientState = ref.watch(recipientsProvider(_recipientSearch));
-    final recipients = _showRecipients ? recipientState : null;
-    if (recipients != null &&
-        !recipients.hasLoaded &&
-        !recipients.isLoading &&
-        recipients.error == null) {
-      Future.microtask(_loadRecipients);
-    }
+    final recipients = _showRecipients
+        ? ref.watch(recipientsProvider(_recipientSearch))
+        : null;
+
     if (selectedConversationId == null) {
       final inbox = accountSlug == null
           ? null
           : ref.watch(inboxUnreadProvider(accountSlug));
+      final inboxItems = inbox?.items ?? const <ConversationSummarySchema>[];
       if (accountSlug != null && _loadedInboxAccount != accountSlug) {
         _loadedInboxAccount = accountSlug;
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -422,97 +419,134 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
           }
           return false;
         },
-        child: ListView(
-          children: [
-            if (recipients == null)
-              ListTile(
-                title: const Text('Find a recipient'),
-                trailing: const Icon(Icons.person_search),
-                onTap: () {
-                  setState(() => _showRecipients = true);
-                  _loadRecipients();
-                },
-              )
-            else ...[
-              ListTile(
-                title: const Text('Back to conversations'),
-                leading: const Icon(Icons.arrow_back),
-                onTap: () => setState(() => _showRecipients = false),
-              ),
-              Padding(
-                padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
-                child: TextField(
-                  controller: _recipientSearchController,
-                  decoration: const InputDecoration(
-                    hintText: 'Search recipients',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onChanged: _searchRecipients,
+        child: CustomScrollView(
+          slivers: [
+            if (recipients == null) ...[
+              SliverToBoxAdapter(
+                child: ListTile(
+                  title: const Text('Find a recipient'),
+                  trailing: const Icon(Icons.person_search),
+                  onTap: () => setState(() => _showRecipients = true),
                 ),
               ),
-              if (recipients.isLoading && !recipients.hasLoaded)
-                const Center(child: CircularProgressIndicator())
-              else ...[
-                if (recipients.error != null)
-                  TextButton(
-                    onPressed: _loadRecipients,
-                    child: const Text('Could not load recipients. Retry'),
-                  ),
-                if (recipients.items.isEmpty &&
-                    recipients.hasLoaded &&
-                    recipients.error == null)
-                  const ListTile(title: Text('No recipients found.')),
-                for (final recipient in recipients.items)
-                  ListTile(
-                    title: Text(recipient.name),
-                    enabled: !directState.openingConversation,
-                    onTap: () => _openRecipient(recipient.slug),
-                  ),
-                if (recipients.isLoadingMore)
-                  const Center(child: CircularProgressIndicator())
-                else if (recipients.error == null &&
-                    recipients.items.length < recipients.count)
-                  TextButton(
-                    onPressed: _loadRecipients,
-                    child: const Text('Load more recipients'),
-                  ),
-              ],
-            ],
-            if (recipients == null) ...[
               if (inbox?.loading == true && inboxItems.isEmpty)
-                const ListTile(title: Text('Loading conversations…'))
+                const SliverToBoxAdapter(
+                  child: ListTile(title: Text('Loading conversations…')),
+                )
               else if (inbox?.error != null && inboxItems.isEmpty)
-                Center(
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: TextButton(
+                      onPressed: () => ref
+                          .read(inboxUnreadProvider(accountSlug!).notifier)
+                          .refresh(),
+                      child: const Text('Could not load conversations. Retry'),
+                    ),
+                  ),
+                )
+              else if (inboxItems.isEmpty)
+                const SliverToBoxAdapter(
+                  child: ListTile(title: Text('No direct conversations yet.')),
+                ),
+              if (inboxItems.isNotEmpty)
+                SliverList.builder(
+                  itemCount: inboxItems.length,
+                  itemBuilder: (context, index) {
+                    final item = inboxItems[index];
+                    return ListTile(
+                      title: Text(
+                        item.peer.slug == null
+                            ? 'Unknown User'
+                            : item.peer.name,
+                      ),
+                      subtitle: Text(item.lastMessage?.text ?? ''),
+                      trailing: item.isUnread
+                          ? const Icon(Icons.circle, size: 10)
+                          : null,
+                      enabled: !directState.openingConversation,
+                      onTap: () => _selectConversation(item.id),
+                    );
+                  },
+                ),
+              if (inbox?.loadingMore == true)
+                const SliverToBoxAdapter(
+                  child: ListTile(title: Text('Loading more conversations…')),
+                ),
+              if (inbox?.error != null && inboxItems.isNotEmpty)
+                SliverToBoxAdapter(
                   child: TextButton(
                     onPressed: () => ref
                         .read(inboxUnreadProvider(accountSlug!).notifier)
                         .refresh(),
-                    child: const Text('Could not load conversations. Retry'),
+                    child: const Text('Could not refresh conversations. Retry'),
                   ),
+                ),
+            ] else ...[
+              SliverToBoxAdapter(
+                child: ListTile(
+                  title: const Text('Back to conversations'),
+                  leading: const Icon(Icons.arrow_back),
+                  onTap: () => setState(() => _showRecipients = false),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: 16,
+                  ),
+                  child: TextField(
+                    controller: _recipientSearchController,
+                    decoration: const InputDecoration(
+                      hintText: 'Search recipients',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                    onChanged: _searchRecipients,
+                  ),
+                ),
+              ),
+              if (recipients.isLoading && !recipients.hasLoaded)
+                const SliverToBoxAdapter(
+                  child: Center(child: CircularProgressIndicator()),
                 )
-              else if (inboxItems.isEmpty)
-                const ListTile(title: Text('No direct conversations yet.')),
-              for (final item in inboxItems)
-                ListTile(
-                  title: Text(
-                    item.peer.slug == null ? 'Unknown User' : item.peer.name,
+              else ...[
+                if (recipients.error != null)
+                  SliverToBoxAdapter(
+                    child: TextButton(
+                      onPressed: _loadRecipients,
+                      child: const Text('Could not load recipients. Retry'),
+                    ),
                   ),
-                  subtitle: Text(item.lastMessage?.text ?? ''),
-                  trailing: item.isUnread
-                      ? const Icon(Icons.circle, size: 10)
-                      : null,
-                  enabled: !directState.openingConversation,
-                  onTap: () => _selectConversation(item.id),
-                ),
-              if (inbox?.loadingMore == true)
-                const ListTile(title: Text('Loading more conversations…')),
-              if (inbox?.error != null && inboxItems.isNotEmpty)
-                TextButton(
-                  onPressed: () => ref
-                      .read(inboxUnreadProvider(accountSlug!).notifier)
-                      .refresh(),
-                  child: const Text('Could not refresh conversations. Retry'),
-                ),
+                if (recipients.items.isEmpty &&
+                    recipients.hasLoaded &&
+                    recipients.error == null)
+                  const SliverToBoxAdapter(
+                    child: ListTile(title: Text('No recipients found.')),
+                  ),
+                if (recipients.items.isNotEmpty)
+                  SliverList.builder(
+                    itemCount: recipients.items.length,
+                    itemBuilder: (context, index) {
+                      final recipient = recipients.items[index];
+                      return ListTile(
+                        title: Text(recipient.name),
+                        enabled: !directState.openingConversation,
+                        onTap: () => _openRecipient(recipient.slug),
+                      );
+                    },
+                  ),
+                if (recipients.isLoadingMore)
+                  const SliverToBoxAdapter(
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (recipients.error == null &&
+                    recipients.items.length < recipients.count)
+                  SliverToBoxAdapter(
+                    child: TextButton(
+                      onPressed: _loadRecipients,
+                      child: const Text('Load more recipients'),
+                    ),
+                  ),
+              ],
             ],
           ],
         ),
@@ -522,15 +556,8 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
     final conversation = ref.watch(
       messageConversationProvider(selectedConversationId),
     );
-    final cachedConversation =
-        _cachedConversationAccount == accountSlug &&
-            _cachedConversationId == selectedConversationId
-        ? _cachedConversation
-        : null;
     return conversation.when(
-      loading: () => cachedConversation == null
-          ? const Center(child: CircularProgressIndicator())
-          : _buildThread(context, cachedConversation),
+      loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, stackTrace) => Center(
         child: TextButton(
           onPressed: () => ref.invalidate(
@@ -539,12 +566,7 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
           child: const Text('Could not load conversation. Retry'),
         ),
       ),
-      data: (item) {
-        _cachedConversationAccount = accountSlug;
-        _cachedConversationId = selectedConversationId;
-        _cachedConversation = item;
-        return _buildThread(context, item);
-      },
+      data: (item) => _buildThread(context, item),
     );
   }
 

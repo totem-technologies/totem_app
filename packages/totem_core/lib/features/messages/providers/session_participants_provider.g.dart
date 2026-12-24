@@ -59,7 +59,7 @@ final class SessionParticipantsProvider
 }
 
 String _$sessionParticipantsHash() =>
-    r'ec275c58f7a65c44551631a2a365c619313f7086';
+    r'9efd621cbc50f3668d12443a8ac71ea70e323e82';
 
 final class SessionParticipantsFamily extends $Family
     with

@@ -6,6 +6,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 part 'message_sync_provider.g.dart';
 
@@ -90,17 +91,22 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
 
   Future<void> refresh({bool resetRetryBudget = true}) {
     if (!ref.mounted) return Future<void>.value();
+    final pending = _outstanding;
+    if (pending != null) {
+      _refreshRequested = true;
+      return pending;
+    }
     if (resetRetryBudget) _resetRetryBackoff();
     _refreshRequested = true;
     _cancelTimer();
-    final pending = _outstanding;
-    if (pending != null) return pending;
 
     final run = Future.microtask(_drain);
     final completion = run.whenComplete(() {
       _outstanding = null;
       if (ref.mounted &&
           _refreshRequested &&
+          _timer == null &&
+          _retryAttempt < _maxRetries &&
           (_foreground == true || _notificationRequested)) {
         return refresh();
       }
@@ -146,22 +152,28 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
           _resetRetryBackoff();
           continue;
         }
-        await ref.read(threadProvider(conversationId).notifier).refresh();
+        final thread = ref.read(threadProvider(conversationId).notifier);
+        await thread.refresh();
         if (!_isCurrent(account) || _visibleConversationId != conversationId) {
           continue;
         }
-        final conversation = ref
-            .read(inboxUnreadProvider(account))
-            .items
-            .where((item) => item.id == conversationId)
-            .firstOrNull;
-        if (conversation?.isUnread == true &&
+        final conversation = await ref
+            .read(messagesRepositoryProvider)
+            .getConversation(conversationId);
+        if (!_isCurrent(account) || _visibleConversationId != conversationId) {
+          continue;
+        }
+        if (thread.historyUpdatedAt != conversation.historyUpdatedAt) {
+          throw StateError('Conversation changed during thread refresh');
+        }
+        if (conversation.isUnread &&
             _foreground == true &&
-            _isCurrent(account)) {
-          final acknowledged = await ref
-              .read(threadProvider(conversationId).notifier)
-              .acknowledgeRead();
-          if (acknowledged && _isCurrent(account)) {
+            _isCurrent(account) &&
+            _visibleConversationId == conversationId) {
+          final acknowledged = await thread.acknowledgeRead();
+          if (acknowledged &&
+              _isCurrent(account) &&
+              _visibleConversationId == conversationId) {
             await ref
                 .read(inboxUnreadProvider(account).notifier)
                 .markRead(conversationId);
@@ -170,6 +182,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         _resetRetryBackoff();
       } catch (_) {
         _scheduleRetry();
+        break;
       }
     }
   }

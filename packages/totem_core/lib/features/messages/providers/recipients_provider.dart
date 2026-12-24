@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -60,6 +62,9 @@ class Recipients extends _$Recipients {
     );
     _accountSlug = auth.authenticated ? auth.accountSlug : null;
     _pageRequest = null;
+    scheduleMicrotask(() {
+      if (ref.mounted && _accountSlug != null) loadNextPage();
+    });
     return const RecipientsState();
   }
 

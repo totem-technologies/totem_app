@@ -1,16 +1,15 @@
 // Catalog-only copy of the main-tab Messages UI from
 // packages/totem_app/lib/features/messages/screens/messages_screen.dart.
 // Keep it in sync with the app; navigation calls are removed.
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:totem_core/core/config/theme.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
-
-import 'chat_card.dart';
-import 'message_mocks.dart';
-import 'message_search_field.dart';
+import 'package:totem_widgetbook/design/screens/messages/chat_card.dart';
+import 'package:totem_widgetbook/design/screens/messages/message_mocks.dart';
+import 'package:totem_widgetbook/design/screens/messages/message_search_field.dart';
 
 class MessagesScreen extends ConsumerWidget {
   const MessagesScreen({
@@ -38,7 +37,7 @@ class MessagesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final conversations = ref.watch(conversationsProvider);
+    final conversations = ref.watch(inboxUnreadProvider('catalog')).items;
 
     return Scaffold(
       backgroundColor: splitPane ? AppTheme.surfaceCard : AppTheme.cream,
@@ -261,7 +260,7 @@ class _ConversationList extends StatelessWidget {
               DateTime.fromMillisecondsSinceEpoch(0),
           avatarSeed: conv.peer.profileAvatarSeed,
           unreadCount: conv.isUnread ? 1 : 0,
-          isOwnLastMessage: false,
+
           onTap: onConversationTap == null
               ? () {}
               : () => onConversationTap!(conv),

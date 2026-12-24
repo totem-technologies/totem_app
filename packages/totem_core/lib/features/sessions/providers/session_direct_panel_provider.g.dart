@@ -42,7 +42,7 @@ final class SessionDirectPanelProvider
 }
 
 String _$sessionDirectPanelHash() =>
-    r'3dd1882c514b4af62c031114d67417a30ca7e913';
+    r'5006b5fc947c26ab879fd3ed2ab7395af8c6dde0';
 
 abstract class _$SessionDirectPanel extends $Notifier<SessionDirectPanelState> {
   SessionDirectPanelState build();

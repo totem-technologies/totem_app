@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -233,8 +232,7 @@ class PrivateThreadContent extends ConsumerWidget {
     final currentUserSlug = ref.watch(authControllerProvider).user?.slug.value;
     final pending = notifier.pendingMessages;
     final sendEnabled =
-        canSend &&
-        (notifier.canSend ?? true) &&
+        (notifier.canSend ?? canSend) &&
         messages.hasValue &&
         !messages.hasError &&
         !notifier.isRevoked;
@@ -437,42 +435,21 @@ class PrivateThreadContent extends ConsumerWidget {
                               Size(170, 0),
                             ),
                           ),
-                          builder: (context, controller, _) => Focus(
-                            onKeyEvent: (_, event) {
-                              if (event is KeyDownEvent &&
-                                  (event.logicalKey ==
-                                          LogicalKeyboardKey.contextMenu ||
-                                      event.logicalKey ==
-                                          LogicalKeyboardKey.enter ||
-                                      event.logicalKey ==
-                                          LogicalKeyboardKey.space ||
-                                      (event.logicalKey ==
-                                              LogicalKeyboardKey.f10 &&
-                                          HardwareKeyboard
-                                              .instance
-                                              .isShiftPressed))) {
-                                controller.open();
-                                return KeyEventResult.handled;
-                              }
-                              return KeyEventResult.ignored;
-                            },
-                            child: MouseRegion(
-                              onEnter: (_) => controller.open(),
-                              child: GestureDetector(
-                                onSecondaryTapDown: (details) => controller
-                                    .open(position: details.globalPosition),
-                                child: MessageBubble(
-                                  text: message.deletedAt.value == null
-                                      ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
-                                      : 'Message deleted',
-                                  timestamp: DateFormat.jm().format(
-                                    message.sentAt.toLocal(),
-                                  ),
-                                  isOwn: isOwn,
-                                  onLongPress: controller.open,
-                                ),
-                              ),
+                          builder: (context, controller, _) => MessageBubble(
+                            text: message.deletedAt.value == null
+                                ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
+                                : 'Message deleted',
+                            timestamp: DateFormat.jm().format(
+                              message.sentAt.toLocal(),
                             ),
+                            isOwn: isOwn,
+                            actionOpen: true,
+                            action: IconButton(
+                              tooltip: 'Message actions',
+                              onPressed: controller.open,
+                              icon: const Icon(Icons.more_vert),
+                            ),
+                            onLongPress: controller.open,
                           ),
                         ),
                       ],
@@ -502,7 +479,7 @@ class PrivateThreadContent extends ConsumerWidget {
                         ),
                       );
                     }
-                    return false;
+                    return true;
                   }
                 }
               : null,
