@@ -9,6 +9,7 @@ import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 
@@ -146,7 +147,17 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await chat.unsend(message);
+    final outcome = await chat.unsend(message);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome == ChatSendOutcome.sent
+              ? 'Message unsent.'
+              : 'Could not unsend message. Please try again.',
+        ),
+      ),
+    );
   }
 
   void _setDirectChatMode(bool direct) {
@@ -289,6 +300,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
                     defaultTargetPlatform != TargetPlatform.android &&
                     defaultTargetPlatform != TargetPlatform.iOS &&
                     defaultTargetPlatform != TargetPlatform.fuchsia,
+                maxLength: 2000,
                 onSend: send,
               ),
           ],
@@ -321,6 +333,9 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   String _recipientSearch = '';
   bool _showRecipients = false;
   String? _loadedInboxAccount;
+  String? _cachedConversationAccount;
+  String? _cachedConversationId;
+  ConversationSummarySchema? _cachedConversation;
 
   @override
   void dispose() {
@@ -358,6 +373,20 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   @override
   Widget build(BuildContext context) {
     final selectedConversationId = widget.conversationId;
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
+    ref.listen(authControllerProvider.select((auth) => auth.user?.slug.value), (
+      previousAccount,
+      nextAccount,
+    ) {
+      if (previousAccount == nextAccount) return;
+      _loadedInboxAccount = null;
+      _cachedConversation = null;
+      _cachedConversationAccount = null;
+      _cachedConversationId = null;
+      ref.read(sessionDirectPanelProvider.notifier).clearConversation();
+    });
 
     final inboxItems = ref.watch(conversationsProvider);
     final directState = ref.watch(sessionDirectPanelProvider);
@@ -370,9 +399,6 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
       Future.microtask(_loadRecipients);
     }
     if (selectedConversationId == null) {
-      final accountSlug = ref.watch(
-        authControllerProvider.select((auth) => auth.user?.slug.value),
-      );
       final inbox = accountSlug == null
           ? null
           : ref.watch(inboxUnreadProvider(accountSlug));
@@ -453,14 +479,39 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
               ],
             ],
             if (recipients == null) ...[
-              if (inboxItems.isEmpty)
+              if (inbox?.loading == true && inboxItems.isEmpty)
+                const ListTile(title: Text('Loading conversations…'))
+              else if (inbox?.error != null && inboxItems.isEmpty)
+                Center(
+                  child: TextButton(
+                    onPressed: () => ref
+                        .read(inboxUnreadProvider(accountSlug!).notifier)
+                        .refresh(),
+                    child: const Text('Could not load conversations. Retry'),
+                  ),
+                )
+              else if (inboxItems.isEmpty)
                 const ListTile(title: Text('No direct conversations yet.')),
               for (final item in inboxItems)
                 ListTile(
-                  title: Text(item.peer.name),
+                  title: Text(
+                    item.peer.slug == null ? 'Unknown User' : item.peer.name,
+                  ),
                   subtitle: Text(item.lastMessage?.text ?? ''),
+                  trailing: item.isUnread
+                      ? const Icon(Icons.circle, size: 10)
+                      : null,
                   enabled: !directState.openingConversation,
                   onTap: () => _selectConversation(item.id),
+                ),
+              if (inbox?.loadingMore == true)
+                const ListTile(title: Text('Loading more conversations…')),
+              if (inbox?.error != null && inboxItems.isNotEmpty)
+                TextButton(
+                  onPressed: () => ref
+                      .read(inboxUnreadProvider(accountSlug!).notifier)
+                      .refresh(),
+                  child: const Text('Could not refresh conversations. Retry'),
                 ),
             ],
           ],
@@ -471,8 +522,15 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
     final conversation = ref.watch(
       messageConversationProvider(selectedConversationId),
     );
+    final cachedConversation =
+        _cachedConversationAccount == accountSlug &&
+            _cachedConversationId == selectedConversationId
+        ? _cachedConversation
+        : null;
     return conversation.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () => cachedConversation == null
+          ? const Center(child: CircularProgressIndicator())
+          : _buildThread(context, cachedConversation),
       error: (error, stackTrace) => Center(
         child: TextButton(
           onPressed: () => ref.invalidate(
@@ -481,31 +539,57 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
           child: const Text('Could not load conversation. Retry'),
         ),
       ),
-      data: (item) => Column(
-        children: [
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: widget.onBackToInbox,
-              icon: const Icon(Icons.arrow_back),
-              label: const Text('Back to conversations'),
-            ),
-          ),
-          Expanded(
-            child: PrivateThreadContent(
-              key: ValueKey(item.id),
-              conversationId: item.id,
-              canSend: item.canSend,
+      data: (item) {
+        _cachedConversationAccount = accountSlug;
+        _cachedConversationId = selectedConversationId;
+        _cachedConversation = item;
+        return _buildThread(context, item);
+      },
+    );
+  }
 
-              padding: _messageListPadding,
-              itemSpacing: 14,
-              composerHint: item.canSend
-                  ? 'Message privately'
-                  : 'Messaging is unavailable',
+  Widget _buildThread(BuildContext context, ConversationSummarySchema item) {
+    return Column(
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.peer.slug == null ? 'Unknown User' : item.peer.name,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const Chip(label: Text('Private')),
+              ],
             ),
           ),
-        ],
-      ),
+        ),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: widget.onBackToInbox,
+            icon: const Icon(Icons.arrow_back),
+            label: const Text('Back to conversations'),
+          ),
+        ),
+        Expanded(
+          child: PrivateThreadContent(
+            key: ValueKey(item.id),
+            conversationId: item.id,
+            canSend: item.canSend,
+
+            padding: _messageListPadding,
+            itemSpacing: 14,
+            composerHint: item.canSend
+                ? 'Message privately'
+                : 'Messaging is unavailable',
+          ),
+        ),
+      ],
     );
   }
 }

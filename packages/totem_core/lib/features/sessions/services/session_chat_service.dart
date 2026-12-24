@@ -45,7 +45,10 @@ class SessionChatService extends ChangeNotifier {
   // prevents an out-of-order original from appearing.
   final Set<_MessageKey> _seen = {};
   final Set<String> _sendingIds = {};
+  final Set<String> _confirmedSends = {};
+  final Set<String> _confirmedUnsendIds = {};
   final Map<SessionChatMessage, Future<ChatSendOutcome>> _unsending = {};
+  final Map<String, String> _retryIds = {};
   List<SessionChatMessage> _messages = const [];
   List<SessionChatMessage> get messages => _messages;
   Object? lastError;
@@ -86,8 +89,10 @@ class SessionChatService extends ChangeNotifier {
       if (action == 'send' && EveryoneMessageSentPayload.canParse(json)) {
         final payload = EveryoneMessageSentPayload.fromJson(json);
         final isLocalEcho =
-            _sendingIds.contains(payload.messageId) &&
+            (_sendingIds.contains(payload.messageId) ||
+                _retryIds.containsValue(payload.messageId)) &&
             transport()?.localIdentity == identity;
+        if (isLocalEcho) _confirmedSends.add(payload.messageId);
         add(
           SessionChatMessage(
             message: payload.message,
@@ -103,6 +108,9 @@ class SessionChatService extends ChangeNotifier {
       } else if (action == 'unsend' &&
           EveryoneMessageUnsentPayload.canParse(json)) {
         final payload = EveryoneMessageUnsentPayload.fromJson(json);
+        if (identity == transport()?.localIdentity) {
+          _confirmedUnsendIds.add(payload.messageId);
+        }
         _remove((identity, payload.messageId));
       }
     } on FormatException {
@@ -113,8 +121,16 @@ class SessionChatService extends ChangeNotifier {
   Future<ChatSendOutcome> send(String text) async {
     final connection = transport();
     if (_disposed || !isChatOpen()) return ChatSendOutcome.disconnected;
-    if (text.trim().isEmpty) return ChatSendOutcome.invalidMessage;
+    if (text.trim().isEmpty || text.runes.length > 2000) {
+      return ChatSendOutcome.invalidMessage;
+    }
     if (!isKeeper()) return ChatSendOutcome.unauthorized;
+    final retryId = _retryIds[text];
+    if (retryId != null && _confirmedSends.remove(retryId)) {
+      _retryIds.remove(text);
+      lastError = null;
+      return ChatSendOutcome.sent;
+    }
     if (connection?.localIdentity == null ||
         connection?.connectionState !=
             SessionTransportConnectionState.connected) {
@@ -124,7 +140,7 @@ class SessionChatService extends ChangeNotifier {
     final message = SessionChatMessage(
       message: text,
       timestamp: _now().millisecondsSinceEpoch,
-      id: _createId(),
+      id: retryId ?? _createId(),
       sender: true,
       senderIdentity: local,
       participant: connection.participants
@@ -133,6 +149,7 @@ class SessionChatService extends ChangeNotifier {
     );
     final generation = _generation;
     _sendingIds.add(message.id);
+    _confirmedSends.remove(message.id);
     try {
       await sendEveryoneMessage(
         EveryoneMessageRequest(
@@ -145,13 +162,21 @@ class SessionChatService extends ChangeNotifier {
         return ChatSendOutcome.disconnected;
       }
       lastError = null;
+      _confirmedSends.remove(message.id);
+      _retryIds.remove(text);
       _addLocalMessage(message);
       return ChatSendOutcome.sent;
     } catch (error) {
       if (_disposed || generation != _generation) {
         return ChatSendOutcome.disconnected;
       }
+      if (_confirmedSends.remove(message.id)) {
+        lastError = null;
+        _retryIds.remove(text);
+        return ChatSendOutcome.sent;
+      }
       lastError = error;
+      _retryIds[text] = message.id;
       return ChatSendOutcome.failed;
     } finally {
       _sendingIds.remove(message.id);
@@ -200,11 +225,16 @@ class SessionChatService extends ChangeNotifier {
           return ChatSendOutcome.disconnected;
         }
         lastError = null;
+        _confirmedUnsendIds.remove(message.id);
         _remove(_key(message));
         return ChatSendOutcome.sent;
       } catch (error) {
         if (_disposed || generation != _generation) {
           return ChatSendOutcome.disconnected;
+        }
+        if (_confirmedUnsendIds.remove(message.id)) {
+          lastError = null;
+          return ChatSendOutcome.sent;
         }
         lastError = error;
         return ChatSendOutcome.failed;
@@ -235,6 +265,9 @@ class SessionChatService extends ChangeNotifier {
     cancelPending();
     _seen.clear();
     _sendingIds.clear();
+    _confirmedSends.clear();
+    _confirmedUnsendIds.clear();
+    _retryIds.clear();
     _unsending.clear();
     _messages = const [];
     super.dispose();

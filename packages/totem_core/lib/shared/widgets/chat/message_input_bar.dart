@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/shared/widgets/code_point_length_limiter.dart';
 
 /// Pill composer + circular send button shared by DMs and session chat.
 class MessageInputBar extends StatefulWidget {
@@ -13,7 +14,11 @@ class MessageInputBar extends StatefulWidget {
     this.hintText = 'Type a message...',
     this.enabled = true,
     this.autofocus = false,
+    this.maxLength = 4000,
+    this.controller,
   });
+
+  static const maxMessageLength = 4000;
 
   /// Returns false when the message was rejected, in which case the composer
   /// keeps the text so the user can retry instead of losing it.
@@ -27,27 +32,33 @@ class MessageInputBar extends StatefulWidget {
   final bool enabled;
 
   final bool autofocus;
+  final int maxLength;
+  final TextEditingController? controller;
 
   @override
   State<MessageInputBar> createState() => _MessageInputBarState();
 }
 
 class _MessageInputBarState extends State<MessageInputBar> {
-  final _controller = TextEditingController();
+  final _internalController = TextEditingController();
   final _focusNode = FocusNode();
+
+  TextEditingController get _controller =>
+      widget.controller ?? _internalController;
   var _isSubmitting = false;
 
   @override
   void dispose() {
     _focusNode.dispose();
-    _controller.dispose();
+    _internalController.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (!widget.enabled || _isSubmitting) return;
-    final text = _controller.text.trim();
-    if (text.isEmpty) return;
+    final draft = _controller.text;
+    final text = draft.trim();
+    if (text.isEmpty || text.runes.length > widget.maxLength) return;
     final onSend = widget.onSend;
     if (onSend == null) return;
 
@@ -55,7 +66,7 @@ class _MessageInputBarState extends State<MessageInputBar> {
     try {
       final accepted = await onSend(text);
       if (!mounted || !accepted) return;
-      _controller.clear();
+      if (_controller.text == draft) _controller.clear();
     } catch (error, stackTrace) {
       logger.e(
         'Error sending chat message',
@@ -92,6 +103,8 @@ class _MessageInputBarState extends State<MessageInputBar> {
                     autofocus: widget.autofocus,
                     minLines: 1,
                     maxLines: 3,
+                    maxLength: widget.maxLength,
+                    inputFormatters: [codePointLengthLimiter(widget.maxLength)],
                     textInputAction: TextInputAction.send,
                     onEditingComplete: _focusNode.requestFocus,
                     onFieldSubmitted: (_) => unawaited(_submit()),

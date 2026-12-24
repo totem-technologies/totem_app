@@ -12,6 +12,7 @@ import 'package:totem_app/features/messages/screens/session_participants_screen.
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
 import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
@@ -97,6 +98,61 @@ void main() {
       }
     },
   );
+
+  test(
+    'resending unchanged bulk content after dismissing failure reuses IDs',
+    () async {
+      final repository = _ComposeRepository()..failNextSend = true;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = composeToParticipantsProvider('session');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(provider.notifier);
+      notifier.seedRecipients(['one', 'two']);
+
+      check(await notifier.send('unchanged text')).isFalse();
+      final failedIds = repository.sent.single.$2;
+      check(await notifier.send('unchanged text')).isTrue();
+
+      check(repository.sent.last.$2).deepEquals(failedIds);
+    },
+  );
+
+  test('changed bulk content gets fresh client IDs after a failure', () async {
+    final repository = _ComposeRepository()..failNextSend = true;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = composeToParticipantsProvider('session');
+    final subscription = container.listen(provider, (_, _) {});
+    addTearDown(subscription.close);
+    final notifier = container.read(provider.notifier);
+    notifier.seedRecipients(['one', 'two']);
+
+    check(await notifier.send('first text')).isFalse();
+    final failedIds = repository.sent.single.$2;
+    check(await notifier.send('edited text')).isTrue();
+
+    check(repository.sent.last.$1).equals('edited text');
+    check(
+      repository.sent.last.$2.keys.toSet(),
+    ).deepEquals(failedIds.keys.toSet());
+    for (final recipient in failedIds.keys) {
+      check(
+        repository.sent.last.$2[recipient] == failedIds[recipient],
+      ).isFalse();
+    }
+  });
 
   test('compose send completes safely after provider disposal', () async {
     final repository = _ComposeRepository();
@@ -252,6 +308,7 @@ void main() {
     check(tester.widgetList(find.text('Other participant'))).length.equals(1);
     await tester.tap(find.text('Other participant'));
     await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.pump();
     repository.failNextSend = true;
     await tester.tap(find.text('Send to 1 participant'));
     await tester.pumpAndSettle();
@@ -276,6 +333,76 @@ void main() {
       ),
     ).length.equals(1);
   });
+
+  testWidgets('bulk compose explains a network send failure', (tester) async {
+    final repository = _ComposeRepository()
+      ..failNextSend = true
+      ..sendError = AppNetworkException.noConnection();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: MaterialApp(
+          home: ComposeToParticipantsScreen(session: _session()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Hello');
+    await tester.pump();
+    await tester.tap(find.text('Send to 2 participants'));
+    await tester.pumpAndSettle();
+
+    check(
+      tester.widgetList(
+        find.text(
+          'We couldn\'t reach the server. Check your connection and try again.',
+        ),
+      ),
+    ).length.equals(1);
+  });
+
+  testWidgets(
+    'bulk compose enforces its message limit and rejects blank text',
+    (tester) async {
+      final repository = _ComposeRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(_TestAuthController.new),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: MaterialApp(
+            home: ComposeToParticipantsScreen(session: _session()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final field = find.byType(TextField);
+      await tester.enterText(field, '   ');
+      check(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      ).isNull();
+
+      await tester.enterText(field, List.filled(4001, 'x').join());
+      await tester.pump();
+      check(
+        tester.widget<TextField>(field).controller!.text.length,
+      ).equals(4000);
+      check(
+        tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed,
+      ).isNotNull();
+
+      await tester.enterText(field, List.filled(1334, '👩‍💻').join());
+      await tester.pump();
+      check(
+        tester.widget<TextField>(field).controller!.text.runes.length,
+      ).equals(4000);
+    },
+  );
 
   testWidgets(
     'select all explains the 100-recipient limit and preserves selection',
@@ -642,6 +769,7 @@ class _ComposeRepository implements MessagesRepository {
   var participantTotal = 2;
   int? incompleteAfterOffset;
   var failNextSend = false;
+  Object? sendError;
   Completer<BulkMessageResponseSchema>? pendingResponse;
   Completer<PagedSessionParticipantSchema>? pendingParticipants;
   BulkMessageResponseSchema? responseOverride;
@@ -684,7 +812,7 @@ class _ComposeRepository implements MessagesRepository {
     if (pending != null) return pending.future;
     if (failNextSend) {
       failNextSend = false;
-      throw StateError('Send failed');
+      throw sendError ?? StateError('Send failed');
     }
     return responseOverride ??
         BulkMessageResponseSchema(

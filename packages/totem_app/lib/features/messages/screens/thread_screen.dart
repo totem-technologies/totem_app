@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:go_router/go_router.dart';
 
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 
@@ -12,8 +14,6 @@ import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
-
-import '../widgets/day_separator.dart';
 
 class ThreadScreen extends ConsumerStatefulWidget {
   const ThreadScreen({
@@ -31,6 +31,8 @@ class ThreadScreen extends ConsumerStatefulWidget {
 
 class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   MessageSync? _messageSync;
+  final _draftController = TextEditingController();
+  String? _loadedAccount;
 
   @override
   void didChangeDependencies() {
@@ -42,6 +44,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   void didUpdateWidget(covariant ThreadScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversationId != widget.conversationId) {
+      _draftController.clear();
       _reportVisibility();
     }
   }
@@ -49,6 +52,7 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
   @override
   void dispose() {
     _messageSync?.clearVisibleConversation(widget.conversationId);
+    _draftController.dispose();
     super.dispose();
   }
 
@@ -68,15 +72,33 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final conversation = ref.watch(
+    final accountProvider = authControllerProvider.select(
+      (value) => value.status == AuthStatus.authenticated
+          ? value.user?.slug.value
+          : null,
+    );
+    ref.listen(accountProvider, (previous, next) {
+      if (previous != next) _draftController.clear();
+    });
+    final account = ref.watch(accountProvider);
+    final watchedConversation = ref.watch(
       messageConversationProvider(widget.conversationId),
     );
+    final conversation = _loadedAccount != account
+        ? watchedConversation.unwrapPrevious()
+        : watchedConversation;
     return conversation.when(
-      skipLoadingOnReload: false,
-      loading: () => const Scaffold(
-        backgroundColor: AppTheme.cream,
-        body: Center(child: CircularProgressIndicator()),
-      ),
+      skipLoadingOnReload: true,
+      loading: () {
+        final previous = conversation.value;
+        if (previous != null && _loadedAccount == account && account != null) {
+          return _conversationScreen(previous);
+        }
+        return const Scaffold(
+          backgroundColor: AppTheme.cream,
+          body: Center(child: CircularProgressIndicator()),
+        );
+      },
       error: (error, stackTrace) => Scaffold(
         backgroundColor: AppTheme.cream,
         body: Center(
@@ -94,7 +116,15 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           ),
         ),
       ),
-      data: (conversation) => Scaffold(
+      data: (conversation) {
+        _loadedAccount = account;
+        return _conversationScreen(conversation);
+      },
+    );
+  }
+
+  Widget _conversationScreen(ConversationSummarySchema conversation) =>
+      Scaffold(
         backgroundColor: AppTheme.cream,
         body: Column(
           children: [
@@ -104,16 +134,14 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
                 conversationId: widget.conversationId,
                 canSend: conversation.canSend,
                 sessionSlug: widget.sessionSlug,
+                draftController: _draftController,
                 padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
                 itemSpacing: 19,
-                footer: const DaySeparator(label: 'Today'),
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
+      );
 }
 
 class _ThreadHeader extends StatelessWidget {

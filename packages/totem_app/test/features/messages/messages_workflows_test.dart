@@ -504,6 +504,23 @@ void main() {
     });
     await tester.pump();
     check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+    await tester.enterText(find.byType(TextField), 'unsent draft');
+
+    final sameAccountRefresh = Completer<ConversationSummarySchema>();
+    repository.pendingConversation = sameAccountRefresh;
+    container.invalidate(conversationProvider);
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+    check(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+    ).equals('unsent draft');
+
+    sameAccountRefresh.complete(
+      repository._inboxItem('conversation', 'Keeper'),
+    );
+    await tester.pump();
+    await tester.pump();
 
     final pendingConversation = Completer<ConversationSummarySchema>();
     repository.pendingConversation = pendingConversation;
@@ -522,6 +539,47 @@ void main() {
     await tester.pump();
     await tester.pump();
     check(tester.widgetList(find.text('New keeper'))).length.equals(1);
+    check(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+    ).equals('');
+    await tester.enterText(find.byType(TextField), 'user B draft');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: ThreadScreen(conversationId: 'other-conversation'),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    check(
+      tester.widget<TextField>(find.byType(TextField)).controller?.text,
+    ).equals('');
+
+    final deniedRefresh = Completer<ConversationSummarySchema>();
+    repository.pendingConversation = deniedRefresh;
+    final otherConversationProvider = messageConversationProvider(
+      'other-conversation',
+    );
+    container.invalidate(otherConversationProvider);
+    await tester.pump();
+    deniedRefresh.completeError(StateError('404'));
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('New keeper'))).length.equals(0);
+    check(
+      tester.widgetList(find.text('Could not load conversation.')),
+    ).isNotEmpty();
+
+    final requestsBeforeRevocation = repository.conversationRequests;
+    auth.switchAccount(null);
+    await tester.pump();
+    await tester.pump();
+    check(repository.conversationRequests).equals(requestsBeforeRevocation);
+    check(
+      tester.widgetList(find.text('Could not load conversation.')),
+    ).isNotEmpty();
   });
 
   testWidgets('messages screen gives a recoverable error state', (

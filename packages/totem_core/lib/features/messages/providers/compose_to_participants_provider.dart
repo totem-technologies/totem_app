@@ -6,6 +6,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/models/bulk_message_recipient_schema.dart';
 import 'package:totem_core/core/api/api_client/models/bulk_send_message_schema.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
@@ -55,6 +56,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
 
   Future<bool>? _sending;
   BulkSendMessageSchema? _retryRequest;
+  Object? lastSendError;
 
   @override
   ComposeToParticipantsState build(String sessionSlug) {
@@ -174,7 +176,13 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       return Future.syncValue(false);
     }
     if (_sending case final pending?) return pending;
-    final request = _newRequest(message, recipients);
+    final retryRequest = _retryRequest;
+    final request =
+        retryRequest != null &&
+            retryRequest.text == message &&
+            _recipientsMatch(retryRequest, recipients)
+        ? retryRequest
+        : _newRequest(message, recipients);
     _retryRequest = request;
     return _startSend(request);
   }
@@ -185,6 +193,20 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
     final request = _retryRequest;
     if (request == null) return Future.syncValue(false);
     return _startSend(request);
+  }
+
+  bool _recipientsMatch(
+    BulkSendMessageSchema request,
+    List<String> recipients,
+  ) {
+    final requestRecipients = request.recipients
+        .map((recipient) => recipient.recipientSlug)
+        .toSet();
+    final recipientSet = recipients.toSet();
+    return requestRecipients.length == request.recipients.length &&
+        recipientSet.length == recipients.length &&
+        requestRecipients.length == recipientSet.length &&
+        requestRecipients.containsAll(recipientSet);
   }
 
   BulkSendMessageSchema _newRequest(String text, List<String> recipients) =>
@@ -221,6 +243,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       return false;
     }
     state = state.copyWith(isSending: true);
+    lastSendError = null;
     try {
       final response = await ref
           .read(messagesRepositoryProvider)
@@ -234,11 +257,15 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
       final responseIds = response.items
           .map((item) => item.clientMessageId)
           .toSet();
-      if (!ref.mounted ||
-          _accountSlug != accountSlug ||
-          responseIds.length != response.items.length ||
+      if (!ref.mounted || _accountSlug != accountSlug) return false;
+      if (responseIds.length != response.items.length ||
           responseIds.length != requestedIds.length ||
           !responseIds.containsAll(requestedIds)) {
+        _retryRequest = request;
+        lastSendError = AppDataException(
+          'Bulk message response did not match the request',
+          code: 'INVALID_BULK_MESSAGE_RESPONSE',
+        );
         return false;
       }
       _retryRequest = null;
@@ -250,9 +277,10 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
         } catch (_) {}
       }
       return ref.mounted && _accountSlug == accountSlug && isCurrentSend();
-    } catch (_) {
+    } catch (error) {
       if (ref.mounted && _accountSlug == accountSlug && isCurrentSend()) {
         _retryRequest = request;
+        lastSendError = error;
       }
       return false;
     } finally {

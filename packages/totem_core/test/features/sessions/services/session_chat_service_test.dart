@@ -133,6 +133,56 @@ void main() {
     },
   );
 
+  test('send echo before API failure confirms the send', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected
+      ..participants = [_keeper];
+    final error = StateError('response timed out');
+    late SessionChatService service;
+    service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (_) async {
+        service.receive(
+          SessionTransportPacket(
+            topic: SessionCommunicationTopics.everyoneMessage.topic,
+            bytes: utf8.encode(
+              jsonEncode({
+                'action': 'send',
+                'message_id': 'echoed-send',
+                'message': 'Confirmed',
+              }),
+            ),
+          ),
+        );
+        throw error;
+      },
+      createId: () => 'echoed-send',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+
+    check(await service.send('Confirmed')).equals(ChatSendOutcome.sent);
+    check(service.lastError).isNull();
+    check(service.messages).length.equals(1);
+    check(service.messages.single.isOwnedBy('keeper')).isTrue();
+  });
+
+  test('separate identical successful sends receive different IDs', () async {
+    final h = _Harness(keeper: true);
+    addTearDown(h.dispose);
+
+    await h.service.send('Again');
+    await h.service.send('Again');
+
+    check(
+      h.requests.map((request) => request.messageId),
+    ).deepEquals(['message-0', 'message-1']);
+  });
+
   test(
     'closing the panel does not cancel a send in an active session',
     () async {
@@ -162,6 +212,141 @@ void main() {
       check(service.messages.single.message).equals('Still in session');
     },
   );
+
+  test('failed Everyone retry reuses its ID and succeeds once', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected;
+    final requests = <EveryoneMessageRequest>[];
+    var fail = true;
+    final service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (request) async {
+        requests.add(request);
+        if (fail) throw StateError('ambiguous response');
+      },
+      createId: () => 'stable-message-id',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+
+    check(await service.send('Retry me')).equals(ChatSendOutcome.failed);
+    fail = false;
+    check(await service.send('Retry me')).equals(ChatSendOutcome.sent);
+    check(
+      requests.map((request) => request.messageId),
+    ).deepEquals(['stable-message-id', 'stable-message-id']);
+    check(service.messages).length.equals(1);
+  });
+
+  test('late send echo confirms a failed request before retry', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected
+      ..participants = [_keeper];
+    final requests = <EveryoneMessageRequest>[];
+    final service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (request) async {
+        requests.add(request);
+        throw StateError('response timed out');
+      },
+      createId: () => 'late-echo-message',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+
+    check(
+      await service.send('Echo arrived late'),
+    ).equals(ChatSendOutcome.failed);
+    service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        bytes: utf8.encode(
+          jsonEncode({
+            'action': 'send',
+            'message_id': 'late-echo-message',
+            'message': 'Echo arrived late',
+          }),
+        ),
+      ),
+    );
+
+    check(service.messages).length.equals(1);
+    check(service.messages.single.isOwnedBy('keeper')).isTrue();
+    check(await service.send('Echo arrived late')).equals(ChatSendOutcome.sent);
+    check(requests).length.equals(1);
+    check(service.messages).length.equals(1);
+  });
+
+  test(
+    'multiple ambiguous sends retain their own IDs until late echoes',
+    () async {
+      final connection = FakeSessionTransport()
+        ..localIdentity = 'keeper'
+        ..connectionState = SessionTransportConnectionState.connected
+        ..participants = [_keeper];
+      final requests = <EveryoneMessageRequest>[];
+      var nextId = 0;
+      final service = SessionChatService(
+        transport: () => connection,
+        keeperIdentity: () => 'keeper',
+        isKeeper: () => true,
+        isChatOpen: () => true,
+        sendEveryoneMessage: (request) async {
+          requests.add(request);
+          throw StateError('response timed out');
+        },
+        createId: () => 'ambiguous-${nextId++}',
+      );
+      addTearDown(service.dispose);
+      addTearDown(connection.dispose);
+
+      check(await service.send('First pending')).equals(ChatSendOutcome.failed);
+      check(
+        await service.send('Second pending'),
+      ).equals(ChatSendOutcome.failed);
+      for (final (id, text) in [
+        ('ambiguous-0', 'First pending'),
+        ('ambiguous-1', 'Second pending'),
+      ]) {
+        service.receive(
+          SessionTransportPacket(
+            topic: SessionCommunicationTopics.everyoneMessage.topic,
+            bytes: utf8.encode(
+              jsonEncode({'action': 'send', 'message_id': id, 'message': text}),
+            ),
+          ),
+        );
+      }
+
+      check(service.messages).length.equals(2);
+      check(
+        service.messages.every((message) => message.isOwnedBy('keeper')),
+      ).isTrue();
+      check(await service.send('First pending')).equals(ChatSendOutcome.sent);
+      check(await service.send('Second pending')).equals(ChatSendOutcome.sent);
+      check(requests).length.equals(2);
+      check(service.messages).length.equals(2);
+    },
+  );
+
+  test('Everyone message length uses Unicode code points', () async {
+    final h = _Harness(keeper: true);
+    addTearDown(h.dispose);
+
+    check(await h.service.send('${'x' * 1999}😀')).equals(ChatSendOutcome.sent);
+    check(
+      await h.service.send('${'x' * 1999}😀x'),
+    ).equals(ChatSendOutcome.invalidMessage);
+    check(h.requests).length.equals(1);
+  });
 
   test('non-Keeper cannot send an Everyone message', () async {
     final h = _Harness();
@@ -214,6 +399,115 @@ void main() {
       check(h.connection.publications).isEmpty();
     },
   );
+
+  test('unsend echo before API failure confirms the unsend', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected;
+    late SessionChatService service;
+    service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (request) async {
+        if (request.action == EveryoneMessageRequestAction.unsend) {
+          service.receive(
+            SessionTransportPacket(
+              topic: SessionCommunicationTopics.everyoneMessage.topic,
+              bytes: utf8.encode(
+                jsonEncode({
+                  'action': 'unsend',
+                  'message_id': request.messageId,
+                }),
+              ),
+            ),
+          );
+          throw StateError('response timed out');
+        }
+      },
+      createId: () => 'echoed-unsend',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+    await service.send('Remove after echo');
+
+    final message = service.messages.single;
+    check(await service.unsend(message)).equals(ChatSendOutcome.sent);
+    check(service.messages).isEmpty();
+    check(service.lastError).isNull();
+  });
+
+  test('concurrent unsends deduplicate and resolve from server echo', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected;
+    final response = Completer<void>();
+    var unsendRequests = 0;
+    late SessionChatService service;
+    service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (request) {
+        if (request.action == EveryoneMessageRequestAction.unsend) {
+          unsendRequests++;
+          return response.future;
+        }
+        return Future<void>.value();
+      },
+      createId: () => 'deduplicated-unsend',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+    await service.send('Remove once');
+    final message = service.messages.single;
+
+    final first = service.unsend(message);
+    final second = service.unsend(message);
+    service.receive(
+      SessionTransportPacket(
+        topic: SessionCommunicationTopics.everyoneMessage.topic,
+        bytes: utf8.encode(
+          jsonEncode({'action': 'unsend', 'message_id': message.id}),
+        ),
+      ),
+    );
+    response.completeError(StateError('response timed out'));
+
+    check(await first).equals(ChatSendOutcome.sent);
+    check(await second).equals(ChatSendOutcome.sent);
+    check(unsendRequests).equals(1);
+    check(service.messages).isEmpty();
+  });
+
+  test('failed unsend keeps history and exposes a failed outcome', () async {
+    final connection = FakeSessionTransport()
+      ..localIdentity = 'keeper'
+      ..connectionState = SessionTransportConnectionState.connected;
+    final service = SessionChatService(
+      transport: () => connection,
+      keeperIdentity: () => 'keeper',
+      isKeeper: () => true,
+      isChatOpen: () => true,
+      sendEveryoneMessage: (request) async {
+        if (request.action == EveryoneMessageRequestAction.unsend) {
+          throw StateError('API unavailable');
+        }
+      },
+      createId: () => 'message-to-unsend',
+    );
+    addTearDown(service.dispose);
+    addTearDown(connection.dispose);
+    await service.send('Keep this visible');
+
+    check(
+      await service.unsend(service.messages.single),
+    ).equals(ChatSendOutcome.failed);
+    check(service.messages.single.message).equals('Keep this visible');
+    check(service.lastError).isA<StateError>();
+  });
 
   test('server Everyone events are parsed, deduplicated, and unsent', () async {
     final h = _Harness();

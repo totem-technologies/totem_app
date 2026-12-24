@@ -10,6 +10,7 @@ import 'package:totem_core/features/sessions/admission/session_admission_overlay
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
@@ -195,6 +196,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           widget.connectionState == RoomConnectionState.connected);
 
   void _openSessionChat() {
+    ref.read(sessionDirectPanelProvider.notifier).clearConversation();
     ref.read(sessionPresentationProvider.notifier).openDirectChat();
   }
 

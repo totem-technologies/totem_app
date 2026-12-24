@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
@@ -16,6 +17,7 @@ class PrivateThreadContent extends ConsumerWidget {
     required this.canSend,
     this.sessionSlug,
     this.controller,
+    this.draftController,
     this.padding = EdgeInsets.zero,
     this.itemSpacing = 0,
     this.reverse = true,
@@ -28,6 +30,7 @@ class PrivateThreadContent extends ConsumerWidget {
   final bool canSend;
   final String? sessionSlug;
   final ScrollController? controller;
+  final TextEditingController? draftController;
   final EdgeInsetsGeometry padding;
   final double itemSpacing;
   final bool reverse;
@@ -117,6 +120,131 @@ class PrivateThreadContent extends ConsumerWidget {
     }
   }
 
+  Future<void> _correctPendingMessage(
+    BuildContext context,
+    WidgetRef ref,
+    PendingMessage message,
+  ) async {
+    var text = message.text;
+    final correctedText = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('Edit unsent message'),
+          content: TextFormField(
+            autofocus: true,
+            initialValue: text,
+            maxLength: MessageInputBar.maxMessageLength,
+            onChanged: (value) => setState(() => text = value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed:
+                  text.trim().isEmpty ||
+                      text.runes.length > MessageInputBar.maxMessageLength
+                  ? null
+                  : () => Navigator.pop(context, text.trim()),
+              child: const Text('Send'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || correctedText == null) return;
+    if (correctedText.trim().isEmpty ||
+        correctedText.runes.length > MessageInputBar.maxMessageLength) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a message within the length limit.'),
+        ),
+      );
+      return;
+    }
+
+    final notifier = ref.read(threadProvider(conversationId).notifier);
+    try {
+      await notifier.send(correctedText, sessionSlug: message.sessionSlug);
+      notifier.discardPendingMessage(message.clientMessageId);
+    } catch (error) {
+      PendingMessage? correctedMessage;
+      for (final pending in notifier.pendingMessages.reversed) {
+        if (pending.text == correctedText &&
+            pending.clientMessageId != message.clientMessageId) {
+          correctedMessage = pending;
+          break;
+        }
+      }
+      if (correctedMessage != null) {
+        if (correctedMessage.permanentFailure) {
+          notifier.discardPendingMessage(correctedMessage.clientMessageId);
+        } else {
+          notifier.discardPendingMessage(message.clientMessageId);
+        }
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _failureFeedback(
+                error,
+                permanentFailure: correctedMessage?.permanentFailure ?? false,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  String _sendFailureFeedback(
+    Object error,
+    ThreadNotifier notifier,
+    String text,
+  ) {
+    var permanentFailure = false;
+    for (final message in notifier.pendingMessages.reversed) {
+      if (message.text == text && message.failed) {
+        permanentFailure = message.permanentFailure;
+        break;
+      }
+    }
+    return _failureFeedback(error, permanentFailure: permanentFailure);
+  }
+
+  String _failureFeedback(Object error, {required bool permanentFailure}) {
+    final statusCode = switch (error) {
+      ApiError<dynamic, dynamic>(:final statusCode) => statusCode,
+      AppException(code: final code?) => int.tryParse(
+        code.startsWith('HTTP_ERROR_') ? code.substring(11) : '',
+      ),
+      _ => null,
+    };
+    if (statusCode == 429) {
+      return 'You are sending messages too quickly. Try again shortly.';
+    }
+    if (statusCode == 400 || statusCode == 422) {
+      return 'This message cannot be sent as written. Edit it or discard it.';
+    }
+    if (statusCode == 401 ||
+        statusCode == 403 ||
+        statusCode == 404 ||
+        error is AppAuthException) {
+      return 'This conversation is no longer available for sending messages.';
+    }
+    if ((statusCode != null && statusCode >= 500) ||
+        error is AppNetworkException) {
+      return 'Messaging is temporarily unavailable. Please try again later.';
+    }
+    if (permanentFailure) {
+      return 'This message cannot be sent as written. Edit it or discard it.';
+    }
+    return 'Message failed to send. Check your connection and retry.';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final messages = ref.watch(threadProvider(conversationId));
@@ -170,19 +298,61 @@ class PrivateThreadContent extends ConsumerWidget {
                         children: [
                           MessageBubble(
                             text: message.text,
-                            timestamp: DateFormat.jm().format(message.sentAt),
+                            timestamp: DateFormat.jm().format(
+                              message.sentAt.toLocal(),
+                            ),
                             isOwn: true,
                           ),
-                          if (message.failed)
+                          if (!message.failed)
+                            const Text('Sending…')
+                          else if (message.permanentFailure)
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                TextButton(
+                                  onPressed: () => unawaited(
+                                    _correctPendingMessage(
+                                      context,
+                                      ref,
+                                      message,
+                                    ),
+                                  ),
+                                  child: const Text('Edit'),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      notifier.discardPendingMessage(
+                                        message.clientMessageId,
+                                      ),
+                                  child: const Text('Discard'),
+                                ),
+                              ],
+                            )
+                          else
                             TextButton.icon(
                               onPressed: () => unawaited(
-                                notifier.retry(message.clientMessageId),
+                                notifier
+                                    .retry(message.clientMessageId)
+                                    .catchError((Object error) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              _failureFeedback(
+                                                error,
+                                                permanentFailure: false,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }),
                               ),
                               icon: const Icon(Icons.refresh),
                               label: const Text('Retry'),
-                            )
-                          else
-                            const Text('Sending…'),
+                            ),
                         ],
                       ),
                     );
@@ -195,7 +365,7 @@ class PrivateThreadContent extends ConsumerWidget {
                     text: message.deletedAt.value == null
                         ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
                         : 'Message deleted',
-                    timestamp: DateFormat.jm().format(message.sentAt),
+                    timestamp: DateFormat.jm().format(message.sentAt.toLocal()),
                     isOwn: isOwn,
                     onLongPress: isOwn && message.deletedAt.value == null
                         ? () => _showMessageActions(context, ref, message)
@@ -214,6 +384,7 @@ class PrivateThreadContent extends ConsumerWidget {
           ),
         ),
         MessageInputBar(
+          controller: draftController,
           enabled: sendEnabled,
           hintText: composerHint,
           onSend: sendEnabled
@@ -221,12 +392,12 @@ class PrivateThreadContent extends ConsumerWidget {
                   try {
                     await notifier.send(text, sessionSlug: sessionSlug);
                     return true;
-                  } catch (_) {
+                  } catch (error) {
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
+                        SnackBar(
                           content: Text(
-                            'Message failed to send. Retry it in the conversation.',
+                            _sendFailureFeedback(error, notifier, text),
                           ),
                         ),
                       );

@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
 import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 
 import 'package:totem_core/shared/router.dart';
+import 'package:totem_core/shared/widgets/code_point_length_limiter.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 /// Keeper-only screen for composing a message to session participants.
@@ -23,6 +25,7 @@ class ComposeToParticipantsScreen extends ConsumerStatefulWidget {
 class _ComposeToParticipantsScreenState
     extends ConsumerState<ComposeToParticipantsScreen> {
   static const _recipientLimit = 100;
+  static const _messageLengthLimit = 4000;
   final _messageController = TextEditingController();
   var _loadingAll = false;
   var _selectAllLimitExceeded = false;
@@ -92,26 +95,42 @@ class _ComposeToParticipantsScreenState
     final state = ref.read(provider);
     if (state.isSending || _retryingSend) return;
     final selectedCount = state.selected.length;
-    if (selectedCount == 0 || selectedCount > _recipientLimit) return;
-    final success = await ref
-        .read(provider.notifier)
-        .send(_messageController.text.trim());
+    final message = _messageController.text.trim();
+    if (selectedCount == 0 ||
+        selectedCount > _recipientLimit ||
+        message.isEmpty ||
+        message.runes.length > _messageLengthLimit) {
+      return;
+    }
+    final notifier = ref.read(provider.notifier);
+    final success = await notifier.send(message);
     if (!context.mounted) return;
-    await _showSendResult(context, success: success, sentCount: selectedCount);
+    await _showSendResult(
+      context,
+      success: success,
+      sentCount: selectedCount,
+      errorMessage: success
+          ? null
+          : _bulkSendErrorMessage(notifier.lastSendError),
+    );
   }
 
   Future<void> _retrySend(BuildContext context, int selectedCount) async {
     if (_retryingSend) return;
     _retryingSend = true;
     try {
-      final success = await ref
-          .read(composeToParticipantsProvider(_sessionSlug).notifier)
-          .retryLastSend();
+      final notifier = ref.read(
+        composeToParticipantsProvider(_sessionSlug).notifier,
+      );
+      final success = await notifier.retryLastSend();
       if (!context.mounted) return;
       await _showSendResult(
         context,
         success: success,
         sentCount: selectedCount,
+        errorMessage: success
+            ? null
+            : _bulkSendErrorMessage(notifier.lastSendError),
       );
     } finally {
       _retryingSend = false;
@@ -122,6 +141,7 @@ class _ComposeToParticipantsScreenState
     BuildContext context, {
     required bool success,
     required int sentCount,
+    String? errorMessage,
   }) => showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.5),
@@ -130,6 +150,7 @@ class _ComposeToParticipantsScreenState
       success: success,
       sentCount: success ? sentCount : 0,
       sessionName: widget.session.space.title,
+      errorMessage: errorMessage,
       onGoToMessages: () {
         Navigator.of(context).pop();
         context.go(RouteNames.messages);
@@ -349,6 +370,11 @@ class _ComposeToParticipantsScreenState
                       controller: _messageController,
                       enabled: !composeState.isSending,
                       maxLines: null,
+                      maxLength: _messageLengthLimit,
+                      inputFormatters: [
+                        codePointLengthLimiter(_messageLengthLimit),
+                      ],
+                      onChanged: (_) => setState(() {}),
                       style: theme.textTheme.bodyLarge?.copyWith(
                         color: AppTheme.textHeading,
                         fontSize: 16,
@@ -399,6 +425,9 @@ class _ComposeToParticipantsScreenState
                           onPressed:
                               selectedCount == 0 ||
                                   selectedCount > _recipientLimit ||
+                                  _messageController.text.trim().isEmpty ||
+                                  _messageController.text.runes.length >
+                                      _messageLengthLimit ||
                                   composeState.isSending
                               ? null
                               : () => _sendMessages(context),
@@ -488,6 +517,7 @@ class _SendResultDialog extends StatelessWidget {
     required this.success,
     required this.sentCount,
     required this.sessionName,
+    required this.errorMessage,
     required this.onGoToMessages,
     required this.onRetry,
     required this.onDismiss,
@@ -496,6 +526,7 @@ class _SendResultDialog extends StatelessWidget {
   final bool success;
   final int sentCount;
   final String sessionName;
+  final String? errorMessage;
   final VoidCallback onGoToMessages;
   final VoidCallback onRetry;
   final VoidCallback onDismiss;
@@ -538,8 +569,8 @@ class _SendResultDialog extends StatelessWidget {
                   ? 'Your message was sent to '
                         '${_participantCountLabel(sentCount)} '
                         'in $sessionName as individual conversations.'
-                  : 'We couldn\'t send your message. Please check your '
-                        'connection and try again.',
+                  : errorMessage ??
+                        'We couldn\'t send your message. Please try again.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: AppTheme.textMuted,
@@ -608,6 +639,28 @@ class _ResultIcon extends StatelessWidget {
       ),
     );
   }
+}
+
+String _bulkSendErrorMessage(Object? error) {
+  if (error is AppNetworkException) {
+    return 'We couldn\'t reach the server. Check your connection and try again.';
+  }
+  final statusCode = switch (error) {
+    ApiError<dynamic, dynamic>(statusCode: final status) => status,
+    AppDataException(code: final code?) => int.tryParse(
+      code.startsWith('HTTP_ERROR_') ? code.substring(11) : '',
+    ),
+    _ => null,
+  };
+  return switch (statusCode) {
+    400 || 422 => 'Please check your message and recipient selection.',
+    401 => 'Your session expired. Please sign in again.',
+    403 || 404 => 'Messaging is unavailable for this session or recipient.',
+    int status when status == 408 || status >= 500 =>
+      'The server is temporarily unavailable. Please try again.',
+    429 => 'You\'re sending messages too quickly. Please try again shortly.',
+    _ => 'We couldn\'t send your message. Please try again.',
+  };
 }
 
 String _participantCountLabel(int count) =>

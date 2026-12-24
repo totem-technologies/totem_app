@@ -41,6 +41,47 @@ void main() {
     check(sendCount).equals(2);
   });
 
+  testWidgets('does not clear a new draft typed while sending', (tester) async {
+    final sendCompleter = Completer<bool>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageInputBar(onSend: (_) => sendCompleter.future),
+        ),
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField), 'First message');
+    await tester.tap(find.byKey(const ValueKey('message-input-send')));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'Next draft');
+    sendCompleter.complete(true);
+    await tester.pump();
+
+    check(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+    ).equals('Next draft');
+  });
+
+  testWidgets('limits emoji messages by Unicode code point', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageInputBar(maxLength: 2, onSend: (_) async => true),
+        ),
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField), '👩‍💻');
+    await tester.pump();
+
+    final text = tester
+        .widget<TextField>(find.byType(TextField))
+        .controller!
+        .text;
+    check(text.runes.length).equals(2);
+  });
+
   testWidgets('grows from one line to at most three lines', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: MessageInputBar())),

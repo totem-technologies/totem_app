@@ -7,6 +7,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -20,12 +21,13 @@ class _MessagesRepository implements MessagesRepository {
   MessageSchema? deleteResult;
   Future<MessageSchema> Function(String text)? onEdit;
   Future<MessageSchema> Function()? onDelete;
-  StateError? sendError;
+  Object? sendError;
   Completer<MessageSchema>? sendResult;
   Completer<void>? sendGate;
   final sent =
       <({String text, String? clientMessageId, String? sessionSlug})>[];
   int reads = 0;
+  int inboxReads = 0;
   int conversationReads = 0;
   int totalCount = 1000;
   DateTime historyUpdatedAt = DateTime(2024);
@@ -33,6 +35,14 @@ class _MessagesRepository implements MessagesRepository {
   Future<void> Function(int page, int read)? beforeRead;
   Future<MessagePageSchema> Function(int page, int read)? readPage;
   Future<void> Function(int read)? beforeConversationRead;
+
+  @override
+  Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
+    inboxReads++;
+    return Future.syncValue(
+      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 0),
+    );
+  }
 
   @override
   Future<BulkMessageResponseSchema> sendBulkMessage(
@@ -88,7 +98,7 @@ class _MessagesRepository implements MessagesRepository {
       sessionSlug: sessionSlug,
     ));
     if (sendGate case final gate?) await gate.future;
-    if (sendError case final error?) throw error;
+    if (sendError case final error?) await Future<MessageSchema>.error(error);
     if (sendResult case final result?) return await result.future;
     return _message(
       text,
@@ -164,13 +174,14 @@ MessageSchema _message(
   String? clientMessageId,
   bool isOwn = false,
   String senderId = 'sender',
+  DateTime? sentAt,
 }) => MessageSchema(
   id: id,
   conversationId: 'conversation',
   senderId: isOwn ? 'me' : senderId,
   text: text,
   clientMessageId: clientMessageId ?? id,
-  sentAt: DateTime(2024),
+  sentAt: sentAt ?? DateTime(2024),
 );
 
 void main() {
@@ -373,7 +384,7 @@ void main() {
       gate.complete();
       await Future.wait([loadingMore, refreshing]);
 
-      check(repository.requestedPages).deepEquals([1, 2, 1, 2]);
+      check(repository.requestedPages).deepEquals([1, 2, 1, 2, 3]);
       check(
         container.read(provider).requireValue.single.text,
       ).equals('refreshed');
@@ -411,7 +422,7 @@ void main() {
     gate.complete();
     await Future.wait([refreshing, loadingMore]);
 
-    check(repository.requestedPages).deepEquals([1, 1, 2]);
+    check(repository.requestedPages).deepEquals([1, 1, 2, 2]);
     check(container.read(provider).requireValue.last.id).equals('message');
   });
 
@@ -527,11 +538,175 @@ void main() {
   );
 
   test(
+    'refresh discards pages when history changes during pagination',
+    () async {
+      final repository = _MessagesRepository();
+      repository.beforeConversationRead = (read) async {
+        if (read == 3) repository.historyUpdatedAt = DateTime(2026);
+      };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [_message('refreshed')];
+      final notifier = container.read(provider.notifier);
+      await notifier.refresh();
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('original');
+
+      await notifier.refresh();
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('refreshed');
+    },
+  );
+
+  test('edit and delete 404 reload shifted page boundaries', () async {
+    List<MessageSchema> originalRange(int start, int end) => [
+      for (var index = start; index <= end; index++)
+        _message('old-$index', id: 'old-$index'),
+    ];
+
+    for (final operation in ['edit', 'delete']) {
+      final repository = _MessagesRepository()
+        ..totalCount = 101
+        ..pages.addAll({
+          1: originalRange(0, 49),
+          2: originalRange(50, 99),
+          3: [_message('old-99', id: 'old-99')],
+        });
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      try {
+        final inboxSubscription = container.listen(
+          inboxUnreadProvider('me'),
+          (_, _) {},
+          fireImmediately: true,
+        );
+        final provider = threadProvider('conversation');
+        await container.read(provider.future);
+        await container.read(provider.notifier).loadMore();
+
+        repository
+          ..historyUpdatedAt = DateTime(2025)
+          ..pages[1] = [_message('new', id: 'new'), ...originalRange(0, 48)]
+          ..pages[2] = originalRange(49, 98)
+          ..pages[3] = [_message('old-99', id: 'old-99')];
+        final notifier = container.read(provider.notifier);
+        repository
+          ..onEdit = (_) {
+            return Future<MessageSchema>.error(
+              AppDataException('message not found', code: 'HTTP_ERROR_404'),
+            );
+          }
+          ..onDelete = () {
+            return Future<MessageSchema>.error(
+              AppDataException('message not found', code: 'HTTP_ERROR_404'),
+            );
+          };
+        final mutation = operation == 'edit'
+            ? notifier.edit('old-99', 'edited')
+            : notifier.delete('old-99');
+        await check(mutation).throws<AppDataException>();
+
+        final messages = container.read(provider).requireValue;
+        check(notifier.isRevoked).isFalse();
+        check(messages).length.equals(101);
+        check(messages.first.id).equals('new');
+        check(messages.last.id).equals('old-99');
+        check(repository.requestedPages).deepEquals([1, 2, 1, 2, 3]);
+        check(repository.inboxReads).equals(1);
+        inboxSubscription.close();
+      } finally {
+        container.dispose();
+      }
+    }
+  });
+
+  test(
+    'refresh retains boundary after many arrivals and oldest deletion',
+    () async {
+      DateTime recent(int index) =>
+          DateTime(2025).subtract(Duration(minutes: index));
+      DateTime old(int index) =>
+          DateTime(2024).subtract(Duration(minutes: index));
+      List<MessageSchema> initialRange(int start, int end) => [
+        for (var index = start; index <= end; index++)
+          _message('old-$index', id: 'old-$index', sentAt: old(index)),
+      ];
+      final repository = _MessagesRepository()
+        ..totalCount = 100
+        ..pages.addAll({1: initialRange(0, 49), 2: initialRange(50, 99)});
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      await container.read(provider.notifier).loadMore();
+
+      final revised = [
+        for (var index = 0; index < 65; index++)
+          _message('new-$index', id: 'new-$index', sentAt: recent(index)),
+        ...initialRange(0, 98),
+        _message('old-100', id: 'old-100', sentAt: old(100)),
+      ];
+      repository
+        ..historyUpdatedAt = DateTime(2025, 1)
+        ..totalCount = revised.length;
+      repository.pages
+        ..clear()
+        ..addAll({
+          for (var page = 1; page <= 4; page++)
+            page: revised.skip((page - 1) * 50).take(50).toList(),
+        });
+      repository.onEdit = (_) =>
+          throw AppDataException('message not found', code: 'HTTP_ERROR_404');
+
+      await check(
+        container.read(provider.notifier).edit('old-99', 'edited'),
+      ).throws<AppDataException>();
+
+      final messages = container.read(provider).requireValue;
+      check(messages).length.equals(165);
+      check(messages.first.id).equals('new-0');
+      check(messages.last.id).equals('old-100');
+      check(repository.requestedPages.sublist(2)).deepEquals([1, 2, 3, 4]);
+    },
+  );
+
+  test(
     'history revision reloads loaded pages to avoid shifted-page gaps',
     () async {
       List<MessageSchema> range(String prefix, int start) => [
         for (var index = start; index < start + 50; index++)
-          _message('$prefix-$index', id: '$prefix-$index'),
+          _message(
+            '$prefix-$index',
+            id: '$prefix-$index',
+            sentAt: DateTime(2024).subtract(Duration(minutes: index)),
+          ),
       ];
       final repository = _MessagesRepository()
         ..pages.addAll({1: range('old', 0), 2: range('old', 50)});
@@ -560,13 +735,13 @@ void main() {
       await container.read(provider.notifier).refresh();
 
       final messages = container.read(provider).requireValue;
-      check(messages).length.equals(100);
+      check(messages).length.equals(150);
       check(messages.first.id).equals('new-0');
-      check(messages.last.id).equals('new-99');
-      check(repository.requestedPages.sublist(2)).deepEquals([1, 2]);
+      check(messages.last.id).equals('new-149');
+      check(repository.requestedPages.sublist(2)).deepEquals([1, 2, 3]);
       await container.read(provider.notifier).loadMore();
-      check(repository.requestedPages.last).equals(3);
-      check(container.read(provider).requireValue.last.id).equals('new-149');
+      check(repository.requestedPages.last).equals(4);
+      check(container.read(provider).requireValue.last.id).equals('new-199');
     },
   );
 
@@ -646,6 +821,42 @@ void main() {
       check(
         container.read(provider).requireValue.single.text,
       ).equals('later remote version');
+    },
+  );
+
+  test(
+    'message 404 revalidates the conversation and reloads history',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+
+      repository.onEdit = (_) =>
+          throw AppDataException('message not found', code: 'HTTP_ERROR_404');
+      await container.read(provider.future);
+      repository
+        ..historyUpdatedAt = DateTime(2025)
+        ..messages = [_message('current history')];
+
+      await check(
+        container.read(provider.notifier).edit('missing', 'edited'),
+      ).throws<AppDataException>();
+
+      check(container.read(provider.notifier).isRevoked).isFalse();
+      check(
+        container.read(provider).requireValue.single.text,
+      ).equals('current history');
+      check(repository.requestedPages).deepEquals([1, 1, 2]);
+      check(repository.inboxReads).equals(1);
     },
   );
 
@@ -1049,6 +1260,171 @@ void main() {
             .map((message) => message.id)
             .toList(),
       ).deepEquals(['newest', 'middle']);
+    },
+  );
+
+  test(
+    'API authentication statuses revoke instead of becoming permanent sends',
+    () async {
+      for (final statusCode in [401, 403]) {
+        final repository = _MessagesRepository()
+          ..sendError = ApiError<String, String>(
+            statusCode: statusCode,
+            error: 'authentication failed',
+          );
+        final container = ProviderContainer(
+          overrides: [
+            authControllerProvider.overrideWith(
+              () => FakeAuthController(AuthState.authenticated(user: _user())),
+            ),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+        );
+        try {
+          final provider = threadProvider('conversation');
+          await container.read(provider.future);
+          final notifier = container.read(provider.notifier);
+          await check(
+            notifier.send('reply'),
+          ).throws<ApiError<dynamic, dynamic>>();
+          check(notifier.isRevoked).isTrue();
+          check(notifier.pendingMessages).isEmpty();
+        } finally {
+          container.dispose();
+        }
+      }
+    },
+  );
+
+  test(
+    'send errors distinguish permanent, unavailable, and rate-limited',
+    () async {
+      final cases = <({Object error, bool permanent})>[
+        (
+          error: const ApiError<String, String>(
+            statusCode: 400,
+            error: 'invalid',
+          ),
+          permanent: true,
+        ),
+        (
+          error: AppDataException('invalid', code: 'HTTP_ERROR_400'),
+          permanent: true,
+        ),
+        (
+          error: const ApiError<String, String>(
+            statusCode: 429,
+            error: 'rate limited',
+          ),
+          permanent: false,
+        ),
+        (
+          error: AppDataException('rate limited', code: 'HTTP_ERROR_429'),
+          permanent: false,
+        ),
+        (error: AppNetworkException.serverError(503), permanent: false),
+      ];
+
+      for (final testCase in cases) {
+        final repository = _MessagesRepository()..sendError = testCase.error;
+        final container = ProviderContainer(
+          overrides: [
+            authControllerProvider.overrideWith(
+              () => FakeAuthController(AuthState.authenticated(user: _user())),
+            ),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+        );
+        try {
+          final provider = threadProvider('conversation');
+          await container.read(provider.future);
+          final notifier = container.read(provider.notifier);
+          try {
+            await notifier.send('reply');
+          } catch (_) {}
+          check(notifier.isRevoked).isFalse();
+          check(
+            notifier.pendingMessages.single.permanentFailure,
+          ).equals(testCase.permanent);
+        } finally {
+          container.dispose();
+        }
+      }
+    },
+  );
+
+  test('retry shares an active send for the same client id', () async {
+    final sendGate = Completer<void>();
+    final repository = _MessagesRepository()..sendGate = sendGate;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final notifier = container.read(provider.notifier);
+
+    final sending = notifier.send('reply');
+    final clientMessageId = notifier.pendingMessages.single.clientMessageId;
+    final retrying = notifier.retry(clientMessageId);
+    check(repository.sent).length.equals(1);
+
+    sendGate.complete();
+    await Future.wait([sending, retrying]);
+    check(repository.sent).length.equals(1);
+    check(notifier.pendingMessages).isEmpty();
+  });
+
+  test(
+    'validates text and allows discarding permanent send failures',
+    () async {
+      final repository = _MessagesRepository()
+        ..sendError = AppDataException(
+          'invalid message',
+          code: 'HTTP_ERROR_400',
+        );
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      await check(notifier.send('   ')).throws<ArgumentError>();
+      await check(
+        notifier.send(List.filled(4001, 'x').join()),
+      ).throws<ArgumentError>();
+      check(repository.sent).isEmpty();
+
+      repository.sendError = null;
+      await notifier.send(List.filled(4000, '😀').join());
+      check(repository.sent).length.equals(1);
+      await check(
+        notifier.send(List.filled(4001, '😀').join()),
+      ).throws<ArgumentError>();
+      repository.sendError = AppDataException(
+        'invalid message',
+        code: 'HTTP_ERROR_400',
+      );
+      await check(notifier.send('invalid')).throws<AppDataException>();
+      final pending = notifier.pendingMessages.single;
+      check(pending.permanentFailure).isTrue();
+      await notifier.retry(pending.clientMessageId);
+      check(repository.sent).length.equals(2);
+
+      notifier.discardPendingMessage(pending.clientMessageId);
+      check(notifier.pendingMessages).isEmpty();
     },
   );
 

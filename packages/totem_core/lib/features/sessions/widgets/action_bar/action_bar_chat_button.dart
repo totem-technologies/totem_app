@@ -30,10 +30,10 @@ class ActionBarChatButton extends ConsumerWidget {
         role: ActionBarButtonRole.sheet(open: isChatOpen),
         onPressed: () {
           final presentation = ref.read(sessionPresentationProvider.notifier);
-          if (directUnread > 0) {
-            presentation.openDirectChat();
-          } else if (isChatOpen) {
+          if (isChatOpen) {
             presentation.closePanel(expectedPanel: SessionPanel.chat);
+          } else if (directUnread > 0) {
+            presentation.openDirectChat();
           } else {
             presentation
               ..markEveryoneRead()

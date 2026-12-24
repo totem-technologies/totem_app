@@ -22,6 +22,7 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 
+import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
@@ -378,8 +379,20 @@ void main() {
         lastMessage: null,
         latestActivityAt: DateTime(2024),
         historyUpdatedAt: DateTime(2024),
-        isUnread: false,
+        isUnread: true,
         canSend: true,
+      );
+      when(
+        () => repository.getInbox(
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer(
+        (_) async => const ConversationPageSchema(
+          count: 0,
+          items: [],
+          totalUnreadCount: 0,
+        ),
       );
       when(
         () => repository.getConversation('participant-thread'),
@@ -432,11 +445,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Direct'));
       await tester.pumpAndSettle();
+      check(find.byIcon(Icons.circle).evaluate()).isNotEmpty();
       await tester.tap(find.text('Heather'));
       await tester.pumpAndSettle();
 
-      verify(() => repository.getConversation('participant-thread')).called(1);
+      verify(
+        () => repository.getConversation('participant-thread'),
+      ).called(greaterThan(0));
       check(find.text('Back to conversations').evaluate()).isNotEmpty();
+      check(find.text('Heather').evaluate()).isNotEmpty();
+      check(find.text('Private').evaluate()).isNotEmpty();
       check(find.text('Message privately').evaluate()).isNotEmpty();
       check(
         tester.widget<MessageInputBar>(find.byType(MessageInputBar)).enabled,
@@ -662,9 +680,83 @@ void main() {
       await tester.pump();
     });
 
+    testWidgets('generic notification returns Direct chat to the inbox', (
+      tester,
+    ) async {
+      final repository = _FakeMessagesRepository();
+      when(
+        () => repository.getMessagePage(
+          'existing-thread',
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
+      final conversation = ConversationSummarySchema(
+        id: 'existing-thread',
+        peer: const PeerSchema(
+          name: 'Last recipient',
+          slug: 'peer-1',
+          profileAvatarSeed: null,
+          profileImage: null,
+        ),
+        lastMessage: null,
+        latestActivityAt: DateTime(2024),
+        historyUpdatedAt: DateTime(2024),
+        isUnread: false,
+        canSend: true,
+      );
+      await pumpChatSheet(
+        tester,
+        isKeeper: false,
+        messages: const [],
+        session: session,
+        authState: AuthState.authenticated(
+          user: UserSchema(
+            isMessagingKeeper: false,
+            email: 'participant@example.com',
+            slug: const Omittable('participant-1'),
+            name: const Omittable('Participant'),
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            circleCount: 0,
+            dateCreated: DateTime(2024),
+          ),
+        ),
+        conversations: [conversation],
+        messagesRepository: repository,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(SessionChatPanel)),
+        listen: false,
+      );
+      container
+          .read(sessionDirectPanelProvider.notifier)
+          .selectConversation('existing-thread');
+      await tester.pump();
+      container.read(sessionDirectPanelProvider.notifier).clearConversation();
+      container.read(sessionPresentationProvider.notifier).openDirectChat();
+      await tester.pumpAndSettle();
+
+      check(find.text('Back to conversations').evaluate()).isEmpty();
+      check(find.text('Find a recipient').evaluate()).isNotEmpty();
+      check(find.text('Last recipient').evaluate()).isNotEmpty();
+    });
+
     testWidgets('switches between Everyone and Direct conversations', (
       tester,
     ) async {
+      final repository = _FakeMessagesRepository();
+      when(
+        () => repository.getInbox(
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer(
+        (_) async => const ConversationPageSchema(
+          count: 0,
+          items: [],
+          totalUnreadCount: 0,
+        ),
+      );
       const everyoneMessage = SessionChatMessage(
         id: 'group-1',
         sender: true,
@@ -690,6 +782,7 @@ void main() {
             dateCreated: DateTime(2024),
           ),
         ),
+        messagesRepository: repository,
       );
 
       check(find.text('Welcome everyone').evaluate()).length.equals(1);

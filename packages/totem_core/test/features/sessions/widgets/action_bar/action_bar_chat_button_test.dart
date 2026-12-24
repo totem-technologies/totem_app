@@ -136,6 +136,12 @@ void main() {
       check(
         container.read(sessionPresentationProvider).directChatRequest,
       ).equals(1);
+      check(container.read(sessionChatSelectedProvider)).isTrue();
+
+      await tester.tap(find.byType(ActionBarChatButton));
+      await tester.pump();
+      check(container.read(sessionChatSelectedProvider)).isFalse();
+      check(tester.widgetList(findPendingBadge())).length.equals(1);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
