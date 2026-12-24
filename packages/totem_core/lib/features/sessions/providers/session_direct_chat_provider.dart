@@ -4,10 +4,10 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
-part 'session_direct_panel_provider.g.dart';
+part 'session_direct_chat_provider.g.dart';
 
-class SessionDirectPanelState {
-  const SessionDirectPanelState({
+class SessionDirectChatState {
+  const SessionDirectChatState({
     this.conversationId,
     this.openingConversation = false,
   });
@@ -15,11 +15,11 @@ class SessionDirectPanelState {
   final String? conversationId;
   final bool openingConversation;
 
-  SessionDirectPanelState copyWith({
+  SessionDirectChatState copyWith({
     String? conversationId,
     bool? openingConversation,
     bool clearConversation = false,
-  }) => SessionDirectPanelState(
+  }) => SessionDirectChatState(
     conversationId: clearConversation
         ? null
         : conversationId ?? this.conversationId,
@@ -28,17 +28,17 @@ class SessionDirectPanelState {
 }
 
 @riverpod
-class SessionDirectPanel extends _$SessionDirectPanel {
+class SessionDirectChat extends _$SessionDirectChat {
   Future<ConversationSummarySchema>? _openingConversation;
 
   @override
-  SessionDirectPanelState build() {
+  SessionDirectChatState build() {
     ref.listen(authControllerProvider, (previous, next) {
       if (previous?.user?.slug.value != next.user?.slug.value) {
         clearConversation();
       }
     });
-    return const SessionDirectPanelState();
+    return const SessionDirectChatState();
   }
 
   void clearConversation() {

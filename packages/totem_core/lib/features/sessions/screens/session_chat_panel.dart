@@ -21,7 +21,7 @@ import 'package:totem_core/features/messages/providers/recipients_provider.dart'
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
-import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
@@ -65,17 +65,27 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
       widget.scrollController ?? (_localController ??= ScrollController());
 
   String? _visibleDirectConversationId;
-  var _lastDirectChatRequest = 0;
+  late final MessageSync _messageSync;
 
   @override
   void initState() {
     super.initState();
+    _messageSync = ref.read(messageSyncProvider.notifier);
+    ref.listenManual(
+      sessionPresentationProvider.select((state) => state.directChatRequest),
+      (previous, next) => _reportDirectVisibility(),
+      fireImmediately: true,
+    );
     unawaited(_scrollToBottom());
   }
 
   @override
   void dispose() {
-    _clearVisibleDirectConversation();
+    final conversationId = _visibleDirectConversationId;
+    _visibleDirectConversationId = null;
+    if (conversationId != null) {
+      _messageSync.clearVisibleConversation(conversationId);
+    }
     _localController?.dispose();
     super.dispose();
   }
@@ -104,7 +114,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
         return;
       }
       _showDirectConversation(
-        ref.read(sessionDirectPanelProvider).conversationId,
+        ref.read(sessionDirectChatProvider).conversationId,
       );
     });
   }
@@ -112,21 +122,17 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
   void _showDirectConversation(String? conversationId) {
     final previous = _visibleDirectConversationId;
     if (previous != null && previous != conversationId) {
-      ref.read(messageSyncProvider.notifier).clearVisibleConversation(previous);
+      _messageSync.clearVisibleConversation(previous);
     }
     _visibleDirectConversationId = conversationId;
-    ref
-        .read(messageSyncProvider.notifier)
-        .setVisibleConversation(conversationId);
+    _messageSync.setVisibleConversation(conversationId);
   }
 
   void _clearVisibleDirectConversation() {
     final conversationId = _visibleDirectConversationId;
     _visibleDirectConversationId = null;
     if (conversationId != null) {
-      ref
-          .read(messageSyncProvider.notifier)
-          .clearVisibleConversation(conversationId);
+      _messageSync.clearVisibleConversation(conversationId);
     }
   }
 
@@ -182,10 +188,13 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
   @override
   Widget build(BuildContext context) {
     final isKeeper = ref.watch(isCurrentUserKeeperProvider);
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
     final messages = ref.watch(sessionMessagesProvider);
-    final directPanel = ref.watch(sessionDirectPanelProvider);
+    final directPanel = ref.watch(sessionDirectChatProvider);
     ref.listen(
-      sessionDirectPanelProvider.select((state) => state.conversationId),
+      sessionDirectChatProvider.select((state) => state.conversationId),
       (previous, next) {
         if (ref.read(sessionPresentationProvider).directChatMode &&
             ref.read(sessionChatSelectedProvider)) {
@@ -196,13 +205,13 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
     ref.listen(sessionChatSelectedProvider, (previous, isOpen) {
       if (!isOpen) _clearVisibleDirectConversation();
     });
-    final request = ref.watch(
-      sessionPresentationProvider.select((state) => state.directChatRequest),
+
+    ref.listen(
+      sessionPresentationProvider.select((state) => state.directChatMode),
+      (previous, isDirect) {
+        if (!isDirect) _clearVisibleDirectConversation();
+      },
     );
-    if (request != _lastDirectChatRequest) {
-      _lastDirectChatRequest = request;
-      _reportDirectVisibility();
-    }
     final directMode = ref.watch(
       sessionPresentationProvider.select((state) => state.directChatMode),
     );
@@ -270,8 +279,9 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
                       conversationId: directPanel.conversationId,
                       opening: directPanel.openingConversation,
 
+                      key: ValueKey(accountSlug),
                       onBackToInbox: () => ref
-                          .read(sessionDirectPanelProvider.notifier)
+                          .read(sessionDirectChatProvider.notifier)
                           .clearConversation(),
                     )
                   : _MessageScrollEdgeFade(
@@ -319,6 +329,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel> {
 
 class _SessionDirectPanel extends ConsumerStatefulWidget {
   const _SessionDirectPanel({
+    super.key,
     required this.conversationId,
     required this.opening,
 
@@ -337,9 +348,30 @@ class _SessionDirectPanel extends ConsumerStatefulWidget {
 
 class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   final _recipientSearchController = TextEditingController();
-  String _recipientSearch = '';
   bool _showRecipients = false;
-  String? _loadedInboxAccount;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+      (previousAccount, accountSlug) {
+        if (previousAccount != accountSlug && previousAccount != null) {
+          ref.read(sessionDirectChatProvider.notifier).clearConversation();
+        }
+        if (accountSlug == null) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              ref.read(authControllerProvider).user?.slug.value !=
+                  accountSlug) {
+            return;
+          }
+          ref.read(inboxUnreadProvider(accountSlug).notifier).refresh();
+        });
+      },
+      fireImmediately: true,
+    );
+  }
 
   @override
   void dispose() {
@@ -348,19 +380,21 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
   }
 
   void _searchRecipients(String value) {
-    setState(() => _recipientSearch = value.trim());
+    setState(() {});
   }
 
   void _loadRecipients() {
-    ref.read(recipientsProvider(_recipientSearch).notifier).loadNextPage();
+    ref
+        .read(
+          recipientsProvider(_recipientSearchController.text.trim()).notifier,
+        )
+        .loadNextPage();
   }
 
   Future<void> _openRecipient(String? slug) async {
     if (slug == null || slug.isEmpty) return;
     try {
-      await ref
-          .read(sessionDirectPanelProvider.notifier)
-          .openConversation(slug);
+      await ref.read(sessionDirectChatProvider.notifier).openConversation(slug);
     } catch (_) {
       if (mounted) {
         ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
@@ -370,7 +404,7 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
 
   void _selectConversation(String conversationId) {
     ref
-        .read(sessionDirectPanelProvider.notifier)
+        .read(sessionDirectChatProvider.notifier)
         .selectConversation(conversationId);
   }
 
@@ -380,18 +414,10 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
     final accountSlug = ref.watch(
       authControllerProvider.select((auth) => auth.user?.slug.value),
     );
-    ref.listen(authControllerProvider.select((auth) => auth.user?.slug.value), (
-      previousAccount,
-      nextAccount,
-    ) {
-      if (previousAccount == nextAccount) return;
 
-      ref.read(sessionDirectPanelProvider.notifier).clearConversation();
-    });
-
-    final directState = ref.watch(sessionDirectPanelProvider);
+    final directState = ref.watch(sessionDirectChatProvider);
     final recipients = _showRecipients
-        ? ref.watch(recipientsProvider(_recipientSearch))
+        ? ref.watch(recipientsProvider(_recipientSearchController.text.trim()))
         : null;
 
     if (selectedConversationId == null) {
@@ -399,14 +425,6 @@ class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
           ? null
           : ref.watch(inboxUnreadProvider(accountSlug));
       final inboxItems = inbox?.items ?? const <ConversationSummarySchema>[];
-      if (accountSlug != null && _loadedInboxAccount != accountSlug) {
-        _loadedInboxAccount = accountSlug;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ref.read(inboxUnreadProvider(accountSlug).notifier).refresh();
-          }
-        });
-      }
 
       return NotificationListener<ScrollNotification>(
         onNotification: (notification) {

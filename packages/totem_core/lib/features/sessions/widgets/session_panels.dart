@@ -11,7 +11,7 @@ import 'package:totem_core/features/sessions/admission/session_admission_overlay
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/features/session_prompts_controller.dart';
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
-import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/screens/options/leave_session_confirmation_dialog.dart';
@@ -91,7 +91,7 @@ class _DockedSessionPanels extends ConsumerWidget {
 
 /// Opens the shared room chat in Direct mode, even before a session connects.
 void openSessionDirectInbox(WidgetRef ref) {
-  ref.read(sessionDirectPanelProvider.notifier).clearConversation();
+  ref.read(sessionDirectChatProvider.notifier).clearConversation();
   ref.read(sessionPresentationProvider.notifier).openDirectChat();
 }
 
@@ -207,7 +207,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           widget.connectionState == RoomConnectionState.connected);
 
   void _openSessionChat() {
-    ref.read(sessionDirectPanelProvider.notifier).clearConversation();
+    ref.read(sessionDirectChatProvider.notifier).clearConversation();
     ref.read(sessionPresentationProvider.notifier).openDirectChat();
   }
 
@@ -305,16 +305,9 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       final desired = ref.watch(
         sessionPresentationProvider.select((state) => state.panel),
       );
-      if (desired != SessionPanel.none && desired != SessionPanel.chat) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ref
-                .read(sessionPresentationProvider.notifier)
-                .closePanel(expectedPanel: desired);
-          }
-        });
-      }
-      _renderedPanel = desired;
+      _renderedPanel = desired == SessionPanel.chat
+          ? SessionPanel.chat
+          : SessionPanel.none;
       final docked = shouldDockSessionChat(context);
       ref.listen(sessionPresentationProvider, (previous, next) {
         _schedulePresentationSync();
@@ -534,6 +527,12 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       return;
     }
     final selected = ref.read(sessionPresentationProvider).panel;
+    if (widget.directInboxOnly &&
+        selected != SessionPanel.none &&
+        selected != SessionPanel.chat) {
+      _renderedPanel = SessionPanel.none;
+      return;
+    }
     if (selected.keeperOnly && !ref.read(isCurrentUserKeeperProvider)) {
       ref
           .read(sessionPresentationProvider.notifier)

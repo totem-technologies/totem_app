@@ -909,6 +909,7 @@ void main() {
       earlyParticipant: true,
       waitingForAdmission: true,
       trackFactory: factory,
+      messagesRepository: _KeeperMessagesRepository(),
       getSessionToken: () {
         tokenRequests++;
         return Future.syncValue(
@@ -927,6 +928,13 @@ void main() {
     check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
     check(tester.widgetList(find.text('Leave waiting room'))).length.equals(1);
     check(tester.widgetList(find.byType(ActionButton))).isEmpty();
+
+    await tester.tap(find.bySemanticsLabel('Direct messages'));
+    await tester.pump();
+    await tester.pump();
+
+    check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
+    check(find.text('Direct messages').evaluate()).length.equals(1);
   });
 
   const reassurance =

@@ -292,6 +292,32 @@ void main() {
     },
   );
 
+  test('does not continue sync after disposal during inbox refresh', () async {
+    final repository = _MessagesRepository(holdFirst: true);
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    final subscription = container.listen(messageSyncProvider, (_, _) {});
+    final refresh = container.read(messageSyncProvider.notifier).refresh();
+
+    await repository.firstRequestStarted.future;
+    subscription.close();
+    container.dispose();
+    repository.firstResponse.complete(
+      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 0),
+    );
+
+    await refresh;
+
+    check(repository.conversationReads).equals(0);
+    check(repository.readAcknowledgements).equals(0);
+  });
+
   test('stops retrying after the bounded retry budget is exhausted', () {
     fakeAsync((async) {
       final repository = _MessagesRepository()..failInboxRequests = 100;
@@ -525,11 +551,9 @@ void main() {
   );
 
   test(
-    'does not acknowledge when detail revision diverges from synced thread',
+    'uses the verified thread summary without requesting conversation detail',
     () async {
-      final repository = _MessagesRepository()
-        ..conversationUnread = true
-        ..changeRevisionOnRead = 4;
+      final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -545,7 +569,8 @@ void main() {
       final notifier = container.read(messageSyncProvider.notifier);
       await (notifier..setVisibleConversation('conversation')).refresh();
 
-      check(repository.readAcknowledgements).equals(0);
+      check(repository.conversationReads).equals(3);
+      check(repository.readAcknowledgements).equals(1);
     },
   );
 

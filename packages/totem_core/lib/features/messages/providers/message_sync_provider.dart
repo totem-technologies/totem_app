@@ -6,7 +6,6 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
-import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 part 'message_sync_provider.g.dart';
 
@@ -138,34 +137,32 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         ref.mounted &&
         (_foreground == true || _notificationRequested)) {
       _refreshRequested = false;
+      final allowBackground = _notificationRequested;
       _notificationRequested = false;
       final account = _accountSlug;
       if (account == null) continue;
       try {
         ref.read(inboxUnreadProvider(account));
         await ref.read(inboxUnreadProvider(account).notifier).refresh();
+        if (!_isRequestCurrent(account, allowBackground: allowBackground)) {
+          continue;
+        }
         if (ref.read(inboxUnreadProvider(account)).error != null) {
           throw StateError('Inbox refresh failed');
         }
         final conversationId = _visibleConversationId;
-        if (!_isCurrent(account) || conversationId == null) {
+        if (!_isRequestCurrent(account, allowBackground: allowBackground) ||
+            conversationId == null) {
           _resetRetryBackoff();
           continue;
         }
         final thread = ref.read(threadProvider(conversationId).notifier);
-        await thread.refresh();
-        if (!_isCurrent(account) || _visibleConversationId != conversationId) {
+        final conversation = await thread.refresh();
+        if (!_isRequestCurrent(account, allowBackground: allowBackground) ||
+            _visibleConversationId != conversationId) {
           continue;
         }
-        final conversation = await ref
-            .read(messagesRepositoryProvider)
-            .getConversation(conversationId);
-        if (!_isCurrent(account) || _visibleConversationId != conversationId) {
-          continue;
-        }
-        if (thread.historyUpdatedAt != conversation.historyUpdatedAt) {
-          throw StateError('Conversation changed during thread refresh');
-        }
+        if (conversation == null) continue;
         if (conversation.isUnread &&
             _foreground == true &&
             _isCurrent(account) &&
@@ -209,10 +206,16 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   }
 
   bool _isCurrent(String account) =>
-      ref.mounted &&
-      _foreground == true &&
-      _accountSlug == account &&
-      ref.read(authControllerProvider).user?.slug.value == account;
+      _isRequestCurrent(account, allowBackground: false);
+
+  bool _isRequestCurrent(String account, {required bool allowBackground}) {
+    if (!ref.mounted ||
+        _accountSlug != account ||
+        (_foreground != true && !allowBackground)) {
+      return false;
+    }
+    return ref.read(authControllerProvider).user?.slug.value == account;
+  }
 
   void _scheduleIfAllowed() {
     if (_sessionActive ||

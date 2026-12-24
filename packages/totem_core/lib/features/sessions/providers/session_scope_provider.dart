@@ -14,7 +14,7 @@ import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_chat_provider.dart';
-import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 
 part 'session_scope_provider.g.dart';
 
@@ -365,7 +365,7 @@ class SessionPresentationState {
 
 @Riverpod(
   keepAlive: true,
-  dependencies: [sessionScope, sessionMessages, SessionDirectPanel],
+  dependencies: [sessionScope, sessionMessages, SessionDirectChat],
 )
 class SessionPresentation extends _$SessionPresentation {
   @override

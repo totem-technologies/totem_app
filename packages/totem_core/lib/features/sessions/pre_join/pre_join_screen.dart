@@ -454,6 +454,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     SessionDetailSchema session, {
     required bool early,
     required String? participantName,
+    VoidCallback? onOpenDirectInbox,
+    bool useProvidedDirectInbox = false,
   }) {
     final mediaController = ref.read(
       preJoinMediaControllerProvider(widget.sessionSlug).notifier,
@@ -517,7 +519,9 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       onCameraDeviceSelected: mediaController.selectCameraDevice,
       previewKey: _previewKey,
       controlsKey: _controlsKey,
-      onOpenChat: ref.read(authControllerProvider).user == null
+      onOpenChat: useProvidedDirectInbox
+          ? onOpenDirectInbox
+          : ref.read(authControllerProvider).user == null
           ? null
           : _openDirectInbox,
       notice: readiness == JoinReadiness.microphoneNeeded
@@ -609,6 +613,17 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       child: VideoSessionScreen(
         sessionSlug: widget.sessionSlug,
         loadingScreen: preJoinView,
+        loadingScreenBuilder: (onOpenDirectInbox) => _buildPreJoinView(
+          media,
+          flow,
+          session,
+          early: early,
+          participantName: participantName,
+          onOpenDirectInbox: ref.read(authControllerProvider).user == null
+              ? null
+              : onOpenDirectInbox,
+          useProvidedDirectInbox: true,
+        ),
         showAdmissionOrientation:
             flow.admissionStatus == AdmissionStatus.approved,
         admissionReady: flow.phase == PreJoinFlowPhase.joined,

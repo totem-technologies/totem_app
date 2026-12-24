@@ -55,7 +55,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   final Map<String, PendingMessage> _pendingMessages = {};
   bool _revoked = false;
   Future<void>? _loadMoreFuture;
-  Future<void>? _refreshFuture;
+  Future<ConversationSummarySchema?>? _refreshFuture;
   late Future<(MessagePageSchema, ConversationSummarySchema)> _buildFuture;
   DateTime? _historyUpdatedAt;
   bool? _canSend;
@@ -97,7 +97,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       _canSend = conversation.canSend;
       _loadedCount = page.items.length;
       _hasMore = page.items.length < page.count;
-      return page.items;
+      return _orderMessages(page.items);
     } catch (error) {
       if (_isCurrent(initialLoad) && _isRevocation(error)) {
         _revoked = true;
@@ -111,31 +111,35 @@ class ThreadNotifier extends _$ThreadNotifier {
     Future<(MessagePageSchema, ConversationSummarySchema)> initialLoad,
   ) => ref.mounted && identical(_buildFuture, initialLoad);
 
-  Future<void> refresh() {
-    if (_revoked || !ref.mounted) return Future<void>.value();
+  Future<ConversationSummarySchema?> refresh() {
+    if (_revoked || !ref.mounted) {
+      return Future<ConversationSummarySchema?>.value();
+    }
     final pending = _refreshFuture;
     if (pending != null) return pending;
-    final completion = Completer<void>();
+    final completion = Completer<ConversationSummarySchema?>();
     _refreshFuture = completion.future;
     _refresh().then(completion.complete, onError: completion.completeError);
     return completion.future;
   }
 
-  Future<void> _refresh() async {
+  Future<ConversationSummarySchema?> _refresh() async {
     final build = _buildFuture;
     _changedDuringRefresh.clear();
     try {
       final loadMore = _loadMoreFuture;
       if (loadMore != null) await loadMore;
       if (state.isLoading) await future;
-      if (!_isCurrent(build) || _revoked) return;
+      if (!_isCurrent(build) || _revoked) return null;
       for (var attempt = 0; attempt < 3; attempt++) {
-        if (await _refreshAttempt(build)) return;
+        final outcome = await _refreshAttempt(build);
+        if (!outcome.retry) return outcome.summary;
         if (attempt == 2) {
           throw StateError('Conversation history changed during refresh');
         }
         _historyUpdatedAt = null;
       }
+      return null;
     } finally {
       if (_isCurrent(build)) {
         _refreshFuture = null;
@@ -144,16 +148,23 @@ class ThreadNotifier extends _$ThreadNotifier {
     }
   }
 
-  Future<bool> _refreshAttempt(
+  Future<({bool retry, ConversationSummarySchema? summary})> _refreshAttempt(
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
     try {
-      if (!_isCurrent(build) || _revoked) return true;
+      if (!_isCurrent(build) || _revoked) {
+        return (retry: false, summary: null);
+      }
       final repository = ref.read(messagesRepositoryProvider);
       final conversation = await repository.getConversation(conversationId);
+      if (!_isCurrent(build) || _revoked) {
+        return (retry: false, summary: null);
+      }
       _updateCanSend(conversation.canSend);
       final historyChanged = _historyUpdatedAt != conversation.historyUpdatedAt;
-      if (!historyChanged) return true;
+      if (!historyChanged) {
+        return (retry: false, summary: conversation);
+      }
       final previous = state.value ?? const <MessageSchema>[];
       final oldestLoadedAt = previous.isEmpty ? null : previous.last.sentAt;
       final pages = <MessagePageSchema>[];
@@ -194,10 +205,12 @@ class ThreadNotifier extends _$ThreadNotifier {
       final latestConversation = await repository.getConversation(
         conversationId,
       );
-      if (!_isCurrent(build) || _revoked) return true;
+      if (!_isCurrent(build) || _revoked) {
+        return (retry: false, summary: null);
+      }
       if (latestConversation.historyUpdatedAt !=
           conversation.historyUpdatedAt) {
-        return false;
+        return (retry: true, summary: null);
       }
       _updateCanSend(latestConversation.canSend);
       _page = pages.length;
@@ -216,7 +229,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       _loadedCount = merged.length;
       _hasMore = _loadedCount < result.count && refreshed.isNotEmpty;
       state = AsyncData(merged);
-      return true;
+      return (retry: false, summary: latestConversation);
     } catch (error) {
       if (_isCurrent(build) && _isRevocation(error)) _revoke();
       rethrow;
@@ -228,7 +241,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     final build = _buildFuture;
     try {
       await ref.read(messagesRepositoryProvider).markAsRead(conversationId);
-      return true;
+      return _isCurrent(build) && !_revoked;
     } catch (error) {
       if (ref.mounted && _isCurrent(build) && _isRevocation(error)) {
         _revoke();
@@ -239,7 +252,7 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   void clear() => _revoke();
 
-  Future<void> send(String text, {String? sessionSlug}) async {
+  Future<bool> send(String text, {String? sessionSlug}) async {
     if (text.trim().isEmpty) throw ArgumentError.value(text, 'text');
     if (text.runes.length > 4000) throw ArgumentError.value(text, 'text');
     if (_revoked) throw StateError('Cannot send to a revoked thread');
@@ -253,7 +266,22 @@ class ThreadNotifier extends _$ThreadNotifier {
       sessionSlug: sessionSlug,
     );
     state = AsyncData([...?state.value]);
-    await _send(clientMessageId);
+    final build = _buildFuture;
+    try {
+      await _send(clientMessageId);
+      return _isCurrent(build) && !_revoked;
+    } catch (_) {
+      if (!_isCurrent(build) || _revoked) return false;
+      final messages = state.value ?? const <MessageSchema>[];
+      if (messages.any(
+        (message) =>
+            message.clientMessageId == clientMessageId && _isOwn(message),
+      )) {
+        return true;
+      }
+      final pending = _pendingMessages[clientMessageId];
+      return pending != null && !pending.permanentFailure;
+    }
   }
 
   Future<void> retry([String? clientMessageId]) async {
@@ -311,6 +339,7 @@ class ThreadNotifier extends _$ThreadNotifier {
           _revoke();
         } else {
           await _handleMutationError(error, build);
+          if (!_isCurrent(build) || _revoked) rethrow;
           _markFailed(
             clientMessageId,
             permanent: _isPermanentSendFailure(error),
@@ -344,9 +373,13 @@ class ThreadNotifier extends _$ThreadNotifier {
     } else {
       final pending = _pendingMessages[clientMessageId];
       if (pending != null) {
-        _pendingMessages[clientMessageId] = pending.markFailed(
-          permanent: permanent,
-        );
+        if (permanent) {
+          _pendingMessages.remove(clientMessageId);
+        } else {
+          _pendingMessages[clientMessageId] = pending.markFailed(
+            permanent: false,
+          );
+        }
       }
     }
     state = AsyncData([...messages]);
@@ -368,10 +401,17 @@ class ThreadNotifier extends _$ThreadNotifier {
               _isOwn(message) &&
               item.clientMessageId == message.clientMessageId),
     );
-    if (index != -1) {
-      return;
-    }
+    if (index != -1) return;
     state = AsyncData([message, ...messages]);
+  }
+
+  List<MessageSchema> _orderMessages(Iterable<MessageSchema> messages) {
+    final indexed = messages.indexed.toList()
+      ..sort((a, b) {
+        final chronological = b.$2.sentAt.compareTo(a.$2.sentAt);
+        return chronological != 0 ? chronological : a.$1.compareTo(b.$1);
+      });
+    return [for (final (_, message) in indexed) message];
   }
 
   List<MessageSchema> _mergeMessages(
@@ -419,7 +459,7 @@ class ThreadNotifier extends _$ThreadNotifier {
         if (indexOf(message) == null) add(message);
       }
     }
-    return merged;
+    return _orderMessages(merged);
   }
 
   bool _isOwn(MessageSchema message) {
@@ -446,8 +486,10 @@ class ThreadNotifier extends _$ThreadNotifier {
         if (!_isCurrent(build) || _revoked) return;
         _preserveLocalMessage(updated);
         state = AsyncData<List<MessageSchema>>([
-          for (final message in state.value ?? <MessageSchema>[])
-            if (message.id == updated.id) updated else message,
+          ..._orderMessages([
+            for (final message in state.value ?? <MessageSchema>[])
+              if (message.id == updated.id) updated else message,
+          ]),
         ]);
       } catch (error) {
         await _handleMutationError(error, build);
@@ -467,8 +509,10 @@ class ThreadNotifier extends _$ThreadNotifier {
         if (!_isCurrent(build) || _revoked) return;
         _preserveLocalMessage(deleted);
         state = AsyncData<List<MessageSchema>>([
-          for (final message in state.value ?? <MessageSchema>[])
-            if (message.id == deleted.id) deleted else message,
+          ..._orderMessages([
+            for (final message in state.value ?? <MessageSchema>[])
+              if (message.id == deleted.id) deleted else message,
+          ]),
         ]);
       } catch (error) {
         await _handleMutationError(error, build);
@@ -521,11 +565,15 @@ class ThreadNotifier extends _$ThreadNotifier {
   }
 
   int? _httpStatusCode(Object error) => switch (error) {
+    AppAuthException(code: final code?) => switch (code) {
+      'UNAUTHENTICATED' => 401,
+      'FORBIDDEN' || 'FORBIDDEN (403)' => 403,
+      _ => null,
+    },
     AppDataException(code: final code?) => _statusFromCode(code, 'HTTP_ERROR_'),
-    AppNetworkException(code: final code?) => _statusFromCode(
-      code,
-      'SERVER_ERROR_',
-    ),
+    AppNetworkException(code: final code?) =>
+      _statusFromCode(code, 'HTTP_ERROR_') ??
+          _statusFromCode(code, 'SERVER_ERROR_'),
     ApiError<dynamic, dynamic>(statusCode: final code) => code,
     _ => null,
   };
@@ -534,8 +582,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       ? int.tryParse(code.substring(prefix.length))
       : null;
 
-  bool _isAuthenticationFailure(Object error) =>
-      error is AppAuthException || _httpStatusCode(error) == 401;
+  bool _isAuthenticationFailure(Object error) => _httpStatusCode(error) == 401;
 
   bool _isMutationPermissionError(Object error) =>
       _httpStatusCode(error) == 403 || _httpStatusCode(error) == 404;
@@ -592,7 +639,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   }
 
   Future<void> _loadAfterRefresh(
-    Future<void> refresh,
+    Future<ConversationSummarySchema?> refresh,
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
     await refresh;

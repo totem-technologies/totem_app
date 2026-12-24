@@ -344,6 +344,26 @@ void main() {
     check(container.read(provider).items).length.equals(0);
   });
 
+  test('ignores markRead calls after the provider is disposed', () async {
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(
+            AuthState.authenticated(user: _user('account-a')),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = inboxUnreadProvider('account-a');
+    final subscription = container.listen(provider, (_, _) {});
+    final notifier = container.read(provider.notifier);
+
+    subscription.close();
+    await container.pump();
+    await notifier.markRead('conversation');
+  });
+
   test(
     'discards an inbox response after the authenticated account changes',
     () async {

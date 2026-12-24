@@ -22,7 +22,7 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 
-import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/chat.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
@@ -741,10 +741,10 @@ void main() {
         listen: false,
       );
       container
-          .read(sessionDirectPanelProvider.notifier)
+          .read(sessionDirectChatProvider.notifier)
           .selectConversation('existing-thread');
       await tester.pump();
-      container.read(sessionDirectPanelProvider.notifier).clearConversation();
+      container.read(sessionDirectChatProvider.notifier).clearConversation();
       container.read(sessionPresentationProvider.notifier).openDirectChat();
       await tester.pumpAndSettle();
 

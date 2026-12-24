@@ -1221,7 +1221,7 @@ final class SessionPresentationProvider
         dependencies: <ProviderOrFamily>[
           sessionScopeProvider,
           sessionMessagesProvider,
-          sessionDirectPanelProvider,
+          sessionDirectChatProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           SessionPresentationProvider.$allTransitiveDependencies0,
@@ -1235,7 +1235,7 @@ final class SessionPresentationProvider
   static final $allTransitiveDependencies1 = sessionMessagesProvider;
   static final $allTransitiveDependencies2 =
       SessionMessagesProvider.$allTransitiveDependencies0;
-  static final $allTransitiveDependencies3 = sessionDirectPanelProvider;
+  static final $allTransitiveDependencies3 = sessionDirectChatProvider;
 
   @override
   String debugGetCreateSourceHash() => _$sessionPresentationHash();
@@ -1254,7 +1254,7 @@ final class SessionPresentationProvider
 }
 
 String _$sessionPresentationHash() =>
-    r'03bb126fba3eeb9649e29e4f8f7293ecf7068592';
+    r'641d0a91333cc4a4c60c5729dbb6799e11029596';
 
 abstract class _$SessionPresentation
     extends $Notifier<SessionPresentationState> {

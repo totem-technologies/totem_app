@@ -236,7 +236,13 @@ class InboxUnread extends _$InboxUnread {
   }
 
   Future<void> markRead(String conversationId) async {
-    if (!_isCurrentAccount) return;
+    final isBuildActive = _isBuildActive;
+    if (isBuildActive == null ||
+        !isBuildActive() ||
+        !ref.mounted ||
+        !_isCurrentAccount) {
+      return;
+    }
     final index = state.items.indexWhere((item) => item.id == conversationId);
     if (index < 0) {
       await refresh(force: true);

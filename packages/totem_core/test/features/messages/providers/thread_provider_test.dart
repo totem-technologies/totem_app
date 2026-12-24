@@ -37,6 +37,7 @@ class _MessagesRepository implements MessagesRepository {
   Future<void> Function(int page, int read)? beforeRead;
   Future<MessagePageSchema> Function(int page, int read)? readPage;
   Future<void> Function(int read)? beforeConversationRead;
+  Future<void> Function()? beforeMarkAsRead;
 
   @override
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
@@ -123,7 +124,9 @@ class _MessagesRepository implements MessagesRepository {
   ) => onDelete?.call() ?? Future.syncValue(deleteResult!);
 
   @override
-  Future<void> markAsRead(String conversationId) async {}
+  Future<void> markAsRead(String conversationId) async {
+    await beforeMarkAsRead?.call();
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -233,6 +236,37 @@ void main() {
     },
   );
 
+  test('acknowledgeRead rejects completion from a previous account', () async {
+    final markGate = Completer<void>();
+    final markStarted = Completer<void>();
+    final repository = _MessagesRepository()
+      ..beforeMarkAsRead = () async {
+        markStarted.complete();
+        await markGate.future;
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => _SwitchingAuthController(_user()),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final acknowledging = container.read(provider.notifier).acknowledgeRead();
+    await markStarted.future;
+
+    (container.read(authControllerProvider.notifier)
+            as _SwitchingAuthController)
+        .switchAccount(_user(slug: 'current'));
+    await container.read(provider.future);
+    markGate.complete();
+
+    check(await acknowledging).isFalse();
+  });
+
   test(
     'account switch rebuilds thread and discards previous account load',
     () async {
@@ -277,6 +311,42 @@ void main() {
     },
   );
 
+  test('late send failure cannot mutate a reinitialized thread', () async {
+    final revalidationGate = Completer<void>();
+    final revalidationStarted = Completer<void>();
+    final repository = _MessagesRepository()
+      ..sendError = AppAuthException('forbidden', code: 'FORBIDDEN')
+      ..beforeConversationRead = (read) async {
+        if (read == 2) {
+          revalidationStarted.complete();
+          await revalidationGate.future;
+        }
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => _SwitchingAuthController(_user()),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final sending = container.read(provider.notifier).send('old account');
+    await revalidationStarted.future;
+
+    (container.read(authControllerProvider.notifier)
+            as _SwitchingAuthController)
+        .switchAccount(_user(slug: 'current'));
+    await container.read(provider.future);
+    revalidationGate.complete();
+
+    check(await sending).isFalse();
+    check(container.read(provider.notifier).pendingMessages).isEmpty();
+    check(container.read(provider).requireValue.single.text).equals('original');
+  });
+
   test('concurrent refresh callers await the active refresh', () async {
     final gate = Completer<void>();
     final refreshStarted = Completer<void>();
@@ -313,12 +383,49 @@ void main() {
     check(secondCompleted).isFalse();
 
     gate.complete();
-    await Future.wait([firstRefresh, secondRefresh]);
+    final summaries = await Future.wait([firstRefresh, secondRefresh]);
+    check(summaries.first?.id).equals('conversation');
+    check(identical(summaries.first, summaries.last)).isTrue();
     check(secondCompleted).isTrue();
     check(
       container.read(provider).requireValue.single.text,
     ).equals('refreshed');
   });
+
+  test(
+    'refresh returns null if thread is revoked during reconciliation',
+    () async {
+      final gate = Completer<void>();
+      final started = Completer<void>();
+      final repository = _MessagesRepository()
+        ..beforeConversationRead = (read) async {
+          if (read == 2) {
+            started.complete();
+            await gate.future;
+          }
+        };
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+      final notifier = container.read(provider.notifier);
+
+      final refreshing = notifier.refresh();
+      await started.future;
+      notifier.clear();
+      gate.complete();
+
+      check(await refreshing).isNull();
+      check(container.read(provider).requireValue).isEmpty();
+    },
+  );
 
   test('concurrent loadMore callers share the active page request', () async {
     final gate = Completer<void>();
@@ -510,6 +617,52 @@ void main() {
       await Future.wait([refreshing, loadingMore]);
 
       check(repository.requestedPages.last).equals(2);
+    },
+  );
+
+  test(
+    'thread reconciliations keep newest-first chronological order',
+    () async {
+      final repository = _MessagesRepository()
+        ..messages = [
+          _message('older', id: 'older', sentAt: DateTime(2024, 1, 1)),
+          _message('newer', id: 'newer', sentAt: DateTime(2024, 1, 3)),
+          _message('middle', id: 'middle', sentAt: DateTime(2024, 1, 2)),
+        ];
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = threadProvider('conversation');
+      await container.read(provider.future);
+
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.id)
+            .toList(),
+      ).deepEquals(['newer', 'middle', 'older']);
+
+      repository.editResult = _message(
+        'moved to newest',
+        id: 'older',
+        sentAt: DateTime(2024, 1, 4),
+      );
+      await container.read(provider.notifier).edit('older', 'moved to newest');
+
+      check(
+        container
+            .read(provider)
+            .requireValue
+            .map((message) => message.id)
+            .toList(),
+      ).deepEquals(['older', 'newer', 'middle']);
     },
   );
 
@@ -1079,7 +1232,7 @@ void main() {
       await notifier.refresh();
 
       sendGate.complete();
-      await check(sending).throws<StateError>();
+      check(await sending).isTrue();
 
       check(container.read(provider.notifier).pendingMessages).isEmpty();
     },
@@ -1103,7 +1256,7 @@ void main() {
       await container.read(provider.future);
       final notifier = container.read(provider.notifier);
 
-      await check(notifier.send('persisted')).throws<StateError>();
+      check(await notifier.send('persisted')).isTrue();
       final clientMessageId = repository.sent.single.clientMessageId!;
       check(notifier.pendingMessages).length.equals(1);
 
@@ -1147,7 +1300,7 @@ void main() {
     final notifier = container.read(provider.notifier);
 
     final refresh = notifier.refresh();
-    await check(notifier.send('queued')).throws<StateError>();
+    check(await notifier.send('queued')).isTrue();
     refreshGate.complete();
     await refresh;
 
@@ -1264,7 +1417,7 @@ void main() {
           senderId: 'me',
         ),
       );
-      await sending;
+      check(await sending).isTrue();
 
       final message = container.read(provider).requireValue.first;
       check(message.id).equals('server-message');
@@ -1329,7 +1482,7 @@ void main() {
       await container.read(provider.future);
       final notifier = container.read(provider.notifier);
 
-      await check(notifier.send('outgoing')).throws<StateError>();
+      check(await notifier.send('outgoing')).isTrue();
       final clientMessageId = repository.sent.single.clientMessageId!;
       repository
         ..historyUpdatedAt = DateTime(2025)
@@ -1400,10 +1553,12 @@ void main() {
     () async {
       for (final statusCode in [401, 403]) {
         final repository = _MessagesRepository()
-          ..sendError = ApiError<String, String>(
-            statusCode: statusCode,
-            error: 'authentication failed',
-          );
+          ..sendError = statusCode == 401
+              ? AppAuthException(
+                  'authentication failed',
+                  code: 'UNAUTHENTICATED',
+                )
+              : AppAuthException('forbidden', code: 'FORBIDDEN');
         final container = ProviderContainer(
           overrides: [
             authControllerProvider.overrideWith(
@@ -1416,9 +1571,7 @@ void main() {
           final provider = threadProvider('conversation');
           await container.read(provider.future);
           final notifier = container.read(provider.notifier);
-          await check(
-            notifier.send('reply'),
-          ).throws<ApiError<dynamic, dynamic>>();
+          check(await notifier.send('reply')).equals(statusCode == 403);
           check(notifier.isRevoked).equals(statusCode == 401);
           check(
             notifier.pendingMessages,
@@ -1456,6 +1609,14 @@ void main() {
           error: AppDataException('rate limited', code: 'HTTP_ERROR_429'),
           permanent: false,
         ),
+        (
+          error: AppNetworkException('invalid', code: 'HTTP_ERROR_400'),
+          permanent: true,
+        ),
+        (
+          error: AppNetworkException('unavailable', code: 'SERVER_ERROR_503'),
+          permanent: false,
+        ),
         (error: AppNetworkException.serverError(400), permanent: true),
         (error: AppNetworkException.serverError(503), permanent: false),
       ];
@@ -1474,13 +1635,14 @@ void main() {
           final provider = threadProvider('conversation');
           await container.read(provider.future);
           final notifier = container.read(provider.notifier);
-          try {
-            await notifier.send('reply');
-          } catch (_) {}
+          final sentOrRetained = await notifier.send('reply');
+          check(sentOrRetained).equals(!testCase.permanent);
           check(notifier.isRevoked).isFalse();
-          check(
-            notifier.pendingMessages.single.permanentFailure,
-          ).equals(testCase.permanent);
+          if (testCase.permanent) {
+            check(notifier.pendingMessages).isEmpty();
+          } else {
+            check(notifier.pendingMessages.single.failed).isTrue();
+          }
         } finally {
           container.dispose();
         }
@@ -1515,53 +1677,43 @@ void main() {
     check(notifier.pendingMessages).isEmpty();
   });
 
-  test(
-    'validates text and allows discarding permanent send failures',
-    () async {
-      final repository = _MessagesRepository()
-        ..sendError = AppDataException(
-          'invalid message',
-          code: 'HTTP_ERROR_400',
-        );
-      final container = ProviderContainer(
-        overrides: [
-          authControllerProvider.overrideWith(
-            () => FakeAuthController(AuthState.authenticated(user: _user())),
-          ),
-          messagesRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
-      addTearDown(container.dispose);
-      final provider = threadProvider('conversation');
-      await container.read(provider.future);
-      final notifier = container.read(provider.notifier);
+  test('validates text and removes permanent send failures', () async {
+    final repository = _MessagesRepository()
+      ..sendError = AppDataException('invalid message', code: 'HTTP_ERROR_400');
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final notifier = container.read(provider.notifier);
 
-      await check(notifier.send('   ')).throws<ArgumentError>();
-      await check(
-        notifier.send(List.filled(4001, 'x').join()),
-      ).throws<ArgumentError>();
-      check(repository.sent).isEmpty();
+    await check(notifier.send('   ')).throws<ArgumentError>();
+    await check(
+      notifier.send(List.filled(4001, 'x').join()),
+    ).throws<ArgumentError>();
+    check(repository.sent).isEmpty();
 
-      repository.sendError = null;
-      await notifier.send(List.filled(4000, '😀').join());
-      check(repository.sent).length.equals(1);
-      await check(
-        notifier.send(List.filled(4001, '😀').join()),
-      ).throws<ArgumentError>();
-      repository.sendError = AppDataException(
-        'invalid message',
-        code: 'HTTP_ERROR_400',
-      );
-      await check(notifier.send('invalid')).throws<AppDataException>();
-      final pending = notifier.pendingMessages.single;
-      check(pending.permanentFailure).isTrue();
-      await notifier.retry(pending.clientMessageId);
-      check(repository.sent).length.equals(2);
-
-      notifier.discardPendingMessage(pending.clientMessageId);
-      check(notifier.pendingMessages).isEmpty();
-    },
-  );
+    repository.sendError = null;
+    await notifier.send(List.filled(4000, '😀').join());
+    check(repository.sent).length.equals(1);
+    await check(
+      notifier.send(List.filled(4001, '😀').join()),
+    ).throws<ArgumentError>();
+    repository.sendError = AppDataException(
+      'invalid message',
+      code: 'HTTP_ERROR_400',
+    );
+    check(await notifier.send('invalid')).isFalse();
+    check(notifier.pendingMessages).isEmpty();
+    check(container.read(provider).hasValue).isTrue();
+    check(repository.sent).length.equals(2);
+  });
 
   test('retry reuses the failed send client id', () async {
     final repository = _MessagesRepository()..sendError = StateError('offline');
@@ -1577,9 +1729,7 @@ void main() {
     final provider = threadProvider('conversation');
     await container.read(provider.future);
 
-    await check(
-      container.read(provider.notifier).send('reply'),
-    ).throws<StateError>();
+    check(await container.read(provider.notifier).send('reply')).isTrue();
     final firstClientId = repository.sent.single.clientMessageId;
     repository.sendError = null;
     await container.read(provider.notifier).retry();
@@ -1587,7 +1737,13 @@ void main() {
     check(
       repository.sent.map((call) => call.clientMessageId).toList(),
     ).deepEquals([firstClientId, firstClientId]);
-    check(container.read(provider).requireValue.first.text).equals('reply');
+    check(
+      container
+          .read(provider)
+          .requireValue
+          .map((message) => message.text)
+          .toList(),
+    ).deepEquals(['reply', 'original']);
     check(container.read(provider).requireValue).length.equals(2);
     check(container.read(provider.notifier).pendingMessages).isEmpty();
   });
@@ -1607,10 +1763,8 @@ void main() {
     await container.read(provider.future);
     final notifier = container.read(provider.notifier);
 
-    await check(
-      notifier.send('first', sessionSlug: 'room'),
-    ).throws<StateError>();
-    await check(notifier.send('second')).throws<StateError>();
+    check(await notifier.send('first', sessionSlug: 'room')).isTrue();
+    check(await notifier.send('second')).isTrue();
     final failed = notifier.pendingMessages;
     check(failed).length.equals(2);
     check(failed.every((message) => message.failed)).isTrue();

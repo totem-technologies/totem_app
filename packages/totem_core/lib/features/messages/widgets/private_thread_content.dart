@@ -145,55 +145,37 @@ class PrivateThreadContent extends ConsumerWidget {
       return;
     }
 
+    if (!context.mounted) return;
     final notifier = ref.read(threadProvider(conversationId).notifier);
     try {
-      await notifier.send(correctedText, sessionSlug: message.sessionSlug);
-      notifier.discardPendingMessage(message.clientMessageId);
-    } catch (error) {
-      PendingMessage? correctedMessage;
-      for (final pending in notifier.pendingMessages.reversed) {
-        if (pending.text == correctedText &&
-            pending.clientMessageId != message.clientMessageId) {
-          correctedMessage = pending;
-          break;
-        }
+      final accepted = await notifier.send(
+        correctedText,
+        sessionSlug: message.sessionSlug,
+      );
+      if (!context.mounted) return;
+      if (accepted) {
+        notifier.discardPendingMessage(message.clientMessageId);
+        return;
       }
-      if (correctedMessage != null) {
-        if (correctedMessage.permanentFailure) {
-          notifier.discardPendingMessage(correctedMessage.clientMessageId);
-        } else {
-          notifier.discardPendingMessage(message.clientMessageId);
-        }
-      }
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _failureFeedback(
-                error,
-                permanentFailure: correctedMessage?.permanentFailure ?? false,
-              ),
-            ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This message cannot be sent as written. Edit it or discard it.',
           ),
-        );
-      }
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_failureFeedback(error, permanentFailure: false)),
+        ),
+      );
     }
   }
 
-  String _sendFailureFeedback(
-    Object error,
-    ThreadNotifier notifier,
-    String text,
-  ) {
-    var permanentFailure = false;
-    for (final message in notifier.pendingMessages.reversed) {
-      if (message.text == text && message.failed) {
-        permanentFailure = message.permanentFailure;
-        break;
-      }
-    }
-    return _failureFeedback(error, permanentFailure: permanentFailure);
-  }
+  String _sendFailureFeedback(Object error) =>
+      _failureFeedback(error, permanentFailure: error is ArgumentError);
 
   String _failureFeedback(Object error, {required bool permanentFailure}) {
     final statusCode = switch (error) {
@@ -467,19 +449,27 @@ class PrivateThreadContent extends ConsumerWidget {
           onSend: sendEnabled
               ? (text) async {
                   try {
-                    await notifier.send(text, sessionSlug: sessionSlug);
-                    return true;
-                  } catch (error) {
-                    if (context.mounted) {
+                    final accepted = await notifier.send(
+                      text,
+                      sessionSlug: sessionSlug,
+                    );
+                    if (!accepted && context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
+                        const SnackBar(
                           content: Text(
-                            _sendFailureFeedback(error, notifier, text),
+                            'This message cannot be sent as written. Edit it or discard it.',
                           ),
                         ),
                       );
                     }
-                    return true;
+                    return accepted;
+                  } catch (error) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(_sendFailureFeedback(error))),
+                      );
+                    }
+                    return false;
                   }
                 }
               : null,

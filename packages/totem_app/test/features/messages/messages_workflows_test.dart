@@ -258,9 +258,7 @@ void main() {
 
       final provider = threadProvider('conversation');
       await container.read(provider.future);
-      await check(
-        container.read(provider.notifier).send('Retry me'),
-      ).throws<StateError>();
+      check(await container.read(provider.notifier).send('Retry me')).isTrue();
       final notifier = container.read(provider.notifier);
       check(notifier.pendingMessages.single.text).equals('Retry me');
       check(notifier.pendingMessages.single.failed).isTrue();

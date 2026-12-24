@@ -7,7 +7,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
-import 'package:totem_core/features/sessions/providers/session_direct_panel_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 
 UserSchema _user(String slug) => UserSchema(
   isMessagingKeeper: false,
@@ -76,11 +76,11 @@ void main() {
     );
     addTearDown(container.dispose);
     final selectedIds = <String?>[];
-    container.listen(sessionDirectPanelProvider, (previous, next) {
+    container.listen(sessionDirectChatProvider, (previous, next) {
       selectedIds.add(next.conversationId);
     });
 
-    container.read(sessionDirectPanelProvider.notifier)
+    container.read(sessionDirectChatProvider.notifier)
       ..selectConversation('conversation-1')
       ..clearConversation();
 
@@ -95,7 +95,7 @@ void main() {
         messagesRepositoryProvider.overrideWithValue(repository),
       ],
     );
-    final notifier = container.read(sessionDirectPanelProvider.notifier);
+    final notifier = container.read(sessionDirectChatProvider.notifier);
     final opening = notifier.openConversation('peer-a');
 
     container.dispose();
@@ -116,7 +116,7 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      final notifier = container.read(sessionDirectPanelProvider.notifier);
+      final notifier = container.read(sessionDirectChatProvider.notifier);
 
       final openingA = notifier.openConversation('peer-a');
       (container.read(authControllerProvider.notifier)
@@ -130,10 +130,10 @@ void main() {
       await openingA;
 
       check(
-        container.read(sessionDirectPanelProvider).conversationId,
+        container.read(sessionDirectChatProvider).conversationId,
       ).equals('conversation-b');
       check(
-        container.read(sessionDirectPanelProvider).openingConversation,
+        container.read(sessionDirectChatProvider).openingConversation,
       ).isFalse();
     },
   );

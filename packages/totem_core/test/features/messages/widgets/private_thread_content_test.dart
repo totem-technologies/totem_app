@@ -108,12 +108,7 @@ void main() {
       check(tester.widgetList(find.text('hello')).length).equals(1);
       check(tester.widgetList(find.text('Sending…')).length).equals(0);
       check(tester.widgetList(find.text('Retry')).length).equals(1);
-      check(
-        find
-            .text('You are sending messages too quickly. Try again shortly.')
-            .evaluate()
-            .length,
-      ).equals(1);
+
       await tester.pump(const Duration(seconds: 5));
 
       await tester.tap(find.text('Retry'));
@@ -123,6 +118,9 @@ void main() {
       check(
         repository.sent.map((message) => message.text).toList(),
       ).deepEquals(['hello', 'hello']);
+      check(
+        repository.sent.last.clientMessageId,
+      ).equals(repository.sent.first.clientMessageId);
       check(tester.widgetList(find.text('hello')).length).equals(1);
       check(tester.widgetList(find.text('Retry')).length).equals(0);
     },
@@ -161,117 +159,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      check(
-        find
-            .text(
-              'Messaging is temporarily unavailable. Please try again later.',
-            )
-            .evaluate()
-            .length,
-      ).equals(1);
       check(tester.widgetList(find.text('Retry')).length).equals(1);
     },
   );
 
-  testWidgets('permanent send failures can be corrected at the rune limit', (
+  testWidgets('permanent send failures preserve the composer draft', (
     tester,
   ) async {
-    final correctedText = List.filled(4000, '😀').join();
-    var invalidResponsesRemaining = 2;
-    final repository = FakeMessagesRepository()
-      ..onSend = (conversationId, text, clientMessageId) async {
-        if (invalidResponsesRemaining > 0) {
-          invalidResponsesRemaining--;
-          throw AppDataException('Invalid message', code: 'HTTP_ERROR_422');
-        }
-        return MessageSchema(
-          id: 'sent',
-          conversationId: conversationId,
-          senderId: 'me',
-          text: text,
-          clientMessageId: clientMessageId ?? text,
-          sentAt: DateTime(2024),
-        );
-      };
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authControllerProvider.overrideWith(_AuthController.new),
-          messagesRepositoryProvider.overrideWithValue(repository),
-        ],
-        child: const MaterialApp(
-          home: Scaffold(
-            body: PrivateThreadContent(
-              conversationId: 'conversation',
-              canSend: true,
-            ),
-          ),
-        ),
-      ),
-    );
-    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-    await tester.pump();
-    await tester.pump();
-
-    await tester.enterText(find.byType(TextFormField), 'invalid');
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('message-input-send')));
-    await tester.pumpAndSettle();
-    check(tester.widgetList(find.text('Retry')).length).equals(0);
-    check(
-      find
-          .text(
-            'This message cannot be sent as written. Edit it or discard it.',
-          )
-          .evaluate()
-          .length,
-    ).equals(1);
-    check(tester.widgetList(find.text('Edit')).length).equals(1);
-    check(tester.widgetList(find.text('Discard')).length).equals(1);
-
-    await tester.tap(find.text('Edit'));
-    await tester.pumpAndSettle();
-    final correctionField = find.descendant(
-      of: find.byType(AlertDialog),
-      matching: find.byType(TextFormField),
-    );
-    await tester.enterText(correctionField, '   ');
-    await tester.pump();
-    await tester.tap(find.text('Send'));
-    await tester.pump();
-    check(find.byType(AlertDialog).evaluate().length).equals(1);
-
-    await tester.enterText(correctionField, 'still invalid');
-    await tester.pump();
-    await tester.tap(find.text('Send'));
-    await tester.pump();
-    await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(1);
-    check(tester.widgetList(find.text('Edit')).length).equals(1);
-
-    await tester.tap(find.text('Edit'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextFormField),
-      ),
-      correctedText,
-    );
-    await tester.pump();
-    await tester.tap(find.text('Send'));
-    await tester.pump();
-    await tester.pump();
-
-    check(
-      repository.sent.map((message) => message.text).toList(),
-    ).deepEquals(['invalid', 'still invalid', correctedText]);
-    check(find.text('invalid').evaluate().length).equals(0);
-    check(tester.widgetList(find.text('Edit')).length).equals(0);
-  });
-
-  testWidgets('permanent send failures can be discarded', (tester) async {
     final repository = FakeMessagesRepository()
       ..onSend = (_, _, _) async {
         throw AppDataException('Invalid message', code: 'HTTP_ERROR_422');
@@ -301,15 +195,12 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('message-input-send')));
     await tester.pumpAndSettle();
-    check(find.text('invalid').evaluate().length).equals(1);
-    check(tester.widgetList(find.text('Retry')).length).equals(0);
 
-    await tester.tap(find.text('Discard'));
-    await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(0);
     check(
       tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
-    ).equals('');
+    ).equals('invalid');
+    check(tester.widgetList(find.text('Retry')).length).equals(0);
+    check(tester.widgetList(find.text('Edit')).length).equals(0);
     check(tester.widgetList(find.text('Discard')).length).equals(0);
   });
 

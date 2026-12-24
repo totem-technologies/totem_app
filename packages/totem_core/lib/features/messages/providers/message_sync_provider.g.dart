@@ -40,7 +40,7 @@ final class MessageSyncProvider extends $NotifierProvider<MessageSync, void> {
   }
 }
 
-String _$messageSyncHash() => r'33e56d0a10e90f31e8e8a74dbcfcdc07f16900f2';
+String _$messageSyncHash() => r'5f970bafd2650e13d40bbe24e7835f16ff5c23c9';
 
 abstract class _$MessageSync extends $Notifier<void> {
   void build();
