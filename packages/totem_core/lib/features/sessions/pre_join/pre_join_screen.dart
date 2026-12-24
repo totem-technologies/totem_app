@@ -576,6 +576,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
 
     final flow = ref.watch(preJoinFlowControllerProvider(widget.sessionSlug));
     if (session == null) return _withDirectInbox(_buildEligibilityLoading());
+    final hasStartedJoin =
+        flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     _scheduleJoinWindow(session);
     final keeperIdentity = session.space.author.slug.value;
     final user = ref.watch(authControllerProvider).user;
@@ -606,8 +608,6 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       early: early,
       participantName: participantName,
     );
-    final hasStartedJoin =
-        flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     if (!hasStartedJoin || loadingData) {
       return _withDirectInbox(preJoinView, session: session);
     }

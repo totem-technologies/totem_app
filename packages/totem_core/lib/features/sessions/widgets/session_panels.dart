@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/sessions/admission/declined_participants_modal.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_overlay.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
@@ -24,6 +25,8 @@ import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dar
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/router.dart';
+import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/shared/widgets/notifications.dart';
 
 class _SessionPanelRouteObserver extends NavigatorObserver {
   VoidCallback? onRoutesChanged;
@@ -140,6 +143,7 @@ class SessionPanels extends ConsumerStatefulWidget {
     this.enableEmojiReactions = false,
     this.orientationBuilder,
     this.directInboxOnly = false,
+    this.enableDirectNotifications = false,
     this.directInboxKeeperSlug,
     this.directInboxIsKeeper,
     super.key,
@@ -155,6 +159,7 @@ class SessionPanels extends ConsumerStatefulWidget {
 
   /// Hosts the shared Direct inbox before a LiveKit session exists.
   final bool directInboxOnly;
+  final bool enableDirectNotifications;
   final String? directInboxKeeperSlug;
   final bool? directInboxIsKeeper;
 
@@ -184,10 +189,21 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     (route) =>
         route.isActive && !_roomNavigatorObserver.panelRoutes.contains(route),
   );
+  final _directNotificationController = NotificationController();
+  final _seenDirectMessageIds = <String>{};
+  String? _directNotificationAccountSlug;
+  bool _directInboxInitialized = false;
+  bool _appResumed = true;
+  bool get _ownsDirectNotifications =>
+      widget.directInboxOnly || widget.enableDirectNotifications;
 
   @override
   void initState() {
     super.initState();
+    if (_ownsDirectNotifications) _initializeDirectNotificationOwner();
+    final lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _appResumed =
+        lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
     _roomNavigatorObserver.onRoutesChanged = _schedulePresentationSync;
     _syncNotificationHandler();
     ref.listenManual(resolveCurrentScreenProvider, (previous, next) {
@@ -212,7 +228,13 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
   @override
   void didUpdateWidget(covariant SessionPanels oldWidget) {
     super.didUpdateWidget(oldWidget);
-
+    final previouslyOwned =
+        oldWidget.directInboxOnly || oldWidget.enableDirectNotifications;
+    if (previouslyOwned && !_ownsDirectNotifications) {
+      _dismissDirectNotifications();
+    } else if (!previouslyOwned && _ownsDirectNotifications) {
+      _initializeDirectNotificationOwner();
+    }
     _syncNotificationHandler();
   }
 
@@ -277,6 +299,16 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       : 1;
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    if (!resumed) {
+      _directNotificationController.dismissAll(immediate: true);
+    }
+  }
+
+  @override
   void didChangeMetrics() {
     if (!mounted) return;
     final view = View.of(context);
@@ -306,11 +338,136 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
       );
     }
     _registeredNotificationSessionSlug = null;
+    _directNotificationController.dispose();
     super.dispose();
+  }
+
+  void _dismissDirectNotifications() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _directNotificationController.dismissAll(immediate: true);
+    });
+  }
+
+  void _initializeDirectNotificationOwner() {
+    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+    if (_directNotificationAccountSlug != accountSlug) {
+      _directNotificationAccountSlug = accountSlug;
+      _seenDirectMessageIds.clear();
+    }
+    _directInboxInitialized = false;
+    if (accountSlug == null) return;
+
+    final inbox = ref.read(inboxUnreadProvider(accountSlug));
+    if (inbox.page == 0 ||
+        inbox.loading ||
+        inbox.loadingMore ||
+        inbox.error != null) {
+      return;
+    }
+    for (final item in inbox.items) {
+      final message = item.lastMessage;
+      if (message != null) {
+        _rememberDirectMessage('direct:${item.id}:${message.id}');
+      }
+    }
+    _directInboxInitialized = true;
+  }
+
+  void _handleDirectNotificationAccountChange(String? accountSlug) {
+    if (_directNotificationAccountSlug == accountSlug) return;
+    _directNotificationAccountSlug = accountSlug;
+    _seenDirectMessageIds.clear();
+    _directInboxInitialized = false;
+    _dismissDirectNotifications();
+  }
+
+  void _listenForDirectMessages(String? accountSlug) {
+    if (!_ownsDirectNotifications || accountSlug == null) return;
+
+    ref.listen(inboxUnreadProvider(accountSlug), (previous, next) {
+      if (!mounted ||
+          !_ownsDirectNotifications ||
+          _directNotificationAccountSlug != accountSlug ||
+          next.loading ||
+          next.loadingMore ||
+          next.error != null) {
+        return;
+      }
+      if (!_directInboxInitialized) {
+        _directInboxInitialized = true;
+        for (final item in next.items) {
+          final message = item.lastMessage;
+          if (message != null) {
+            _rememberDirectMessage('direct:${item.id}:${message.id}');
+          }
+        }
+        return;
+      }
+
+      final presentation = ref.read(sessionPresentationProvider);
+      final directChat = ref.read(
+        sessionDirectChatProvider(widget.sessionSlug),
+      );
+      final visibleConversationId =
+          presentation.panel == SessionPanel.chat && presentation.directChatMode
+          ? directChat.conversationId
+          : null;
+      final localSlug = ref.read(authControllerProvider).user?.slug.value;
+      for (final item in next.items) {
+        final message = item.lastMessage;
+        if (message == null || !item.isUnread) continue;
+        final messageKey = 'direct:${item.id}:${message.id}';
+        if (_seenDirectMessageIds.contains(messageKey) || !_appResumed) {
+          continue;
+        }
+        _rememberDirectMessage(messageKey);
+        if (message.senderId == localSlug || visibleConversationId == item.id) {
+          continue;
+        }
+        _directNotificationController.showTimed(
+          context,
+          icon: TotemIcons.chat,
+          title: 'New direct message from ${item.peer.name}',
+          message: message.text ?? '',
+          onTap: () {
+            if (!_ownsDirectNotifications ||
+                _directNotificationAccountSlug != accountSlug ||
+                ref.read(authControllerProvider).user?.slug.value !=
+                    accountSlug) {
+              return;
+            }
+            ref
+                .read(sessionDirectChatProvider(widget.sessionSlug).notifier)
+                .selectConversation(item.id);
+            ref
+                .read(sessionPresentationProvider.notifier)
+                .rememberDirectConversation(accountSlug, item.id);
+            ref.read(sessionPresentationProvider.notifier).openDirectChat();
+          },
+        );
+      }
+    });
+  }
+
+  void _rememberDirectMessage(String messageKey) {
+    _seenDirectMessageIds.add(messageKey);
+    if (_seenDirectMessageIds.length > 256) {
+      _seenDirectMessageIds.remove(_seenDirectMessageIds.first);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_ownsDirectNotifications) {
+      final accountSlug = ref.watch(
+        authControllerProvider.select((auth) => auth.user?.slug.value),
+      );
+      ref.listen(
+        authControllerProvider.select((auth) => auth.user?.slug.value),
+        (previous, next) => _handleDirectNotificationAccountChange(next),
+      );
+      _listenForDirectMessages(accountSlug);
+    }
     final session = widget.session;
     final connectionState = widget.connectionState;
     final roomStatus = widget.roomStatus;

@@ -15,6 +15,8 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
@@ -30,6 +32,7 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
@@ -37,10 +40,12 @@ import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_chat_panel.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
+import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
+import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 
 import 'package:totem_core/features/sessions/widgets/session_waiting_view.dart';
 import 'package:totem_core/shared/router.dart';
@@ -91,6 +96,17 @@ class _MutableAuthController extends AuthController {
 
 class _KeeperMessagesRepository extends Fake implements MessagesRepository {
   final openedRecipients = <String>[];
+  List<ConversationSummarySchema> inboxItems = const [];
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async => ConversationPageSchema(
+    count: inboxItems.length,
+    items: inboxItems,
+    totalUnreadCount: inboxItems.where((item) => item.isUnread).length,
+  );
 
   static final conversation = ConversationSummarySchema(
     id: 'keeper-conversation',
@@ -202,6 +218,32 @@ const _sessionState = SessionRoomState(
       roundNumber: 1,
     ),
   ),
+);
+
+ConversationSummarySchema _directConversation(
+  String id,
+  String messageId,
+  String senderId,
+) => ConversationSummarySchema(
+  id: id,
+  peer: const PeerSchema(
+    name: 'Peer',
+    slug: 'peer',
+    profileAvatarSeed: null,
+    profileImage: null,
+  ),
+  lastMessage: MessageSchema(
+    id: messageId,
+    conversationId: id,
+    senderId: senderId,
+    text: messageId,
+    sentAt: DateTime(2024),
+    clientMessageId: messageId,
+  ),
+  latestActivityAt: DateTime(2024),
+  historyUpdatedAt: DateTime(2024),
+  isUnread: true,
+  canSend: true,
 );
 
 class _WaitingAdmissionFlowController extends PreJoinFlowController {
@@ -581,6 +623,36 @@ void main() {
     );
   }
 
+  testWidgets('shows inbox unread state on the pre-join chat button', (
+    tester,
+  ) async {
+    final messages = _KeeperMessagesRepository()
+      ..inboxItems = [
+        _directConversation('keeper-conversation', 'message', 'peer'),
+      ];
+    await pumpScreen(
+      tester,
+      earlyParticipant: true,
+      messagesRepository: messages,
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PreJoinScreen)),
+    );
+    await container
+        .read(inboxUnreadProvider('participant').notifier)
+        .refresh(clear: true);
+    await tester.pump();
+
+    check(
+      find.bySemanticsLabel('Direct messages, unread').evaluate(),
+    ).isNotEmpty();
+
+    await tester.tap(find.bySemanticsLabel('Direct messages, unread'));
+    await tester.pumpAndSettle();
+
+    check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
+  });
+
   testWidgets('closes the Keeper panel when the account changes', (
     tester,
   ) async {
@@ -602,6 +674,184 @@ void main() {
 
     check(find.byType(SessionChatPanel).evaluate()).isEmpty();
   });
+
+  testWidgets(
+    'pre-join Direct banners baseline, deduplicate, and open the message thread',
+    (tester) async {
+      final repository = _KeeperMessagesRepository();
+      late _MutableAuthController authController;
+      await pumpScreen(
+        tester,
+        messagesRepository: repository,
+        captureAuthController: (controller) => authController = controller,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PreJoinScreen)),
+      );
+      final inbox = container.read(inboxUnreadProvider('keeper').notifier);
+      repository.inboxItems = [
+        _directConversation('existing', 'old-incoming', 'peer'),
+      ];
+      await inbox.refresh(clear: true);
+      await tester.pump();
+      check(find.text('old-incoming').evaluate()).isEmpty();
+
+      repository.inboxItems = [
+        _directConversation('existing', 'old-incoming', 'peer'),
+        _directConversation('new-thread', 'new-incoming', 'peer'),
+        _directConversation('self-thread', 'own-message', 'keeper'),
+      ];
+      await inbox.refresh(force: true);
+      await tester.pump();
+      check(find.text('new-incoming').evaluate()).length.equals(1);
+      check(find.text('own-message').evaluate()).isEmpty();
+      await tester.pump(const Duration(milliseconds: 700));
+
+      await tester.tap(find.text('new-incoming'));
+      await tester.pumpAndSettle();
+      check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
+      check(
+        container.read(sessionDirectChatProvider(_slug)).conversationId,
+      ).equals('new-thread');
+
+      await inbox.refresh(force: true);
+      await tester.pump();
+      check(find.text('new-incoming').evaluate()).length.equals(1);
+
+      authController.update(
+        AuthState.authenticated(
+          user: authController.user!.copyWith(slug: const Omittable('other')),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      check(find.text('new-incoming').evaluate()).isEmpty();
+      final otherInbox = container.read(inboxUnreadProvider('other').notifier);
+      repository.inboxItems = const [];
+      await otherInbox.refresh(clear: true);
+      await tester.pump();
+
+      repository.inboxItems = [
+        _directConversation('other-new', 'other-incoming', 'peer'),
+      ];
+      await otherInbox.refresh(force: true);
+      await tester.pump();
+      check(find.text('other-incoming').evaluate()).length.equals(1);
+    },
+  );
+
+  testWidgets(
+    'nested loading keeps Direct banners until the action bar owns them',
+    (tester) async {
+      final repository = _KeeperMessagesRepository()
+        ..inboxItems = [
+          _directConversation('existing', 'old-incoming', 'peer'),
+        ];
+      await pumpScreen(
+        tester,
+        successfulJoin: true,
+        messagesRepository: repository,
+      );
+      final preJoinContainer = ProviderScope.containerOf(
+        tester.element(find.byType(PreJoinScreen)),
+      );
+      await preJoinContainer
+          .read(inboxUnreadProvider('keeper').notifier)
+          .refresh(clear: true);
+      await tester.pump();
+
+      unawaited(
+        tester
+            .widget<ActionButton>(find.byType(ActionButton))
+            .onActionCompleted(),
+      );
+      await tester.pump();
+      await tester.pump();
+      check(find.byType(VideoSessionScreen).evaluate()).isNotEmpty();
+      check(find.byType(ActionBarChatButton).evaluate()).isEmpty();
+
+      repository.inboxItems = [
+        _directConversation('existing', 'old-incoming', 'peer'),
+        _directConversation('joined-thread', 'joined-incoming', 'peer'),
+      ];
+      await preJoinContainer
+          .read(inboxUnreadProvider('keeper').notifier)
+          .refresh(force: true);
+      await tester.pump();
+      check(find.text('joined-incoming').evaluate()).length.equals(1);
+    },
+  );
+
+  testWidgets(
+    'Direct arrivals after an empty inbox notify on resume without duplicates',
+    (tester) async {
+      final repository = _KeeperMessagesRepository();
+      await pumpScreen(tester, messagesRepository: repository);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(PreJoinScreen)),
+      );
+      final messageSync = container.read(messageSyncProvider.notifier);
+      await messageSync.refresh();
+      await tester.pump();
+      check(container.read(inboxUnreadProvider('keeper')).page).equals(1);
+      check(container.read(inboxUnreadProvider('keeper')).items).isEmpty();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      repository.inboxItems = [
+        _directConversation('background-thread', 'background-incoming', 'peer'),
+      ];
+      await messageSync.refreshFromSessionEvent();
+      await tester.pump();
+      check(find.text('background-incoming').evaluate()).isEmpty();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      check(find.text('background-incoming').evaluate()).length.equals(1);
+
+      await messageSync.refresh();
+      await tester.pump();
+      check(find.text('background-incoming').evaluate()).length.equals(1);
+    },
+  );
+
+  testWidgets(
+    'pending admission nested panels notify and open their scoped thread',
+    (tester) async {
+      final repository = _KeeperMessagesRepository();
+      await pumpScreen(
+        tester,
+        waitingForAdmission: true,
+        waitingInSessionScope: true,
+        messagesRepository: repository,
+      );
+      final panelFinder = find.byType(SessionPanels);
+      check(panelFinder.evaluate()).length.equals(1);
+      final container = ProviderScope.containerOf(tester.element(panelFinder));
+      final inbox = container.read(inboxUnreadProvider('keeper').notifier);
+      await inbox.refresh(clear: true);
+      await tester.pump();
+
+      repository.inboxItems = [
+        _directConversation('pending-thread', 'pending-incoming', 'peer'),
+      ];
+      await inbox.refresh(force: true);
+      await tester.pump();
+      check(find.text('pending-incoming').evaluate()).length.equals(1);
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.tap(find.text('pending-incoming'));
+
+      check(
+        container.read(sessionDirectChatProvider(_slug)).conversationId,
+      ).equals('pending-thread');
+      check(
+        container.read(sessionPresentationProvider).directChatMode,
+      ).isTrue();
+    },
+  );
 
   testWidgets('Direct inbox opens while waiting for admission', (tester) async {
     await pumpScreen(

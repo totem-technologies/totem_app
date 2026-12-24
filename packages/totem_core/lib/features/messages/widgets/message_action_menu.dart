@@ -37,6 +37,8 @@ class MessageActionMenu extends StatefulWidget {
 
 class _MessageActionMenuState extends State<MessageActionMenu> {
   final _controller = MenuController();
+  final GlobalKey _anchorKey = GlobalKey();
+  final GlobalKey _triggerKey = GlobalKey();
   Timer? _expirationTimer;
   bool _expired = false;
 
@@ -101,6 +103,7 @@ class _MessageActionMenuState extends State<MessageActionMenu> {
     );
 
     return MenuAnchor(
+      key: _anchorKey,
       controller: _controller,
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(widget.backgroundColor),
@@ -133,10 +136,24 @@ class _MessageActionMenuState extends State<MessageActionMenu> {
             return;
           }
           if (controller.isOpen || !(widget.onOpen?.call() ?? true)) return;
-          controller.open();
+          final anchor = _anchorKey.currentContext?.findRenderObject();
+          final trigger = _triggerKey.currentContext?.findRenderObject();
+          if (anchor is RenderBox && trigger is RenderBox) {
+            final triggerOrigin = trigger.localToGlobal(Offset.zero);
+            final anchorOrigin = anchor.localToGlobal(Offset.zero);
+            controller.open(
+              position: Offset(
+                triggerOrigin.dx - anchorOrigin.dx,
+                triggerOrigin.dy - anchorOrigin.dy + trigger.size.height,
+              ),
+            );
+          } else {
+            controller.open();
+          }
         }
 
         final trigger = IconButton(
+          key: _triggerKey,
           visualDensity: VisualDensity.compact,
           tooltip: 'More message actions',
           onPressed: () {

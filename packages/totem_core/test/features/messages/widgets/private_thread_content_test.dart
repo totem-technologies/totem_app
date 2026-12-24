@@ -80,6 +80,36 @@ void main() {
     },
   );
 
+  testWidgets('short message actions open beside their action button', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageActionMenu(
+            onEdit: () {},
+            builder: (action, openMenu, isOpen) => MessageBubble(
+              text: 'Hi',
+              timestamp: 'now',
+              isOwn: true,
+              action: action,
+              actionOpen: isOpen,
+              onLongPress: openMenu,
+              onSecondaryTap: openMenu,
+            ),
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    await tester.longPress(find.text('Hi'));
+    await tester.pumpAndSettle();
+    final trigger = tester.getRect(find.byTooltip('More message actions'));
+    final menuItem = tester.getRect(find.byType(MenuItemButton));
+    check(menuItem.top).isCloseTo(trigger.bottom, 12);
+  });
+
   testWidgets('message actions expire while the menu is open', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

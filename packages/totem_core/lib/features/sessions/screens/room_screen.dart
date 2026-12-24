@@ -264,6 +264,8 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
       roomStatus: roomStatus,
       enableEmojiReactions:
           !waitingForAdmission && currentRoomScreen == RoomScreen.listening,
+      enableDirectNotifications:
+          waitingForAdmission || currentRoomScreen == RoomScreen.loading,
       orientationBuilder: showOrientation
           ? (context, docked) =>
                 _buildAdmissionOrientation(admissionPrompt, desktop: docked)
