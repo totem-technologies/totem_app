@@ -20,6 +20,7 @@ import 'package:totem_core/features/messages/providers/message_conversation_prov
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/providers/recipients_provider.dart';
 
+import 'package:totem_core/features/messages/widgets/message_action_menu.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
@@ -36,7 +37,13 @@ import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 const _recipientMenuRadius = 20.0;
-const double _recipientMenuLeading = sessionPanelHorizontalPadding - 18.0;
+const _recipientRowInset = 6.0;
+const double _recipientRowRadius = _recipientMenuRadius - _recipientRowInset;
+const _recipientRowHorizontalPadding = 12.0;
+const _recipientRowVerticalPadding = 12.0;
+const double _recipientMenuLeading =
+    sessionPanelHorizontalPadding -
+    (_recipientRowInset + _recipientRowHorizontalPadding);
 const _chatPopupDecoration = BoxDecoration(
   color: AppTheme.white,
   borderRadius: BorderRadius.all(Radius.circular(_recipientMenuRadius)),
@@ -539,6 +546,7 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                               Widget? action,
                                               bool actionOpen = false,
                                               VoidCallback? openMenu,
+                                              VoidCallback? onSecondaryTap,
                                             }) => MessageBubble(
                                               text: message.message,
                                               timestamp: DateFormat.jm().format(
@@ -560,9 +568,10 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                                         )
                                                   : null,
                                               onLongPress: openMenu,
+                                              onSecondaryTap: onSecondaryTap,
                                             );
                                             if (!canUnsend) return bubble();
-                                            return _SessionMessageActions(
+                                            return MessageActionMenu(
                                               key: ObjectKey(message),
                                               onOpen: () =>
                                                   _openMenuFor(message),
@@ -574,14 +583,12 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                                                   unawaited(_unsend(message)),
                                               builder:
                                                   (action, openMenu, isOpen) =>
-                                                      GestureDetector(
+                                                      bubble(
+                                                        action: action,
+                                                        actionOpen: isOpen,
+                                                        openMenu: openMenu,
                                                         onSecondaryTap:
                                                             openMenu,
-                                                        child: bubble(
-                                                          action: action,
-                                                          actionOpen: isOpen,
-                                                          openMenu: openMenu,
-                                                        ),
                                                       ),
                                             );
                                           },
@@ -639,89 +646,6 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
           ],
         ),
       ),
-    );
-  }
-}
-
-class _SessionMessageActions extends StatefulWidget {
-  const _SessionMessageActions({
-    required this.onUnsend,
-    required this.onOpen,
-    required this.onClose,
-    required this.onRemoved,
-    required this.builder,
-    super.key,
-  });
-
-  final VoidCallback onUnsend;
-  final ValueGetter<bool> onOpen;
-  final VoidCallback onClose;
-  final VoidCallback onRemoved;
-  final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)
-  builder;
-
-  @override
-  State<_SessionMessageActions> createState() => _SessionMessageActionsState();
-}
-
-class _SessionMessageActionsState extends State<_SessionMessageActions> {
-  final _controller = MenuController();
-
-  @override
-  void dispose() {
-    widget.onRemoved();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MenuAnchor(
-      controller: _controller,
-      style: const MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(AppTheme.white),
-        elevation: WidgetStatePropertyAll(8),
-        padding: WidgetStatePropertyAll(EdgeInsets.all(6)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(20)),
-          ),
-        ),
-      ),
-      menuChildren: [
-        MenuItemButton(
-          style: MenuItemButton.styleFrom(
-            foregroundColor: AppTheme.errorColor,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          ),
-          onPressed: widget.onUnsend,
-          child: const Text('Unsend'),
-        ),
-      ],
-      onClose: widget.onClose,
-      builder: (context, controller, child) {
-        void openMenu() {
-          if (controller.isOpen || !widget.onOpen()) return;
-          controller.open();
-        }
-
-        final trigger = IconButton(
-          visualDensity: VisualDensity.compact,
-          tooltip: 'More message actions',
-          onPressed: () {
-            if (controller.isOpen) {
-              controller.close();
-            } else {
-              openMenu();
-            }
-          },
-          color: AppTheme.slate,
-          icon: const RotatedBox(
-            quarterTurns: 1,
-            child: TotemIcon(TotemIcons.more, size: 14),
-          ),
-        );
-        return widget.builder(trigger, openMenu, controller.isOpen);
-      },
     );
   }
 }
@@ -961,7 +885,6 @@ class _SessionRecipientDropdownOverlayState
                         controller: _searchController,
                         decoration: const InputDecoration(
                           hintText: 'Find people',
-                          prefixIcon: Icon(Icons.search),
                           isDense: true,
                         ),
                         onChanged: (value) => setState(() {
@@ -978,10 +901,10 @@ class _SessionRecipientDropdownOverlayState
                       else if (recipients?.error != null)
                         ListTile(
                           title: const Text('Could not load people'),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.refresh),
+                          trailing: TextButton(
                             onPressed: () =>
                                 ref.invalidate(recipientsProvider(_search)),
+                            child: const Text('Retry'),
                           ),
                         )
                       else if (recipients?.items.isEmpty ?? true)
@@ -1048,61 +971,91 @@ class _SessionRecipientMenuRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(14)),
+      borderRadius: BorderRadius.all(Radius.circular(_recipientRowRadius)),
     );
     return Semantics(
+      container: true,
+      button: true,
       selected: selected,
+      enabled: onPressed != null,
       inMutuallyExclusiveGroup: true,
-      child: MenuItemButton(
-        style: MenuItemButton.styleFrom(
-          backgroundColor: selected
-              ? AppTheme.messagePurpleLight
-              : AppTheme.white,
-          foregroundColor: AppTheme.slate,
-          padding: const EdgeInsetsDirectional.symmetric(
-            horizontal: 12,
-            vertical: 10,
-          ),
-          shape: shape,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _recipientRowInset,
+          vertical: 2,
         ),
-        leadingIcon: leading,
-        trailingIcon: selected
-            ? const TotemIcon(
-                TotemIcons.checkmark,
-                size: 16,
-                color: AppTheme.mauve,
-              )
-            : unread
-            ? const Icon(Icons.circle, size: 10, color: AppTheme.mauve)
-            : null,
-        onPressed: onPressed,
-        child: SizedBox(
-          width: 240,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppTheme.slate,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+        child: Material(
+          color: selected ? AppTheme.messagePurpleLight : AppTheme.white,
+          shape: shape,
+          child: Opacity(
+            opacity: onPressed == null ? 0.5 : 1,
+            child: InkWell(
+              onTap: onPressed,
+              customBorder: shape,
+              splashColor: AppTheme.mauve.withValues(alpha: 0.16),
+              highlightColor: AppTheme.mauve.withValues(alpha: 0.10),
+              hoverColor: AppTheme.mauve.withValues(alpha: 0.06),
+              focusColor: AppTheme.mauve.withValues(alpha: 0.10),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.symmetric(
+                  horizontal: _recipientRowHorizontalPadding,
+                  vertical: _recipientRowVerticalPadding,
+                ),
+                child: Row(
+                  children: [
+                    leading,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.slate,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.gray,
+                              fontSize: 11,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (selected)
+                      const TotemIcon(
+                        TotemIcons.checkmark,
+                        size: 16,
+                        color: AppTheme.mauve,
+                      )
+                    else if (unread)
+                      Semantics(
+                        label: 'Unread',
+                        child: const SizedBox.square(
+                          dimension: 8,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: AppTheme.mauve,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppTheme.gray,
-                  fontSize: 11,
-                  height: 1.3,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1242,22 +1195,36 @@ class _SessionThreadSwitchChip extends StatelessWidget {
   );
 }
 
-class _SessionDirectPanel extends ConsumerWidget {
+class _SessionDirectPanel extends ConsumerStatefulWidget {
   const _SessionDirectPanel({super.key, required this.conversationId});
 
   final String? conversationId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final id = conversationId;
+  ConsumerState<_SessionDirectPanel> createState() =>
+      _SessionDirectPanelState();
+}
+
+class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
+  String? _loadedAccountSlug;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = widget.conversationId;
     if (id == null) {
       return const Center(
         child: SessionPanelMessage('Choose a person from the menu'),
       );
     }
 
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
     final conversation = ref.watch(messageConversationProvider(id));
+    final preserveConversation = _loadedAccountSlug == accountSlug;
     return conversation.when(
+      skipLoadingOnReload: preserveConversation,
+      skipError: preserveConversation,
       loading: () => const LoadingIndicator(),
       error: (_, _) => Center(
         child: TextButton(
@@ -1265,16 +1232,19 @@ class _SessionDirectPanel extends ConsumerWidget {
           child: const Text('Could not load conversation. Retry'),
         ),
       ),
-      data: (item) => PrivateThreadContent(
-        key: ValueKey(item.id),
-        conversationId: item.id,
-        canSend: item.canSend,
-        padding: _messageListPadding,
-        itemSpacing: 14,
-        composerHint: item.canSend
-            ? 'Message privately'
-            : 'Messaging is unavailable',
-      ),
+      data: (item) {
+        _loadedAccountSlug = accountSlug;
+        return PrivateThreadContent(
+          key: ValueKey(item.id),
+          conversationId: item.id,
+          canSend: item.canSend,
+          padding: _messageListPadding,
+          itemSpacing: 14,
+          composerHint: item.canSend
+              ? 'Message privately'
+              : 'Messaging is unavailable',
+        );
+      },
     );
   }
 }

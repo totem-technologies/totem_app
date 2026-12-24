@@ -12,8 +12,10 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/widgets/message_action_menu.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
+import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 
 import '../messages_repository_fake.dart';
 
@@ -45,6 +47,61 @@ class _AuthController extends AuthController {
 }
 
 void main() {
+  testWidgets(
+    'selected bubble text keeps secondary click from opening actions',
+    (tester) async {
+      var actionsOpened = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MessageBubble(
+              text: 'Select this message',
+              timestamp: 'now',
+              isOwn: true,
+              onSecondaryTap: () => actionsOpened = true,
+            ),
+          ),
+        ),
+      );
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+      await tester.longPress(find.text('Select this message'));
+      await tester.pump();
+      final mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      addTearDown(mouse.removePointer);
+      await mouse.down(tester.getCenter(find.text('Select this message')));
+      await mouse.up();
+      await tester.pump();
+
+      check(actionsOpened).isFalse();
+    },
+  );
+
+  testWidgets('message actions expire while the menu is open', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageActionMenu(
+            expiresAt: DateTime.now().add(const Duration(seconds: 2)),
+            onEdit: () {},
+            builder: (action, _, _) => action,
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    await tester.tap(find.byTooltip('More message actions'));
+    await tester.pumpAndSettle();
+    check(find.text('Edit message').evaluate().length).equals(1);
+
+    await tester.pump(const Duration(seconds: 2));
+    check(find.text('Edit message').evaluate().length).equals(0);
+  });
+
   testWidgets(
     'failed send retains one pending message and preserves new drafts',
     (tester) async {
@@ -256,7 +313,7 @@ void main() {
               conversationId: conversationId,
               senderId: 'me',
               text: 'Earlier message',
-              sentAt: DateTime(2024),
+              sentAt: DateTime.now(),
             ),
           ],
         );
@@ -305,11 +362,97 @@ void main() {
     ).equals(true);
   });
 
+  testWidgets('incoming and deleted messages preserve the composer draft', (
+    tester,
+  ) async {
+    var historyUpdatedAt = DateTime(2024);
+    var messages = <MessageSchema>[
+      MessageSchema(
+        id: 'own-message',
+        clientMessageId: 'own-message',
+        conversationId: 'conversation',
+        senderId: 'me',
+        text: 'Earlier message',
+        sentAt: DateTime.now(),
+      ),
+    ];
+    final repository = FakeMessagesRepository()
+      ..onRead = (_, _) async {
+        return MessagePageSchema(count: messages.length, items: messages);
+      }
+      ..onConversation = (conversationId) async => ConversationSummarySchema(
+        id: conversationId,
+        peer: const PeerSchema(
+          name: 'Peer',
+          slug: 'peer',
+          profileAvatarSeed: null,
+          profileImage: null,
+        ),
+        lastMessage: null,
+        latestActivityAt: null,
+        historyUpdatedAt: historyUpdatedAt,
+        isUnread: false,
+        canSend: true,
+      );
+    final draftController = TextEditingController();
+    addTearDown(draftController.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_AuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(threadProvider('conversation').future);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: PrivateThreadContent(
+              conversationId: 'conversation',
+              canSend: true,
+              draftController: draftController,
+            ),
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pump();
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextFormField), 'keep this draft');
+    historyUpdatedAt = DateTime(2024, 1, 2);
+    messages = [
+      ...messages,
+      MessageSchema(
+        id: 'incoming-message',
+        clientMessageId: 'incoming-message',
+        conversationId: 'conversation',
+        senderId: 'peer',
+        text: 'Incoming message',
+        sentAt: DateTime(2024, 1, 2),
+      ),
+    ];
+    await container.read(threadProvider('conversation').notifier).refresh();
+    await tester.pump();
+
+    check(find.text('Incoming message').evaluate().length).equals(1);
+    check(draftController.text).equals('keep this draft');
+
+    await container
+        .read(threadProvider('conversation').notifier)
+        .delete('own-message');
+    await tester.pump();
+
+    check(find.text('Message deleted').evaluate().length).equals(1);
+    check(draftController.text).equals('keep this draft');
+  });
+
   testWidgets('read-only history keeps own edit and delete actions available', (
     tester,
   ) async {
-    var roomStatus = RoomStatus.waitingRoom;
-    late StateSetter setRoomStatus;
     final repository = FakeMessagesRepository()
       ..onRead = (conversationId, _) async {
         return MessagePageSchema(
@@ -321,7 +464,7 @@ void main() {
               conversationId: conversationId,
               senderId: 'me',
               text: 'Earlier message',
-              sentAt: DateTime(2024),
+              sentAt: DateTime.now(),
             ),
           ],
         );
@@ -341,26 +484,29 @@ void main() {
           isUnread: false,
           canSend: false,
         );
-      };
+      }
+      ..onEdit = (_, messageId, text) async => MessageSchema(
+        id: messageId,
+        clientMessageId: messageId,
+        conversationId: 'conversation',
+        senderId: 'me',
+        text: text,
+        sentAt: DateTime.now(),
+      );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_AuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
         ],
-        child: MaterialApp(
+        child: const MaterialApp(
           home: Scaffold(
-            body: StatefulBuilder(
-              builder: (context, setState) {
-                setRoomStatus = setState;
-                return RoomBackground(
-                  status: roomStatus,
-                  child: const PrivateThreadContent(
-                    conversationId: 'conversation',
-                    canSend: false,
-                  ),
-                );
-              },
+            body: RoomBackground(
+              status: RoomStatus.waitingRoom,
+              child: PrivateThreadContent(
+                conversationId: 'conversation',
+                canSend: false,
+              ),
             ),
           ),
         ),
@@ -385,34 +531,17 @@ void main() {
     await mouse.moveTo(tester.getCenter(history));
     await tester.pump();
     final menuAnchor = find.ancestor(
-      of: find.byTooltip('Message actions').first,
+      of: find.byTooltip('More message actions').first,
       matching: find.byType(MenuAnchor),
     );
-    final menuStyle = tester.widget<MenuAnchor>(menuAnchor).style!;
     check(
-      menuStyle.backgroundColor!.resolve(const {}),
+      tester.widget<MenuAnchor>(menuAnchor).style!.backgroundColor!.resolve({}),
     ).equals(AppTheme.surfaceCard);
-    check(menuStyle.alignment).equals(AlignmentDirectional.centerStart);
-    check(menuStyle.minimumSize!.resolve({})).equals(const Size(170, 0));
-
-    setRoomStatus(() => roomStatus = RoomStatus.active);
-    await tester.pumpAndSettle();
-    check(
-      tester
-          .widget<MenuAnchor>(menuAnchor)
-          .style!
-          .backgroundColor!
-          .resolve(const {}),
-    ).equals(AppTheme.slate);
 
     await mouse.down(tester.getCenter(history));
     await mouse.up();
     await tester.pumpAndSettle();
-    final menuTop = tester.getTopLeft(find.byType(MenuItemButton).first).dy;
-    check(menuTop).isCloseTo(
-      tester.getCenter(find.byTooltip('Message actions').first).dy,
-      1,
-    );
+
     await tester.tap(find.text('Edit message'));
     await tester.pumpAndSettle();
     await tester.enterText(

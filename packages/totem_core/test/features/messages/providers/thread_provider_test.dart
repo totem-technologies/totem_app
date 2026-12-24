@@ -27,6 +27,7 @@ class _MessagesRepository implements MessagesRepository {
   final sent =
       <({String text, String? clientMessageId, String? sessionSlug})>[];
   int reads = 0;
+  int mutationCalls = 0;
   int inboxReads = 0;
   int conversationReads = 0;
   int totalCount = 1000;
@@ -115,13 +116,16 @@ class _MessagesRepository implements MessagesRepository {
     String conversationId,
     String messageId,
     String text,
-  ) => onEdit?.call(text) ?? Future.syncValue(editResult!);
+  ) {
+    mutationCalls++;
+    return onEdit?.call(text) ?? Future.syncValue(editResult!);
+  }
 
   @override
-  Future<MessageSchema> deleteMessage(
-    String conversationId,
-    String messageId,
-  ) => onDelete?.call() ?? Future.syncValue(deleteResult!);
+  Future<MessageSchema> deleteMessage(String conversationId, String messageId) {
+    mutationCalls++;
+    return onDelete?.call() ?? Future.syncValue(deleteResult!);
+  }
 
   @override
   Future<void> markAsRead(String conversationId) async {
@@ -647,9 +651,22 @@ void main() {
     () async {
       final repository = _MessagesRepository()
         ..messages = [
-          _message('older', id: 'older', sentAt: DateTime(2024, 1, 1)),
-          _message('newer', id: 'newer', sentAt: DateTime(2024, 1, 3)),
-          _message('middle', id: 'middle', sentAt: DateTime(2024, 1, 2)),
+          _message(
+            'older',
+            id: 'older',
+            isOwn: true,
+            sentAt: DateTime.now().subtract(const Duration(minutes: 3)),
+          ),
+          _message(
+            'newer',
+            id: 'newer',
+            sentAt: DateTime.now().subtract(const Duration(minutes: 1)),
+          ),
+          _message(
+            'middle',
+            id: 'middle',
+            sentAt: DateTime.now().subtract(const Duration(minutes: 2)),
+          ),
         ];
       final container = ProviderContainer(
         overrides: [
@@ -674,7 +691,7 @@ void main() {
       repository.editResult = _message(
         'moved to newest',
         id: 'older',
-        sentAt: DateTime(2024, 1, 4),
+        sentAt: DateTime.now(),
       );
       await container.read(provider.notifier).edit('older', 'moved to newest');
 
@@ -689,7 +706,8 @@ void main() {
   );
 
   test('refresh and edit replace messages with the same id', () async {
-    final repository = _MessagesRepository();
+    final repository = _MessagesRepository()
+      ..messages = [_message('original', isOwn: true, sentAt: DateTime.now())];
     final container = ProviderContainer(
       overrides: [
         authControllerProvider.overrideWith(
@@ -704,7 +722,7 @@ void main() {
 
     repository
       ..historyUpdatedAt = DateTime(2025)
-      ..messages = [_message('refreshed')];
+      ..messages = [_message('refreshed', isOwn: true, sentAt: DateTime.now())];
     await container.read(provider.notifier).refresh();
     check(
       container.read(provider).requireValue.single.text,
@@ -720,7 +738,7 @@ void main() {
     () async {
       final repository = _MessagesRepository()
         ..messages = [
-          _message('first', id: 'first'),
+          _message('first', id: 'first', isOwn: true, sentAt: DateTime.now()),
           _message('second', id: 'second'),
         ];
       final container = ProviderContainer(
@@ -748,6 +766,55 @@ void main() {
       check(messages.first.deletedAt.value).equals(DateTime(2025));
     },
   );
+
+  test('edit and delete reject old and future-dated own messages', () async {
+    final repository = _MessagesRepository()
+      ..messages = [
+        _message(
+          'old',
+          id: 'old',
+          isOwn: true,
+          sentAt: DateTime.now().subtract(const Duration(minutes: 11)),
+        ),
+        _message(
+          'future',
+          id: 'future',
+          isOwn: true,
+          sentAt: DateTime.now().add(const Duration(seconds: 1)),
+        ),
+        _message('other', id: 'other'),
+        _message(
+          'deleted',
+          id: 'deleted',
+          isOwn: true,
+        ).copyWith(deletedAt: Omittable(DateTime.now())),
+      ];
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    final notifier = container.read(provider.notifier);
+
+    await check(notifier.edit('old', 'edited')).throws<StateError>();
+    await check(notifier.delete('old')).throws<StateError>();
+    await check(notifier.edit('future', 'edited')).throws<StateError>();
+    await check(notifier.delete('future')).throws<StateError>();
+    await check(notifier.edit('other', 'edited')).throws<StateError>();
+    await check(notifier.delete('other')).throws<StateError>();
+    await check(notifier.edit('deleted', 'edited')).throws<StateError>();
+    await check(notifier.delete('deleted')).throws<StateError>();
+    await check(notifier.edit('missing', 'edited')).throws<StateError>();
+    await check(notifier.delete('missing')).throws<StateError>();
+
+    check(repository.mutationCalls).equals(0);
+  });
 
   test(
     'unchanged history revision skips history requests and preserves pagination',
@@ -832,7 +899,12 @@ void main() {
   test('edit and delete 404 reload shifted page boundaries', () async {
     List<MessageSchema> originalRange(int start, int end) => [
       for (var index = start; index <= end; index++)
-        _message('old-$index', id: 'old-$index'),
+        _message(
+          'old-$index',
+          id: 'old-$index',
+          isOwn: index == 99,
+          sentAt: DateTime.now().subtract(Duration(seconds: index)),
+        ),
     ];
 
     for (final operation in ['edit', 'delete']) {
@@ -841,7 +913,14 @@ void main() {
         ..pages.addAll({
           1: originalRange(0, 49),
           2: originalRange(50, 99),
-          3: [_message('old-99', id: 'old-99')],
+          3: [
+            _message(
+              'old-99',
+              id: 'old-99',
+              isOwn: true,
+              sentAt: DateTime.now().subtract(const Duration(minutes: 5)),
+            ),
+          ],
         });
       final container = ProviderContainer(
         overrides: [
@@ -863,9 +942,23 @@ void main() {
 
         repository
           ..historyUpdatedAt = DateTime(2025)
-          ..pages[1] = [_message('new', id: 'new'), ...originalRange(0, 48)]
+          ..pages[1] = [
+            _message(
+              'new',
+              id: 'new',
+              sentAt: DateTime.now().add(const Duration(seconds: 1)),
+            ),
+            ...originalRange(0, 48),
+          ]
           ..pages[2] = originalRange(49, 98)
-          ..pages[3] = [_message('old-99', id: 'old-99')];
+          ..pages[3] = [
+            _message(
+              'old-99',
+              id: 'old-99',
+              isOwn: true,
+              sentAt: DateTime.now().subtract(const Duration(minutes: 5)),
+            ),
+          ];
         final notifier = container.read(provider.notifier);
         repository
           ..onEdit = (_) {
@@ -906,7 +999,14 @@ void main() {
           DateTime(2024).subtract(Duration(minutes: index));
       List<MessageSchema> initialRange(int start, int end) => [
         for (var index = start; index <= end; index++)
-          _message('old-$index', id: 'old-$index', sentAt: old(index)),
+          _message(
+            'old-$index',
+            id: 'old-$index',
+            isOwn: index == 99,
+            sentAt: index == 99
+                ? DateTime.now().subtract(const Duration(minutes: 1))
+                : old(index),
+          ),
       ];
       final repository = _MessagesRepository()
         ..totalCount = 100
@@ -1003,7 +1103,8 @@ void main() {
   );
 
   test('edit completed during refresh wins over stale history', () async {
-    final repository = _MessagesRepository();
+    final repository = _MessagesRepository()
+      ..messages = [_message('original', isOwn: true, sentAt: DateTime.now())];
     final refreshGate = Completer<void>();
     repository.beforeConversationRead = (read) async {
       if (read == 2) await refreshGate.future;
@@ -1041,7 +1142,10 @@ void main() {
   test(
     'delete completed during refresh is not undone by stale history',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()
+        ..messages = [
+          _message('original', isOwn: true, sentAt: DateTime.now()),
+        ];
       final refreshGate = Completer<void>();
       repository.beforeConversationRead = (read) async {
         if (read == 2) await refreshGate.future;
@@ -1084,7 +1188,10 @@ void main() {
   test(
     'message 404 revalidates the conversation and reloads history',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()
+        ..messages = [
+          _message('original', isOwn: true, sentAt: DateTime.now()),
+        ];
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -1103,10 +1210,12 @@ void main() {
       repository
         ..canSend = false
         ..historyUpdatedAt = DateTime(2025)
-        ..messages = [_message('current history')];
+        ..messages = [
+          _message('current history', isOwn: true, sentAt: DateTime.now()),
+        ];
 
       await check(
-        container.read(provider.notifier).edit('missing', 'edited'),
+        container.read(provider.notifier).edit('message', 'edited'),
       ).throws<AppDataException>();
 
       check(container.read(provider.notifier).isRevoked).isFalse();
@@ -1125,7 +1234,10 @@ void main() {
   test(
     'failed 404 revalidation revokes without refreshing unread inbox',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()
+        ..messages = [
+          _message('original', isOwn: true, sentAt: DateTime.now()),
+        ];
       Future<MessageSchema> onEdit(String _) => Future<MessageSchema>.error(
         AppDataException('message missing', code: 'HTTP_ERROR_404'),
       );
@@ -1159,7 +1271,7 @@ void main() {
       );
 
       await check(
-        container.read(provider.notifier).edit('missing', 'edited'),
+        container.read(provider.notifier).edit('message', 'edited'),
       ).throws<AppDataException>();
 
       check(container.read(provider.notifier).isRevoked).isTrue();
@@ -1170,7 +1282,10 @@ void main() {
   test(
     'message mutations serialize so stale edits cannot undo deletion',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()
+        ..messages = [
+          _message('original', isOwn: true, sentAt: DateTime.now()),
+        ];
       final firstEdit = Completer<MessageSchema>();
       final firstEditStarted = Completer<void>();
       final mutationOrder = <String>[];
@@ -1179,12 +1294,18 @@ void main() {
           mutationOrder.add('edit:$text');
           if (text == 'first') firstEditStarted.complete();
           if (text == 'first') return firstEdit.future;
-          return Future.syncValue(_message(text));
+          return Future.syncValue(
+            _message(text, isOwn: true, sentAt: DateTime.now()),
+          );
         }
         ..onDelete = () {
           mutationOrder.add('delete');
           return Future.syncValue(
-            _message(null).copyWith(deletedAt: Omittable(DateTime(2025))),
+            _message(
+              null,
+              isOwn: true,
+              sentAt: DateTime.now(),
+            ).copyWith(deletedAt: Omittable(DateTime(2025))),
           );
         };
       final container = ProviderContainer(
@@ -1206,7 +1327,9 @@ void main() {
       await firstEditStarted.future;
       check(mutationOrder).deepEquals(['edit:first']);
 
-      firstEdit.complete(_message('first'));
+      firstEdit.complete(
+        _message('first', isOwn: true, sentAt: DateTime.now()),
+      );
       await first;
       await second;
       await deletion;

@@ -61,6 +61,10 @@ class _TestInboxNotifier extends InboxUnread {
   @override
   InboxState build(String accountSlug) =>
       InboxState(items: items, count: items.length, page: 1);
+
+  void update(List<ConversationSummarySchema> items) {
+    state = InboxState(items: items, count: items.length, page: 1);
+  }
 }
 
 class _FakeMessagesRepository extends Mock implements MessagesRepository {}
@@ -189,15 +193,18 @@ List<Object?> _sharedOverrides({
   bool canMessageParticipants = false,
   bool canMessageKeeper = false,
   List<ConversationSummarySchema> conversations = const [],
+  void Function(_TestInboxNotifier)? onInboxNotifier,
 }) {
   return [
     authControllerProvider.overrideWith(
       () => authController ?? FakeAuthController(authState),
     ),
     currentSessionProvider.overrideWith((ref) => session),
-    inboxUnreadProvider(
-      authState.user?.slug.value ?? '',
-    ).overrideWith(() => _TestInboxNotifier(conversations)),
+    inboxUnreadProvider(authState.user?.slug.value ?? '').overrideWith(() {
+      final notifier = _TestInboxNotifier(conversations);
+      onInboxNotifier?.call(notifier);
+      return notifier;
+    }),
     if (overrideMessages) sessionMessagesProvider.overrideWithValue(messages),
     currentSessionEventProvider.overrideWith(
       (ref) => _createSessionEvent().copyWith(
@@ -269,6 +276,7 @@ void main() {
     bool canMessageKeeper = false,
     List<ConversationSummarySchema> conversations = const [],
     MessagesRepository? messagesRepository,
+    void Function(_TestInboxNotifier)? onInboxNotifier,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -285,6 +293,7 @@ void main() {
             canMessageParticipants: canMessageParticipants,
             canMessageKeeper: canMessageKeeper,
             conversations: conversations,
+            onInboxNotifier: onInboxNotifier,
           ).cast(),
           if (messagesRepository != null)
             messagesRepositoryProvider.overrideWithValue(messagesRepository),
@@ -428,6 +437,8 @@ void main() {
       tester,
     ) async {
       final repository = _FakeMessagesRepository();
+      final sendResult = Completer<MessageSchema>();
+      late _TestInboxNotifier inbox;
       final conversation = ConversationSummarySchema(
         id: 'participant-thread',
         peer: const PeerSchema(
@@ -474,17 +485,7 @@ void main() {
           clientMessageId: any(named: 'clientMessageId'),
           sessionSlug: any(named: 'sessionSlug'),
         ),
-      ).thenAnswer(
-        (invocation) async => MessageSchema(
-          id: 'participant-message',
-          conversationId: 'participant-thread',
-          senderId: 'participant-1',
-          text: 'Hello Keeper',
-          sentAt: DateTime(2024),
-          clientMessageId:
-              invocation.namedArguments[#clientMessageId] as String,
-        ),
-      );
+      ).thenAnswer((_) => sendResult.future);
 
       await pumpChatSheet(
         tester,
@@ -504,6 +505,7 @@ void main() {
         ),
         conversations: [conversation],
         messagesRepository: repository,
+        onInboxNotifier: (notifier) => inbox = notifier,
       );
       check(find.text('Message Keeper privately').evaluate()).isNotEmpty();
       await tester.tap(find.text('Message Keeper privately'));
@@ -530,7 +532,37 @@ void main() {
             .onPressed,
       ).isNotNull();
       await tester.tap(find.byKey(const ValueKey('message-input-send')));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      inbox.update([
+        ConversationSummarySchema(
+          id: conversation.id,
+          peer: conversation.peer,
+          lastMessage: conversation.lastMessage,
+          latestActivityAt: DateTime(2024, 1, 2),
+          historyUpdatedAt: DateTime(2024, 1, 2),
+          isUnread: false,
+          canSend: conversation.canSend,
+        ),
+      ]);
+      await tester.pump();
+      await tester.pump();
+      check(find.byType(MessageInputBar).evaluate().length).equals(1);
+      await tester.enterText(find.byType(TextField).last, 'Next draft');
+      sendResult.complete(
+        MessageSchema(
+          id: 'participant-message',
+          conversationId: 'participant-thread',
+          senderId: 'participant-1',
+          text: 'Hello Keeper',
+          sentAt: DateTime(2024),
+          clientMessageId: 'client-message',
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      check(
+        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
+      ).equals('Next draft');
       verify(
         () => repository.sendMessage(
           'participant-thread',
@@ -1207,10 +1239,16 @@ void main() {
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pump(const Duration(milliseconds: 400));
-      final everyoneOption = tester.widget<MenuItemButton>(
-        find.byType(MenuItemButton).first,
-      );
-      check(everyoneOption.onPressed).isNull();
+      await tester.tap(find.text('Everyone').last, warnIfMissed: false);
+      await tester.pump();
+      check(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('session-chat-recipient-selector')),
+              matching: find.text('People'),
+            )
+            .evaluate(),
+      ).isNotEmpty();
       check(find.text('Find people').evaluate()).isNotEmpty();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

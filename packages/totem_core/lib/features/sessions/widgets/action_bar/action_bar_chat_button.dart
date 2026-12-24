@@ -163,7 +163,14 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
             title: 'New direct message from ${item.peer.name}',
             message: message.text ?? '',
             onTap: () {
+              if (ref.read(authControllerProvider).user?.slug.value !=
+                  accountSlug) {
+                return;
+              }
               ref.read(directChatProvider.notifier).selectConversation(item.id);
+              ref
+                  .read(sessionPresentationProvider.notifier)
+                  .rememberDirectConversation(accountSlug, item.id);
               ref.read(sessionPresentationProvider.notifier).openDirectChat();
             },
           );

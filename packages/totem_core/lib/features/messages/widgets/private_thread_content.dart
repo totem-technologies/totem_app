@@ -8,7 +8,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
-import 'package:totem_core/shared/totem_icons.dart';
+import 'package:totem_core/features/messages/widgets/message_action_menu.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
@@ -40,12 +40,23 @@ class PrivateThreadContent extends ConsumerWidget {
   final Widget? footer;
   final String composerHint;
 
+  bool _canMutateMessage(WidgetRef ref, MessageSchema message) {
+    final userSlug = ref.read(authControllerProvider).user?.slug.value;
+    final age = DateTime.now().difference(message.sentAt);
+    return userSlug != null &&
+        message.senderId == userSlug &&
+        message.deletedAt.value == null &&
+        !age.isNegative &&
+        age <= const Duration(minutes: 10);
+  }
+
   Future<void> _showMessageActions(
     BuildContext context,
     WidgetRef ref,
     MessageSchema message,
     String action,
   ) async {
+    if (!_canMutateMessage(ref, message)) return;
     final notifier = ref.read(threadProvider(conversationId).notifier);
     try {
       if (action == 'delete') {
@@ -66,7 +77,11 @@ class PrivateThreadContent extends ConsumerWidget {
             ],
           ),
         );
-        if (confirmed == true) await notifier.delete(message.id);
+        if (confirmed == true &&
+            context.mounted &&
+            _canMutateMessage(ref, message)) {
+          await notifier.delete(message.id);
+        }
         return;
       }
 
@@ -92,7 +107,12 @@ class PrivateThreadContent extends ConsumerWidget {
           ],
         ),
       );
-      if (!context.mounted || editedText == null || editedText.isEmpty) return;
+      if (!context.mounted ||
+          editedText == null ||
+          editedText.isEmpty ||
+          !_canMutateMessage(ref, message)) {
+        return;
+      }
       await notifier.edit(message.id, editedText);
     } catch (_) {
       if (context.mounted) {
@@ -215,6 +235,14 @@ class PrivateThreadContent extends ConsumerWidget {
     final messages = ref.watch(threadProvider(conversationId));
     final notifier = ref.read(threadProvider(conversationId).notifier);
     final currentUserSlug = ref.watch(authControllerProvider).user?.slug.value;
+
+    final pending = notifier.pendingMessages;
+    final sendEnabled =
+        (notifier.canSend ?? canSend) &&
+        messages.hasValue &&
+        !messages.hasError &&
+        notifier.loadedAccountSlug == currentUserSlug &&
+        !notifier.isRevoked;
     final ambientTextColor =
         DefaultTextStyle.of(context).style.color ??
         Theme.of(context).colorScheme.onSurface;
@@ -227,13 +255,6 @@ class PrivateThreadContent extends ConsumerWidget {
     final menuBackgroundColor = isLightRoomBackground
         ? AppTheme.surfaceCard
         : AppTheme.slate;
-    final pending = notifier.pendingMessages;
-    final sendEnabled =
-        (notifier.canSend ?? canSend) &&
-        messages.hasValue &&
-        !messages.hasError &&
-        notifier.loadedAccountSlug == currentUserSlug &&
-        !notifier.isRevoked;
 
     return Column(
       children: [
@@ -339,7 +360,7 @@ class PrivateThreadContent extends ConsumerWidget {
                                       ],
                                     )
                                   else if (message.failed)
-                                    TextButton.icon(
+                                    TextButton(
                                       onPressed: () => unawaited(
                                         notifier
                                             .retry(message.clientMessageId)
@@ -360,8 +381,7 @@ class PrivateThreadContent extends ConsumerWidget {
                                               }
                                             }),
                                       ),
-                                      icon: const Icon(Icons.refresh),
-                                      label: const Text('Retry'),
+                                      child: const Text('Retry'),
                                     ),
                                 ],
                               ),
@@ -371,8 +391,10 @@ class PrivateThreadContent extends ConsumerWidget {
                           final isOwn =
                               currentUserSlug != null &&
                               message.senderId == currentUserSlug;
-                          final canShowActions =
-                              isOwn && message.deletedAt.value == null;
+                          final canShowActions = _canMutateMessage(
+                            ref,
+                            message,
+                          );
                           final bubble = MessageBubble(
                             text: message.deletedAt.value == null
                                 ? message.text ?? 'This message is unavailable.'
@@ -406,82 +428,29 @@ class PrivateThreadContent extends ConsumerWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                MenuAnchor(
-                                  menuChildren: [
-                                    MenuItemButton(
-                                      style: MenuItemButton.styleFrom(
-                                        backgroundColor: Colors.transparent,
-                                        foregroundColor: menuForegroundColor,
-                                        padding:
-                                            const EdgeInsetsDirectional.symmetric(
-                                              horizontal: 12,
-                                              vertical: 8,
-                                            ),
-                                        textStyle: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      leadingIcon: TotemIcon(
-                                        TotemIcons.edit,
-                                        color: menuForegroundColor,
-                                      ),
-                                      onPressed: () => _showMessageActions(
-                                        context,
-                                        ref,
-                                        message,
-                                        'edit',
-                                      ),
-                                      child: const Text('Edit message'),
-                                    ),
-                                    MenuItemButton(
-                                      style: MenuItemButton.styleFrom(
-                                        backgroundColor: Colors.transparent,
-                                        foregroundColor: menuForegroundColor,
-                                        padding:
-                                            const EdgeInsetsDirectional.symmetric(
-                                              horizontal: 12,
-                                              vertical: 8,
-                                            ),
-                                        textStyle: const TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      leadingIcon: TotemIcon(
-                                        TotemIcons.delete,
-                                        color: menuForegroundColor,
-                                      ),
-                                      onPressed: () => _showMessageActions(
-                                        context,
-                                        ref,
-                                        message,
-                                        'delete',
-                                      ),
-                                      child: const Text('Delete message'),
-                                    ),
-                                  ],
-                                  style: MenuStyle(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    backgroundColor: WidgetStatePropertyAll(
-                                      menuBackgroundColor,
-                                    ),
-                                    shape: const WidgetStatePropertyAll(
-                                      RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(16),
-                                        ),
-                                      ),
-                                    ),
-                                    elevation: const WidgetStatePropertyAll(0),
-                                    padding: const WidgetStatePropertyAll(
-                                      EdgeInsetsDirectional.zero,
-                                    ),
-                                    minimumSize: const WidgetStatePropertyAll(
-                                      Size(170, 0),
+                                MessageActionMenu(
+                                  backgroundColor: menuBackgroundColor,
+                                  foregroundColor: menuForegroundColor,
+                                  expiresAt: message.sentAt.add(
+                                    const Duration(minutes: 10),
+                                  ),
+                                  onEdit: () => unawaited(
+                                    _showMessageActions(
+                                      context,
+                                      ref,
+                                      message,
+                                      'edit',
                                     ),
                                   ),
-                                  builder: (context, controller, _) =>
+                                  onDelete: () => unawaited(
+                                    _showMessageActions(
+                                      context,
+                                      ref,
+                                      message,
+                                      'delete',
+                                    ),
+                                  ),
+                                  builder: (action, openMenu, isOpen) =>
                                       MessageBubble(
                                         text: message.deletedAt.value == null
                                             ? message.text ??
@@ -496,17 +465,10 @@ class PrivateThreadContent extends ConsumerWidget {
                                           message.sentAt.toLocal(),
                                         ),
                                         isOwn: isOwn,
-                                        actionOpen: controller.isOpen,
-                                        onSecondaryTap: controller.open,
-                                        action: IconButton(
-                                          tooltip: 'Message actions',
-                                          onPressed: controller.open,
-                                          icon: TotemIcon(
-                                            TotemIcons.more,
-                                            color: menuForegroundColor,
-                                          ),
-                                        ),
-                                        onLongPress: controller.open,
+                                        actionOpen: isOpen,
+                                        onSecondaryTap: openMenu,
+                                        action: action,
+                                        onLongPress: openMenu,
                                       ),
                                 ),
                               ],
@@ -519,6 +481,7 @@ class PrivateThreadContent extends ConsumerWidget {
                 ),
         ),
         MessageInputBar(
+          key: ValueKey(('thread-composer', conversationId)),
           controller: draftController,
           enabled: sendEnabled,
           hintText: composerHint,

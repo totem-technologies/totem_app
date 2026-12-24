@@ -166,6 +166,67 @@ void main() {
     },
   );
 
+  testWidgets('ignores a direct notification tapped after account switch', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    await pumpWidget(
+      tester,
+      child: const ActionBarChatButton(),
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(testAuthenticatedState(slug: 'account-a')),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ActionBarChatButton)),
+      listen: false,
+    );
+    await container.read(inboxUnreadProvider('account-a').notifier).refresh();
+    final message = MessageSchema(
+      id: 'message-a',
+      conversationId: 'conversation-a',
+      senderId: 'peer',
+      text: 'Message for account A',
+      sentAt: DateTime(2024),
+      clientMessageId: 'client-message-a',
+    );
+    repository
+      ..items = [_directConversation(message)]
+      ..totalUnreadCount = 1;
+    await container.read(inboxUnreadProvider('account-a').notifier).refresh();
+    await tester.pump();
+
+    final notificationTap = tester.widget<GestureDetector>(
+      find.ancestor(
+        of: find.text('Message for account A'),
+        matching: find.byType(GestureDetector),
+      ),
+    );
+    container.read(authControllerProvider.notifier).state =
+        testAuthenticatedState(slug: 'account-b');
+    await tester.pump();
+    notificationTap.onTap!();
+    await tester.pump();
+
+    check(
+      container.read(sessionPresentationProvider).panel,
+    ).equals(SessionPanel.none);
+    check(
+      container
+          .read(sessionDirectChatProvider('').notifier)
+          .state
+          .conversationId,
+    ).isNull();
+    check(
+      container.read(sessionPresentationProvider).rememberedConversationId,
+    ).isNull();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'seeds initial inbox silently and announces new direct messages',
     (tester) async {
@@ -217,6 +278,26 @@ void main() {
       check(
         tester.widgetList(find.text('New direct message')),
       ).length.equals(1);
+      final notificationTap = tester.widget<GestureDetector>(
+        find.ancestor(
+          of: find.text('New direct message'),
+          matching: find.byType(GestureDetector),
+        ),
+      );
+      notificationTap.onTap!();
+      await tester.pump();
+      check(
+        container
+            .read(sessionDirectChatProvider('').notifier)
+            .state
+            .conversationId,
+      ).equals('conversation-1');
+      check(
+        container.read(sessionPresentationProvider).directChatMode,
+      ).isTrue();
+      check(
+        container.read(sessionPresentationProvider).rememberedConversationId,
+      ).equals('conversation-1');
 
       await tester.pump(const Duration(seconds: 10));
       final directChatSubscription = container.listen(

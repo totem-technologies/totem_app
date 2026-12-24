@@ -517,6 +517,19 @@ class ThreadNotifier extends _$ThreadNotifier {
     final build = _buildFuture;
     return _serializeMessageMutation(messageId, () async {
       if (!_isCurrent(build) || _revoked) return;
+      final message = (state.value ?? const <MessageSchema>[])
+          .where((item) => item.id == messageId)
+          .firstOrNull;
+      if (message == null) {
+        throw StateError('Message can no longer be edited or deleted.');
+      }
+      final age = DateTime.now().difference(message.sentAt);
+      if (!_isOwn(message) ||
+          message.deletedAt.value != null ||
+          age.isNegative ||
+          age > const Duration(minutes: 10)) {
+        throw StateError('Message can no longer be edited or deleted.');
+      }
       try {
         final message = await mutation();
         if (!_isCurrent(build) || _revoked) return;
