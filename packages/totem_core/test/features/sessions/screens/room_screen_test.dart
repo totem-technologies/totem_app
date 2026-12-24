@@ -901,7 +901,7 @@ void main() {
       );
 
       final chatContext = tester.element(find.byType(ListeningTurnScreen));
-      unawaited(showSessionChat(chatContext));
+      unawaited(showSessionChat(chatContext, sessionSlug: event.slug));
       await tester.pumpAndSettle();
       check(tester.widgetList(find.byType(SessionChatPanel))).length.equals(1);
 

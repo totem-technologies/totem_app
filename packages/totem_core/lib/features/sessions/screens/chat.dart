@@ -15,7 +15,12 @@ const String sessionChatRouteName = 'session-chat';
 bool shouldDockSessionChat(BuildContext context) =>
     shouldDockSessionSidePanel(context);
 
-Future<void> showSessionChat(BuildContext context) {
+Future<void> showSessionChat(
+  BuildContext context, {
+  required String sessionSlug,
+  String? keeperSlug,
+  bool? isKeeper,
+}) {
   switch (ViewportResolver.getViewportKind(context)) {
     case ViewportKind.smallPortrait:
     case ViewportKind.smallLandscape:
@@ -38,6 +43,9 @@ Future<void> showSessionChat(BuildContext context) {
               return SessionChatPanel(
                 scrollController: scrollController,
                 showDragHandle: true,
+                sessionSlug: sessionSlug,
+                initialKeeperSlug: keeperSlug,
+                initialIsKeeper: isKeeper,
               );
             },
           );
@@ -51,7 +59,11 @@ Future<void> showSessionChat(BuildContext context) {
       return showSessionSidePanelDrawer(
         context,
         settings: const RouteSettings(name: sessionChatRouteName),
-        child: const SessionChatPanel(),
+        child: SessionChatPanel(
+          sessionSlug: sessionSlug,
+          initialKeeperSlug: keeperSlug,
+          initialIsKeeper: isKeeper,
+        ),
       );
   }
 }

@@ -220,12 +220,12 @@ void main() {
 
       await tester.pump(const Duration(seconds: 10));
       final directChatSubscription = container.listen(
-        sessionDirectChatProvider,
+        sessionDirectChatProvider(''),
         (previous, next) {},
       );
       addTearDown(directChatSubscription.close);
       container
-          .read(sessionDirectChatProvider.notifier)
+          .read(sessionDirectChatProvider('').notifier)
           .selectConversation('conversation-1');
       container.read(sessionPresentationProvider.notifier).openDirectChat();
       await tester.pump();

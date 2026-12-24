@@ -163,7 +163,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     );
   }
 
-  void _openDirectInbox() => openSessionDirectInbox(ref);
+  void _openDirectInbox() => openSessionDirectInbox(ref, widget.sessionSlug);
 
   Widget get _loadingScreen =>
       widget.loadingScreenBuilder?.call(_openDirectInbox) ??

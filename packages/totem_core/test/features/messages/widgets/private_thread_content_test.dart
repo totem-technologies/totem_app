@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+import 'package:totem_core/features/sessions/widgets/background.dart';
 
 import '../messages_repository_fake.dart';
 
@@ -51,6 +53,21 @@ void main() {
         AppDataException('Rate limited', code: 'HTTP_ERROR_429'),
       ];
       final repository = FakeMessagesRepository()
+        ..onRead = (conversationId, _) async {
+          return MessagePageSchema(
+            count: 1,
+            items: [
+              MessageSchema(
+                id: 'history-message',
+                clientMessageId: 'history-message',
+                conversationId: conversationId,
+                senderId: 'peer',
+                text: 'Loaded history',
+                sentAt: DateTime(2024),
+              ),
+            ],
+          );
+        }
         ..onSend = (conversationId, text, clientMessageId) async {
           await sendGate.future;
           if (sendFailures.isNotEmpty) throw sendFailures.removeAt(0);
@@ -93,7 +110,8 @@ void main() {
       check(
         repository.sent.map((message) => message.text).toList(),
       ).deepEquals(['hello']);
-      check(tester.widgetList(find.text('Sending…')).length).equals(1);
+      check(find.text('Loaded history').evaluate().length).equals(1);
+      check(find.text('Sending…').evaluate().length).equals(0);
       check(tester.widgetList(find.text('Retry')).length).equals(0);
 
       await tester.enterText(find.byType(TextFormField), 'next draft');
@@ -107,7 +125,8 @@ void main() {
             .text,
       ).equals('next draft');
       check(tester.widgetList(find.text('hello')).length).equals(1);
-      check(tester.widgetList(find.text('Sending…')).length).equals(0);
+      check(find.text('Loaded history').evaluate().length).equals(1);
+      check(find.text('Sending…').evaluate().length).equals(0);
       check(tester.widgetList(find.text('Retry')).length).equals(1);
 
       await tester.pump(const Duration(seconds: 5));
@@ -123,6 +142,7 @@ void main() {
         repository.sent.last.clientMessageId,
       ).equals(repository.sent.first.clientMessageId);
       check(tester.widgetList(find.text('hello')).length).equals(1);
+      check(find.text('Loaded history').evaluate().length).equals(1);
       check(tester.widgetList(find.text('Retry')).length).equals(0);
     },
   );
@@ -288,6 +308,8 @@ void main() {
   testWidgets('read-only history keeps own edit and delete actions available', (
     tester,
   ) async {
+    var roomStatus = RoomStatus.waitingRoom;
+    late StateSetter setRoomStatus;
     final repository = FakeMessagesRepository()
       ..onRead = (conversationId, _) async {
         return MessagePageSchema(
@@ -326,11 +348,19 @@ void main() {
           authControllerProvider.overrideWith(_AuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
         ],
-        child: const MaterialApp(
+        child: MaterialApp(
           home: Scaffold(
-            body: PrivateThreadContent(
-              conversationId: 'conversation',
-              canSend: false,
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                setRoomStatus = setState;
+                return RoomBackground(
+                  status: roomStatus,
+                  child: const PrivateThreadContent(
+                    conversationId: 'conversation',
+                    canSend: false,
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -347,7 +377,10 @@ void main() {
 
     final history = find.text('Earlier message');
     await tester.ensureVisible(history);
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(history));
     await tester.pump();
@@ -357,11 +390,29 @@ void main() {
     );
     final menuStyle = tester.widget<MenuAnchor>(menuAnchor).style!;
     check(
-      menuStyle.backgroundColor!.resolve({}),
-    ).equals(Colors.black.withValues(alpha: 0.8));
+      menuStyle.backgroundColor!.resolve(const {}),
+    ).equals(AppTheme.surfaceCard);
+    check(menuStyle.alignment).equals(AlignmentDirectional.centerStart);
     check(menuStyle.minimumSize!.resolve({})).equals(const Size(170, 0));
-    await tester.tap(find.byTooltip('Message actions').first);
+
+    setRoomStatus(() => roomStatus = RoomStatus.active);
     await tester.pumpAndSettle();
+    check(
+      tester
+          .widget<MenuAnchor>(menuAnchor)
+          .style!
+          .backgroundColor!
+          .resolve(const {}),
+    ).equals(AppTheme.slate);
+
+    await mouse.down(tester.getCenter(history));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    final menuTop = tester.getTopLeft(find.byType(MenuItemButton).first).dy;
+    check(menuTop).isCloseTo(
+      tester.getCenter(find.byTooltip('Message actions').first).dy,
+      1,
+    );
     await tester.tap(find.text('Edit message'));
     await tester.pumpAndSettle();
     await tester.enterText(

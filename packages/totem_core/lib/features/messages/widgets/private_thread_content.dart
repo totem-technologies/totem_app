@@ -5,10 +5,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
+import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
+import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
 /// Complete private-conversation UI backed by the shared thread provider.
 class PrivateThreadContent extends ConsumerWidget {
@@ -212,6 +215,18 @@ class PrivateThreadContent extends ConsumerWidget {
     final messages = ref.watch(threadProvider(conversationId));
     final notifier = ref.read(threadProvider(conversationId).notifier);
     final currentUserSlug = ref.watch(authControllerProvider).user?.slug.value;
+    final ambientTextColor =
+        DefaultTextStyle.of(context).style.color ??
+        Theme.of(context).colorScheme.onSurface;
+    final isLightRoomBackground =
+        ThemeData.estimateBrightnessForColor(ambientTextColor) ==
+        Brightness.dark;
+    final menuForegroundColor = isLightRoomBackground
+        ? AppTheme.textHeading
+        : AppTheme.white;
+    final menuBackgroundColor = isLightRoomBackground
+        ? AppTheme.surfaceCard
+        : AppTheme.slate;
     final pending = notifier.pendingMessages;
     final sendEnabled =
         (notifier.canSend ?? canSend) &&
@@ -226,258 +241,281 @@ class PrivateThreadContent extends ConsumerWidget {
           child: notifier.loadedAccountSlug != currentUserSlug
               ? messages.hasError
                     ? const Center(child: Text('Could not load messages.'))
-                    : const Center(child: CircularProgressIndicator())
+                    : const LoadingIndicator()
               : messages.when(
                   skipLoadingOnReload: true,
                   skipError: true,
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
+                  loading: () => const LoadingIndicator(),
                   error: (_, _) =>
                       const Center(child: Text('Could not load messages.')),
-                  data: (items) => NotificationListener<ScrollNotification>(
-                    onNotification: (notification) {
-                      if (notification.metrics.extentAfter < 200) {
-                        unawaited(
-                          notifier.loadMore().catchError((_) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Could not load older messages.',
+                  data: (items) {
+                    final itemIndices = <Key, int>{
+                      for (var index = 0; index < pending.length; index++)
+                        ValueKey(('pending', pending[index].clientMessageId)):
+                            index,
+                      for (var index = 0; index < items.length; index++)
+                        ValueKey(('message', items[index].id)):
+                            pending.length + index,
+                      if (footer != null)
+                        const ValueKey('footer'): items.length + pending.length,
+                    };
+                    return NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (notification.metrics.extentAfter < 200) {
+                          unawaited(
+                            notifier.loadMore().catchError((_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Could not load older messages.',
+                                    ),
                                   ),
-                                ),
-                              );
-                            }
-                          }),
-                        );
-                      }
-                      return false;
-                    },
-                    child: ListView.builder(
-                      controller: controller,
-                      reverse: reverse,
-                      padding: padding,
-                      itemCount:
-                          items.length +
-                          pending.length +
-                          (footer == null ? 0 : 1),
-                      itemBuilder: (context, index) {
-                        if (index == items.length + pending.length) {
-                          return footer!;
+                                );
+                              }
+                            }),
+                          );
                         }
-                        if (index < pending.length) {
-                          final message = pending[index];
+                        return false;
+                      },
+                      child: ListView.builder(
+                        controller: controller,
+                        reverse: reverse,
+                        padding: padding,
+                        findChildIndexCallback: (key) => itemIndices[key],
+                        itemCount:
+                            items.length +
+                            pending.length +
+                            (footer == null ? 0 : 1),
+                        itemBuilder: (context, index) {
+                          if (index == items.length + pending.length) {
+                            return KeyedSubtree(
+                              key: const ValueKey('footer'),
+                              child: footer!,
+                            );
+                          }
+                          if (index < pending.length) {
+                            final message = pending[index];
+                            return Padding(
+                              key: ValueKey((
+                                'pending',
+                                message.clientMessageId,
+                              )),
+                              padding: EdgeInsetsDirectional.only(
+                                bottom: itemSpacing,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  MessageBubble(
+                                    text: message.text,
+                                    timestamp: DateFormat.jm().format(
+                                      message.sentAt.toLocal(),
+                                    ),
+                                    isOwn: true,
+                                  ),
+                                  if (message.failed &&
+                                      message.permanentFailure)
+                                    Wrap(
+                                      spacing: 8,
+                                      children: [
+                                        TextButton(
+                                          onPressed: () => unawaited(
+                                            _correctPendingMessage(
+                                              context,
+                                              ref,
+                                              message,
+                                            ),
+                                          ),
+                                          child: const Text('Edit'),
+                                        ),
+                                        TextButton(
+                                          onPressed: () =>
+                                              notifier.discardPendingMessage(
+                                                message.clientMessageId,
+                                              ),
+                                          child: const Text('Discard'),
+                                        ),
+                                      ],
+                                    )
+                                  else if (message.failed)
+                                    TextButton.icon(
+                                      onPressed: () => unawaited(
+                                        notifier
+                                            .retry(message.clientMessageId)
+                                            .catchError((Object error) {
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      _failureFeedback(
+                                                        error,
+                                                        permanentFailure: false,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            }),
+                                      ),
+                                      icon: const Icon(Icons.refresh),
+                                      label: const Text('Retry'),
+                                    ),
+                                ],
+                              ),
+                            );
+                          }
+                          final message = items[index - pending.length];
+                          final isOwn =
+                              currentUserSlug != null &&
+                              message.senderId == currentUserSlug;
+                          final canShowActions =
+                              isOwn && message.deletedAt.value == null;
+                          final bubble = MessageBubble(
+                            text: message.deletedAt.value == null
+                                ? message.text ?? 'This message is unavailable.'
+                                : 'Message deleted',
+                            edited:
+                                message.deletedAt.value == null &&
+                                message.editedAt.value != null,
+                            deleted: message.deletedAt.value != null,
+                            timestamp: DateFormat.jm().format(
+                              message.sentAt.toLocal(),
+                            ),
+                            isOwn: isOwn,
+                          );
+                          if (!canShowActions) {
+                            return Padding(
+                              key: ValueKey(('message', message.id)),
+                              padding: EdgeInsetsDirectional.only(
+                                bottom: itemSpacing,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [bubble],
+                              ),
+                            );
+                          }
                           return Padding(
+                            key: ValueKey(('message', message.id)),
                             padding: EdgeInsetsDirectional.only(
                               bottom: itemSpacing,
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                MessageBubble(
-                                  text: message.text,
-                                  timestamp: DateFormat.jm().format(
-                                    message.sentAt.toLocal(),
+                                MenuAnchor(
+                                  menuChildren: [
+                                    MenuItemButton(
+                                      style: MenuItemButton.styleFrom(
+                                        backgroundColor: Colors.transparent,
+                                        foregroundColor: menuForegroundColor,
+                                        padding:
+                                            const EdgeInsetsDirectional.symmetric(
+                                              horizontal: 12,
+                                              vertical: 8,
+                                            ),
+                                        textStyle: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      leadingIcon: TotemIcon(
+                                        TotemIcons.edit,
+                                        color: menuForegroundColor,
+                                      ),
+                                      onPressed: () => _showMessageActions(
+                                        context,
+                                        ref,
+                                        message,
+                                        'edit',
+                                      ),
+                                      child: const Text('Edit message'),
+                                    ),
+                                    MenuItemButton(
+                                      style: MenuItemButton.styleFrom(
+                                        backgroundColor: Colors.transparent,
+                                        foregroundColor: menuForegroundColor,
+                                        padding:
+                                            const EdgeInsetsDirectional.symmetric(
+                                              horizontal: 12,
+                                              vertical: 8,
+                                            ),
+                                        textStyle: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      leadingIcon: TotemIcon(
+                                        TotemIcons.delete,
+                                        color: menuForegroundColor,
+                                      ),
+                                      onPressed: () => _showMessageActions(
+                                        context,
+                                        ref,
+                                        message,
+                                        'delete',
+                                      ),
+                                      child: const Text('Delete message'),
+                                    ),
+                                  ],
+                                  style: MenuStyle(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    backgroundColor: WidgetStatePropertyAll(
+                                      menuBackgroundColor,
+                                    ),
+                                    shape: const WidgetStatePropertyAll(
+                                      RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(16),
+                                        ),
+                                      ),
+                                    ),
+                                    elevation: const WidgetStatePropertyAll(0),
+                                    padding: const WidgetStatePropertyAll(
+                                      EdgeInsetsDirectional.zero,
+                                    ),
+                                    minimumSize: const WidgetStatePropertyAll(
+                                      Size(170, 0),
+                                    ),
                                   ),
-                                  isOwn: true,
-                                ),
-                                if (!message.failed)
-                                  const Text('Sending…')
-                                else if (message.permanentFailure)
-                                  Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      TextButton(
-                                        onPressed: () => unawaited(
-                                          _correctPendingMessage(
-                                            context,
-                                            ref,
-                                            message,
+                                  builder: (context, controller, _) =>
+                                      MessageBubble(
+                                        text: message.deletedAt.value == null
+                                            ? message.text ??
+                                                  'This message is unavailable.'
+                                            : 'Message deleted',
+                                        edited:
+                                            message.deletedAt.value == null &&
+                                            message.editedAt.value != null,
+                                        deleted:
+                                            message.deletedAt.value != null,
+                                        timestamp: DateFormat.jm().format(
+                                          message.sentAt.toLocal(),
+                                        ),
+                                        isOwn: isOwn,
+                                        actionOpen: controller.isOpen,
+                                        onSecondaryTap: controller.open,
+                                        action: IconButton(
+                                          tooltip: 'Message actions',
+                                          onPressed: controller.open,
+                                          icon: TotemIcon(
+                                            TotemIcons.more,
+                                            color: menuForegroundColor,
                                           ),
                                         ),
-                                        child: const Text('Edit'),
+                                        onLongPress: controller.open,
                                       ),
-                                      TextButton(
-                                        onPressed: () =>
-                                            notifier.discardPendingMessage(
-                                              message.clientMessageId,
-                                            ),
-                                        child: const Text('Discard'),
-                                      ),
-                                    ],
-                                  )
-                                else
-                                  TextButton.icon(
-                                    onPressed: () => unawaited(
-                                      notifier
-                                          .retry(message.clientMessageId)
-                                          .catchError((Object error) {
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(
-                                                context,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    _failureFeedback(
-                                                      error,
-                                                      permanentFailure: false,
-                                                    ),
-                                                  ),
-                                                ),
-                                              );
-                                            }
-                                          }),
-                                    ),
-                                    icon: const Icon(Icons.refresh),
-                                    label: const Text('Retry'),
-                                  ),
+                                ),
                               ],
                             ),
                           );
-                        }
-                        final message = items[index - pending.length];
-                        final isOwn =
-                            currentUserSlug != null &&
-                            message.senderId == currentUserSlug;
-                        final canShowActions =
-                            isOwn && message.deletedAt.value == null;
-                        final bubble = MessageBubble(
-                          text: message.deletedAt.value == null
-                              ? message.text ?? 'This message is unavailable.'
-                              : 'Message deleted',
-                          edited:
-                              message.deletedAt.value == null &&
-                              message.editedAt.value != null,
-                          deleted: message.deletedAt.value != null,
-                          timestamp: DateFormat.jm().format(
-                            message.sentAt.toLocal(),
-                          ),
-                          isOwn: isOwn,
-                        );
-                        if (!canShowActions) {
-                          return Padding(
-                            padding: EdgeInsetsDirectional.only(
-                              bottom: itemSpacing,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [bubble],
-                            ),
-                          );
-                        }
-                        return Padding(
-                          padding: EdgeInsetsDirectional.only(
-                            bottom: itemSpacing,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              MenuAnchor(
-                                clipBehavior: Clip.hardEdge,
-                                menuChildren: [
-                                  MenuItemButton(
-                                    style: MenuItemButton.styleFrom(
-                                      backgroundColor: Colors.transparent,
-                                      foregroundColor: Colors.white,
-                                      disabledForegroundColor: Colors.white54,
-                                      padding:
-                                          const EdgeInsetsDirectional.symmetric(
-                                            horizontal: 12,
-                                            vertical: 8,
-                                          ),
-                                      textStyle: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    leadingIcon: const Icon(
-                                      Icons.edit_outlined,
-                                    ),
-                                    onPressed: () => _showMessageActions(
-                                      context,
-                                      ref,
-                                      message,
-                                      'edit',
-                                    ),
-                                    child: const Text('Edit message'),
-                                  ),
-                                  MenuItemButton(
-                                    style: MenuItemButton.styleFrom(
-                                      backgroundColor: Colors.transparent,
-                                      foregroundColor: Colors.white,
-                                      disabledForegroundColor: Colors.white54,
-                                      padding:
-                                          const EdgeInsetsDirectional.symmetric(
-                                            horizontal: 12,
-                                            vertical: 8,
-                                          ),
-                                      textStyle: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    leadingIcon: const Icon(
-                                      Icons.delete_outline,
-                                    ),
-                                    onPressed: () => _showMessageActions(
-                                      context,
-                                      ref,
-                                      message,
-                                      'delete',
-                                    ),
-                                    child: const Text('Delete message'),
-                                  ),
-                                ],
-                                style: MenuStyle(
-                                  backgroundColor: WidgetStatePropertyAll(
-                                    Colors.black.withValues(alpha: 0.8),
-                                  ),
-                                  shape: const WidgetStatePropertyAll(
-                                    RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.all(
-                                        Radius.circular(16),
-                                      ),
-                                    ),
-                                  ),
-                                  elevation: const WidgetStatePropertyAll(0),
-                                  padding: const WidgetStatePropertyAll(
-                                    EdgeInsetsDirectional.zero,
-                                  ),
-                                  minimumSize: const WidgetStatePropertyAll(
-                                    Size(170, 0),
-                                  ),
-                                ),
-                                builder: (context, controller, _) =>
-                                    MessageBubble(
-                                      text: message.deletedAt.value == null
-                                          ? message.text ??
-                                                'This message is unavailable.'
-                                          : 'Message deleted',
-                                      edited:
-                                          message.deletedAt.value == null &&
-                                          message.editedAt.value != null,
-                                      deleted: message.deletedAt.value != null,
-                                      timestamp: DateFormat.jm().format(
-                                        message.sentAt.toLocal(),
-                                      ),
-                                      isOwn: isOwn,
-                                      actionOpen: controller.isOpen,
-                                      action: IconButton(
-                                        tooltip: 'Message actions',
-                                        onPressed: controller.open,
-                                        icon: const Icon(Icons.more_vert),
-                                      ),
-                                      onLongPress: controller.open,
-                                    ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
+                        },
+                      ),
+                    );
+                  },
                 ),
         ),
         MessageInputBar(

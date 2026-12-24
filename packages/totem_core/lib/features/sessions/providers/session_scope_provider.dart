@@ -351,12 +351,16 @@ class SessionPresentationState {
     this.busy = false,
     this.everyoneUnread = false,
     this.directChatMode = false,
+    this.rememberedConversationId,
+    this.rememberedAccountSlug,
   });
   final SessionPanel panel;
   final bool everyoneUnread;
   final bool directChatMode;
   final int revision;
   final int directChatRequest;
+  final String? rememberedConversationId;
+  final String? rememberedAccountSlug;
 
   /// Whether [panel] is finishing work that must not be interrupted, such as
   /// a save. Escape and back leave a busy panel open.
@@ -382,6 +386,8 @@ class SessionPresentation extends _$SessionPresentation {
           busy: state.busy,
           everyoneUnread: true,
           directChatMode: state.directChatMode,
+          rememberedConversationId: state.rememberedConversationId,
+          rememberedAccountSlug: state.rememberedAccountSlug,
         );
       }
     });
@@ -396,6 +402,8 @@ class SessionPresentation extends _$SessionPresentation {
       directChatRequest: state.directChatRequest,
       everyoneUnread: state.everyoneUnread,
       directChatMode: panel != SessionPanel.chat && state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 
@@ -409,6 +417,8 @@ class SessionPresentation extends _$SessionPresentation {
       busy: state.busy,
       everyoneUnread: state.everyoneUnread,
       directChatMode: true,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 
@@ -422,6 +432,36 @@ class SessionPresentation extends _$SessionPresentation {
       busy: state.busy,
       everyoneUnread: state.everyoneUnread,
       directChatMode: direct,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
+    );
+  }
+
+  void rememberDirectConversation(String accountSlug, String conversationId) {
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
+      rememberedConversationId: conversationId,
+      rememberedAccountSlug: accountSlug,
+    );
+  }
+
+  void clearRememberedDirectConversation() {
+    if (state.rememberedConversationId == null &&
+        state.rememberedAccountSlug == null) {
+      return;
+    }
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
     );
   }
 
@@ -433,6 +473,8 @@ class SessionPresentation extends _$SessionPresentation {
       directChatRequest: state.directChatRequest,
       busy: state.busy,
       directChatMode: state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 
@@ -446,6 +488,8 @@ class SessionPresentation extends _$SessionPresentation {
       busy: busy,
       everyoneUnread: state.everyoneUnread,
       directChatMode: state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 

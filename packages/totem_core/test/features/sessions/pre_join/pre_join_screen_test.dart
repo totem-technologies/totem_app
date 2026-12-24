@@ -557,20 +557,26 @@ void main() {
 
   for (final isKeeper in [false, true]) {
     testWidgets(
-      '${isKeeper ? 'Keeper' : 'participant'} opens the shared Direct inbox before joining',
+      '${isKeeper ? 'Keeper' : 'participant'} opens chat before joining',
       (tester) async {
+        final messages = _KeeperMessagesRepository();
         await pumpScreen(
           tester,
           earlyParticipant: !isKeeper,
-          messagesRepository: _KeeperMessagesRepository(),
+          messagesRepository: messages,
         );
 
         await tester.tap(find.bySemanticsLabel('Direct messages'));
-        await tester.pump();
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
-        check(find.text('Direct messages').evaluate()).length.equals(1);
+        if (isKeeper) {
+          check(find.text('Everyone').evaluate()).isNotEmpty();
+          check(find.text('Find people').evaluate()).isNotEmpty();
+        } else {
+          check(find.text('Keeper').evaluate()).isNotEmpty();
+          check(messages.openedRecipients).isNotEmpty();
+        }
       },
     );
   }

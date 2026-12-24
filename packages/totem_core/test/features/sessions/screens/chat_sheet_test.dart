@@ -11,6 +11,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+
 import 'package:totem_core/core/config/app_config.dart';
 
 import 'package:totem_core/core/repositories/user_repository.dart';
@@ -178,7 +179,7 @@ SessionRoomState _createSessionState({
 List<Object?> _sharedOverrides({
   required bool isKeeper,
   required List<SessionChatMessage> messages,
-  required SessionController session,
+  required SessionController? session,
   required AuthState authState,
   AuthController? authController,
   bool connected = true,
@@ -255,7 +256,7 @@ void main() {
     WidgetTester tester, {
     required bool isKeeper,
     required List<SessionChatMessage> messages,
-    required SessionController session,
+    required SessionController? session,
     required AuthState authState,
     AuthController? authController,
     bool connected = true,
@@ -542,7 +543,229 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('unmounts conversations when returning to the inbox', (
+    testWidgets('chat defaults follow role and room phase', (tester) async {
+      final cases = [
+        (keeper: false, inRoom: false, expected: 'Heather'),
+        (keeper: true, inRoom: false, expected: 'Everyone'),
+        (keeper: false, inRoom: true, expected: 'Everyone'),
+        (keeper: true, inRoom: true, expected: 'Everyone'),
+      ];
+
+      for (final scenario in cases) {
+        final repository = _FakeMessagesRepository();
+        final conversation = ConversationSummarySchema(
+          id: 'keeper-thread',
+          peer: const PeerSchema(
+            name: 'Heather',
+            slug: 'keeper-1',
+            profileAvatarSeed: null,
+            profileImage: null,
+          ),
+          lastMessage: null,
+          latestActivityAt: DateTime(2024),
+          historyUpdatedAt: DateTime(2024),
+          isUnread: false,
+          canSend: true,
+        );
+        when(
+          () => repository.openConversation('keeper-1'),
+        ).thenAnswer((_) async => conversation);
+        when(
+          () => repository.getConversation('keeper-thread'),
+        ).thenAnswer((_) async => conversation);
+        when(
+          () => repository.getMessagePage(
+            'keeper-thread',
+            page: any(named: 'page'),
+            perPage: any(named: 'perPage'),
+          ),
+        ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
+        await pumpChatSheet(
+          tester,
+          isKeeper: scenario.keeper,
+          messages: const [],
+          session: scenario.inRoom ? session : null,
+          connected: scenario.inRoom,
+          authState: AuthState.authenticated(
+            user: UserSchema(
+              isMessagingKeeper: false,
+              email: 'chat-default@example.com',
+              slug: const Omittable('participant-1'),
+              name: const Omittable('Participant'),
+              profileAvatarType: ProfileAvatarTypeEnum.td,
+              circleCount: 0,
+              dateCreated: DateTime(2024),
+            ),
+          ),
+          messagesRepository: repository,
+        );
+        check(find.text(scenario.expected).evaluate()).isNotEmpty();
+        if (!scenario.keeper && !scenario.inRoom) {
+          verify(() => repository.openConversation('keeper-1')).called(1);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+    });
+
+    testWidgets('pre-join selection survives the room scope transition', (
+      tester,
+    ) async {
+      final repository = _FakeMessagesRepository();
+      final conversation = ConversationSummarySchema(
+        id: 'remembered-thread',
+        peer: const PeerSchema(
+          name: 'Remembered',
+          slug: 'remembered',
+          profileAvatarSeed: null,
+          profileImage: null,
+        ),
+        lastMessage: null,
+        latestActivityAt: DateTime(2024),
+        historyUpdatedAt: DateTime(2024),
+        isUnread: false,
+        canSend: true,
+      );
+      when(
+        () => repository.getConversation('remembered-thread'),
+      ).thenAnswer((_) async => conversation);
+      when(
+        () => repository.getMessagePage(
+          'remembered-thread',
+          page: any(named: 'page'),
+          perPage: any(named: 'perPage'),
+        ),
+      ).thenAnswer((_) async => const MessagePageSchema(count: 0, items: []));
+      var joined = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ..._sharedOverrides(
+              isKeeper: true,
+              messages: const [],
+              session: session,
+              authState: AuthState.authenticated(
+                user: UserSchema(
+                  isMessagingKeeper: false,
+                  email: 'keeper@example.com',
+                  slug: const Omittable('keeper-1'),
+                  name: const Omittable('Heather'),
+                  profileAvatarType: ProfileAvatarTypeEnum.td,
+                  circleCount: 0,
+                  dateCreated: DateTime(2024),
+                ),
+              ),
+              conversations: [conversation],
+            ).cast(),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: MaterialApp(
+            home: StatefulBuilder(
+              builder: (context, setState) => Scaffold(
+                body: joined
+                    ? ProviderScope(
+                        overrides: [
+                          sessionScopeProvider.overrideWith((_) => null),
+                        ],
+                        child: Consumer(
+                          builder: (context, ref, _) =>
+                              ref.watch(sessionChatSelectedProvider)
+                              ? const SessionChatPanel(sessionSlug: 'session-1')
+                              : TextButton(
+                                  onPressed: () => ref
+                                      .read(
+                                        sessionPresentationProvider.notifier,
+                                      )
+                                      .openPanel(SessionPanel.chat),
+                                  child: const Text('Open room chat'),
+                                ),
+                        ),
+                      )
+                    : Consumer(
+                        builder: (context, ref, _) => Column(
+                          children: [
+                            TextButton(
+                              onPressed: () => setState(() => joined = true),
+                              child: const Text('Join room'),
+                            ),
+                            Expanded(
+                              child: ref.watch(sessionChatSelectedProvider)
+                                  ? const SessionChatPanel(
+                                      sessionSlug: 'session-1',
+                                    )
+                                  : TextButton(
+                                      onPressed: () => ref
+                                          .read(
+                                            sessionPresentationProvider
+                                                .notifier,
+                                          )
+                                          .openPanel(SessionPanel.chat),
+                                      child: const Text('Open chat'),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open chat'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('session-chat-recipient-selector')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remembered').last);
+      await tester.pumpAndSettle();
+      check(find.text('Remembered').evaluate()).isNotEmpty();
+
+      await tester.tap(find.byTooltip('Close chat'));
+      await tester.pumpAndSettle();
+      check(find.text('Open chat').evaluate()).isNotEmpty();
+      await tester.tap(find.text('Open chat'));
+      await tester.pumpAndSettle();
+      final selector = find.byKey(
+        const ValueKey('session-chat-recipient-selector'),
+      );
+      check(
+        find
+            .descendant(of: selector, matching: find.text('Remembered'))
+            .evaluate(),
+      ).isNotEmpty();
+      check(find.text('Find people').evaluate()).isEmpty();
+      await tester.tap(find.byTooltip('Close chat'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Join room'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open room chat'));
+      await tester.pumpAndSettle();
+      check(
+        find
+            .descendant(of: selector, matching: find.text('Remembered'))
+            .evaluate(),
+      ).isNotEmpty();
+
+      await tester.tap(
+        find.byKey(const ValueKey('session-chat-recipient-selector')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Everyone').last);
+      await tester.pumpAndSettle();
+      check(find.text('Everyone').evaluate()).isNotEmpty();
+      await tester.tap(find.byTooltip('Close chat'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open room chat'));
+      await tester.pumpAndSettle();
+      check(find.text('Everyone').evaluate()).isNotEmpty();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    testWidgets('switches conversations from the people dropdown', (
       tester,
     ) async {
       final repository = _FakeMessagesRepository();
@@ -613,49 +836,39 @@ void main() {
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
-      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('First').first);
+      await tester.tap(find.text('First').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'First draft');
       await tester.tap(
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Second').first);
+      await tester.tap(find.text('Second').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).last, 'Second draft');
       await tester.tap(
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
+      await tester.tap(find.text('First').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('First').first);
-      await tester.pumpAndSettle();
-      check(
-        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
-      ).isEmpty();
+      check(find.text('First').first.evaluate()).isNotEmpty();
       await tester.tap(
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
+      await tester.tap(find.text('Second').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Second').first);
-      await tester.pumpAndSettle();
-      check(
-        tester.widget<TextField>(find.byType(TextField).last).controller!.text,
-      ).isEmpty();
+      check(find.text('Second').first.evaluate()).isNotEmpty();
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
 
-    testWidgets('keeper inbox sends without session context', (tester) async {
+    testWidgets('recipient picker opens a private conversation', (
+      tester,
+    ) async {
       final repository = _FakeMessagesRepository();
       final conversation = ConversationSummarySchema(
         id: 'persistent-conversation',
@@ -673,6 +886,9 @@ void main() {
       );
       when(
         () => repository.getConversation('persistent-conversation'),
+      ).thenAnswer((_) async => conversation);
+      when(
+        () => repository.openConversation('keeper-1'),
       ).thenAnswer((_) async => conversation);
       when(
         () => repository.getMessagePage(
@@ -735,29 +951,69 @@ void main() {
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Keeper').first);
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).last, 'Persistent hello');
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('message-input-send')));
-      await tester.pumpAndSettle();
-
-      verify(
-        () => repository.sendMessage(
-          'persistent-conversation',
-          'Persistent hello',
-          clientMessageId: any(named: 'clientMessageId'),
-          sessionSlug: null,
+      when(
+        () => repository.getRecipients(
+          search: 'Keeper',
+          limit: any(named: 'limit'),
+          offset: 0,
         ),
-      ).called(1);
+      ).thenAnswer(
+        (_) async => const PagedRecipientSchema(
+          count: 2,
+          items: [
+            RecipientSchema(
+              name: 'Keeper',
+              slug: 'keeper-1',
+              profileAvatarSeed: null,
+              profileImage: null,
+              recentSessionTitle: null,
+              recentSessionStart: null,
+              recentSessionSlug: null,
+              allowedActions: [],
+            ),
+          ],
+        ),
+      );
+      when(
+        () => repository.getRecipients(
+          search: 'Keeper',
+          limit: any(named: 'limit'),
+          offset: 1,
+        ),
+      ).thenAnswer(
+        (_) async => const PagedRecipientSchema(
+          count: 2,
+          items: [
+            RecipientSchema(
+              name: 'Kendall',
+              slug: 'keeper-2',
+              profileAvatarSeed: null,
+              profileImage: null,
+              recentSessionTitle: null,
+              recentSessionStart: null,
+              recentSessionSlug: null,
+              allowedActions: [],
+            ),
+          ],
+        ),
+      );
+      await tester.enterText(find.byType(TextField).first, 'Keeper');
+      await tester.pumpAndSettle();
+      check(find.text('Load more people').evaluate()).isNotEmpty();
+      await tester.tap(find.text('Load more people'));
+      await tester.pumpAndSettle();
+      check(find.text('Kendall').evaluate()).isNotEmpty();
+      await tester.tap(find.text('Keeper').last);
+      await tester.pumpAndSettle();
+      check(find.text('Keeper').evaluate()).isNotEmpty();
+      check(find.text('Back to conversations').evaluate()).isEmpty();
+      verify(() => repository.openConversation('keeper-1')).called(1);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
 
-    testWidgets('generic notification returns Direct chat to the inbox', (
+    testWidgets('recipient discovery stays in the people dropdown', (
       tester,
     ) async {
       final repository = _FakeMessagesRepository();
@@ -806,16 +1062,22 @@ void main() {
         listen: false,
       );
       container
-          .read(sessionDirectChatProvider.notifier)
+          .read(sessionDirectChatProvider('session-1').notifier)
           .selectConversation('existing-thread');
       await tester.pump();
-      container.read(sessionDirectChatProvider.notifier).clearConversation();
+      container
+          .read(sessionDirectChatProvider('session-1').notifier)
+          .clearConversation();
       container.read(sessionPresentationProvider.notifier).openDirectChat();
       await tester.pumpAndSettle();
 
-      check(find.text('Back to conversations').evaluate()).isEmpty();
-      check(find.text('Find a recipient').evaluate()).isNotEmpty();
+      await tester.tap(
+        find.byKey(const ValueKey('session-chat-recipient-selector')),
+      );
+      await tester.pumpAndSettle();
       check(find.text('Last recipient').evaluate()).isNotEmpty();
+      check(find.text('Back to conversations').evaluate()).isEmpty();
+      check(find.text('Find a recipient').evaluate()).isEmpty();
     });
 
     testWidgets('ignores a Keeper conversation response after account change', (
@@ -944,11 +1206,12 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Everyone').last);
-      await tester.pumpAndSettle();
-
-      check(find.text('Direct messages').evaluate()).isNotEmpty();
+      await tester.pump(const Duration(milliseconds: 400));
+      final everyoneOption = tester.widget<MenuItemButton>(
+        find.byType(MenuItemButton).first,
+      );
+      check(everyoneOption.onPressed).isNull();
+      check(find.text('Find people').evaluate()).isNotEmpty();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
@@ -1002,18 +1265,14 @@ void main() {
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct').last);
-      await tester.pumpAndSettle();
-      check(find.text('Welcome everyone').evaluate()).isEmpty();
-      check(find.text('No direct conversations yet.').evaluate()).isNotEmpty();
+      check(find.text('Welcome everyone').evaluate()).isNotEmpty();
+      check(find.text('No direct conversations yet.').evaluate()).isEmpty();
 
       await tester.tap(
         find.byKey(const ValueKey('session-chat-recipient-selector')),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Everyone').last);
-      await tester.pumpAndSettle();
-      check(find.text('Welcome everyone').evaluate()).length.equals(1);
+      check(find.text('Everyone').evaluate()).isNotEmpty();
       check(find.text('No direct conversations yet.').evaluate()).isEmpty();
     });
 
@@ -1042,6 +1301,7 @@ void main() {
                     onPressed: () => unawaited(
                       showSessionChat(
                         context,
+                        sessionSlug: 'session-1',
                       ).then((_) => routeCompleted = true),
                     ),
                     child: const Text('Open'),

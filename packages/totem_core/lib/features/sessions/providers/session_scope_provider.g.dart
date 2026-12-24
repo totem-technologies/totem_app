@@ -1254,7 +1254,7 @@ final class SessionPresentationProvider
 }
 
 String _$sessionPresentationHash() =>
-    r'641d0a91333cc4a4c60c5729dbb6799e11029596';
+    r'21f6e628d1363e9b0746c0a869487c5b220bad49';
 
 abstract class _$SessionPresentation
     extends $Notifier<SessionPresentationState> {

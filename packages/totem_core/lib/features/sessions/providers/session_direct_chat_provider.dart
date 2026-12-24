@@ -10,40 +10,69 @@ class SessionDirectChatState {
   const SessionDirectChatState({
     this.conversationId,
     this.openingConversation = false,
+    this.rememberedConversationId,
+    this.rememberedAccountSlug,
   });
 
   final String? conversationId;
   final bool openingConversation;
+  final String? rememberedConversationId;
+  final String? rememberedAccountSlug;
 
   SessionDirectChatState copyWith({
     String? conversationId,
     bool? openingConversation,
+    String? rememberedConversationId,
+    String? rememberedAccountSlug,
     bool clearConversation = false,
+    bool clearRememberedConversation = false,
   }) => SessionDirectChatState(
     conversationId: clearConversation
         ? null
         : conversationId ?? this.conversationId,
     openingConversation: openingConversation ?? this.openingConversation,
+    rememberedConversationId: clearRememberedConversation
+        ? null
+        : rememberedConversationId ?? this.rememberedConversationId,
+    rememberedAccountSlug: clearRememberedConversation
+        ? null
+        : rememberedAccountSlug ?? this.rememberedAccountSlug,
   );
 }
 
-@riverpod
+@Riverpod(keepAlive: true)
 class SessionDirectChat extends _$SessionDirectChat {
   Future<ConversationSummarySchema>? _openingConversation;
 
   @override
-  SessionDirectChatState build() {
+  SessionDirectChatState build(String sessionSlug) {
     ref.listen(authControllerProvider, (previous, next) {
       if (previous?.user?.slug.value != next.user?.slug.value) {
-        clearConversation();
+        _openingConversation = null;
+        state = const SessionDirectChatState();
       }
     });
     return const SessionDirectChatState();
   }
 
+  void rememberDirectConversation(String accountSlug, String conversationId) {
+    state = state.copyWith(
+      rememberedAccountSlug: accountSlug,
+      rememberedConversationId: conversationId,
+    );
+  }
+
+  void clearRememberedDirectConversation() {
+    state = state.copyWith(clearRememberedConversation: true);
+  }
+
   void clearConversation() {
     _openingConversation = null;
     state = state.copyWith(clearConversation: true, openingConversation: false);
+  }
+
+  void returnToPeople() {
+    state = state.copyWith(clearConversation: true);
   }
 
   void selectConversation(String conversationId) {

@@ -5,6 +5,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
+import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
 void main() {
   testWidgets('prevents concurrent submissions', (tester) async {
@@ -32,6 +33,8 @@ void main() {
     await tester.pump();
 
     check(sendCount).equals(1);
+    check(find.byType(LoadingIndicator).evaluate()).length.equals(1);
+    check(find.text('4000').evaluate()).isEmpty();
 
     sendCompleter.complete(false);
     await tester.pump();

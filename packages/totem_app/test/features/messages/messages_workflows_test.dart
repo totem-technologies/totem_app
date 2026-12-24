@@ -561,10 +561,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('message-input-send')));
     await tester.pump();
     check(repository.sent).deepEquals(['Send through the UI']);
-    check(tester.widgetList(find.text('Sending…'))).isNotEmpty();
+    check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
     auth.updateProfile();
     await tester.pump();
-    check(tester.widgetList(find.text('Sending…'))).isNotEmpty();
+    check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
     pendingSend.complete(
       repository.message('Send through the UI', isOwn: true),
     );

@@ -406,7 +406,7 @@ void main() {
     );
 
     testWidgets(
-      'pre-join Direct inbox is account-gated and stays on the session route',
+      'pre-join chat is account-gated and stays on the session route',
       (tester) async {
         const slug = 'test-session';
         final messages = _FakeMessagesRepository();
@@ -444,24 +444,16 @@ void main() {
         await tester.pumpAndSettle();
 
         check(messages.inboxRequests.isNotEmpty).isTrue();
-        check(find.text('Morgan Keeper').evaluate()).isNotEmpty();
-        check(router.state.uri.path).equals('/$slug');
-
-        await tester.tap(find.text('Morgan Keeper').last);
-        await tester.pumpAndSettle();
-
-        check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
-        check(find.text('Everyone').evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
 
         await tester.tap(
           find.byKey(const ValueKey('session-chat-recipient-selector')),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Direct').last);
-        await tester.pumpAndSettle();
-        check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
-        check(find.text('Morgan Keeper').evaluate()).isNotEmpty();
+        check(find.text('Find people').evaluate()).isNotEmpty();
+        check(find.text('Find a recipient').evaluate()).isEmpty();
+        check(find.text('Back to conversations').evaluate()).isEmpty();
+        check(router.state.uri.path).equals('/$slug');
 
         authController.update(AuthState.unauthenticated());
         await tester.pumpAndSettle();

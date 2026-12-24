@@ -5,6 +5,7 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/logger.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/code_point_length_limiter.dart';
+import 'package:totem_core/shared/widgets/loading_indicator.dart';
 
 /// Pill composer + circular send button shared by DMs and session chat.
 class MessageInputBar extends StatefulWidget {
@@ -103,7 +104,6 @@ class _MessageInputBarState extends State<MessageInputBar> {
                     autofocus: widget.autofocus,
                     minLines: 1,
                     maxLines: 3,
-                    maxLength: widget.maxLength,
                     inputFormatters: [codePointLengthLimiter(widget.maxLength)],
                     textInputAction: TextInputAction.send,
                     onEditingComplete: _focusNode.requestFocus,
@@ -219,11 +219,13 @@ class _SendButtonState extends State<_SendButton> {
         foregroundColor: AppTheme.white,
         shape: const CircleBorder(),
       ),
-      icon: const TotemIcon(
-        TotemIcons.sendMessage,
-        color: AppTheme.white,
-        size: 22,
-      ),
+      icon: widget.isSubmitting
+          ? const LoadingIndicator(size: 22, color: AppTheme.white)
+          : const TotemIcon(
+              TotemIcons.sendMessage,
+              color: AppTheme.white,
+              size: 22,
+            ),
     );
   }
 }

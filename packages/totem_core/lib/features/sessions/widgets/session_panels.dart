@@ -60,10 +60,16 @@ class _SessionPanelRouteObserver extends NavigatorObserver {
 }
 
 class _DockedSessionPanels extends ConsumerWidget {
-  const _DockedSessionPanels({required this.sessionSlug, required this.panel});
+  const _DockedSessionPanels({
+    required this.sessionSlug,
+    required this.panel,
+    this.keeperSlug,
+    this.isKeeper,
+  });
   final SessionPanel panel;
-
   final String sessionSlug;
+  final String? keeperSlug;
+  final bool? isKeeper;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -73,7 +79,12 @@ class _DockedSessionPanels extends ConsumerWidget {
         : this.panel;
     final Widget? panel = switch (selected) {
       SessionPanel.none => null,
-      SessionPanel.chat => const SessionChatPanel(embedded: true),
+      SessionPanel.chat => SessionChatPanel(
+        embedded: true,
+        sessionSlug: sessionSlug,
+        initialKeeperSlug: keeperSlug,
+        initialIsKeeper: isKeeper,
+      ),
       SessionPanel.prompts => SessionPromptsModal(sessionSlug: sessionSlug),
       SessionPanel.admission => const SessionAdmissionPanel(),
       SessionPanel.reorder => const ParticipantReorderWidget(),
@@ -90,8 +101,8 @@ class _DockedSessionPanels extends ConsumerWidget {
 }
 
 /// Opens the shared room chat in Direct mode, even before a session connects.
-void openSessionDirectInbox(WidgetRef ref) {
-  ref.read(sessionDirectChatProvider.notifier).clearConversation();
+void openSessionDirectInbox(WidgetRef ref, String sessionSlug) {
+  ref.read(sessionDirectChatProvider(sessionSlug).notifier).clearConversation();
   ref.read(sessionPresentationProvider.notifier).openDirectChat();
 }
 
@@ -129,6 +140,8 @@ class SessionPanels extends ConsumerStatefulWidget {
     this.enableEmojiReactions = false,
     this.orientationBuilder,
     this.directInboxOnly = false,
+    this.directInboxKeeperSlug,
+    this.directInboxIsKeeper,
     super.key,
   });
 
@@ -142,6 +155,8 @@ class SessionPanels extends ConsumerStatefulWidget {
 
   /// Hosts the shared Direct inbox before a LiveKit session exists.
   final bool directInboxOnly;
+  final String? directInboxKeeperSlug;
+  final bool? directInboxIsKeeper;
 
   @override
   ConsumerState<SessionPanels> createState() => _SessionPanelsState();
@@ -197,6 +212,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
   @override
   void didUpdateWidget(covariant SessionPanels oldWidget) {
     super.didUpdateWidget(oldWidget);
+
     _syncNotificationHandler();
   }
 
@@ -207,7 +223,9 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           widget.connectionState == RoomConnectionState.connected);
 
   void _openSessionChat() {
-    ref.read(sessionDirectChatProvider.notifier).clearConversation();
+    ref
+        .read(sessionDirectChatProvider(widget.sessionSlug).notifier)
+        .clearConversation();
     ref.read(sessionPresentationProvider.notifier).openDirectChat();
   }
 
@@ -353,6 +371,8 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
                         _DockedSessionPanels(
                           sessionSlug: widget.sessionSlug,
                           panel: _renderedPanel,
+                          keeperSlug: widget.directInboxKeeperSlug,
+                          isKeeper: widget.directInboxIsKeeper,
                         ),
                     ],
                   ),
@@ -476,6 +496,8 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
                         _DockedSessionPanels(
                           sessionSlug: widget.sessionSlug,
                           panel: _renderedPanel,
+                          keeperSlug: widget.directInboxKeeperSlug,
+                          isKeeper: widget.directInboxIsKeeper,
                         ),
                       if (widget.orientationBuilder case final builder?)
                         builder(context, dockChatSlot),
@@ -581,7 +603,12 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
     try {
       switch (selection.panel) {
         case SessionPanel.chat:
-          await showSessionChat(navContext);
+          await showSessionChat(
+            navContext,
+            sessionSlug: widget.sessionSlug,
+            keeperSlug: widget.directInboxKeeperSlug,
+            isKeeper: widget.directInboxIsKeeper,
+          );
         case SessionPanel.prompts:
           await presentSessionPrompts(
             navContext,

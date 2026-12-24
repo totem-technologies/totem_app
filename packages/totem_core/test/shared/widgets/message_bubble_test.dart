@@ -316,6 +316,54 @@ void main() {
     check(opacity().opacity).equals(1.0);
   });
 
+  testWidgets('secondary click preserves selected text for its context menu', (
+    tester,
+  ) async {
+    var actionsOpened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageBubble(
+            text: 'Selectable message',
+            timestamp: '10:25 AM',
+            isOwn: true,
+            onSecondaryTap: () => actionsOpened++,
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    final mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.down(tester.getCenter(find.text('Selectable message')));
+    await mouse.up();
+    await tester.pump();
+    check(actionsOpened).equals(1);
+
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    final renderEditable = editable.renderEditable;
+    editable.userUpdateTextEditingValue(
+      const TextEditingValue(
+        text: 'Selectable message',
+        selection: TextSelection(baseOffset: 0, extentOffset: 5),
+      ),
+      SelectionChangedCause.longPress,
+    );
+    await tester.pump();
+    final selectedCaret = renderEditable.getLocalRectForCaret(
+      const TextPosition(offset: 2),
+    );
+    await mouse.down(renderEditable.localToGlobal(selectedCaret.center));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    check(actionsOpened).equals(1);
+    check(renderEditable.selection!.isCollapsed).isFalse();
+  });
+
   testWidgets('highlights URLs, emails, and phone numbers as actions', (
     tester,
   ) async {

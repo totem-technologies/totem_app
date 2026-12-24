@@ -353,11 +353,17 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     unawaited(mediaController.releaseForTerminalOutcome());
   }
 
-  Widget _withDirectInbox(Widget child) => SessionPanels(
-    sessionSlug: widget.sessionSlug,
-    directInboxOnly: true,
-    child: child,
-  );
+  Widget _withDirectInbox(Widget child, {SessionDetailSchema? session}) {
+    final keeperSlug = session?.space.author.slug.value;
+    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+    return SessionPanels(
+      sessionSlug: widget.sessionSlug,
+      directInboxOnly: true,
+      directInboxKeeperSlug: keeperSlug,
+      directInboxIsKeeper: keeperSlug != null && keeperSlug == accountSlug,
+      child: child,
+    );
+  }
 
   Widget _buildEligibilityLoading() {
     const media = PreJoinMediaState(
@@ -412,7 +418,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
 
   void _openDirectInbox() {
     if (ref.read(authControllerProvider).user == null) return;
-    openSessionDirectInbox(ref);
+    openSessionDirectInbox(ref, widget.sessionSlug);
   }
 
   /// The preview's [kind], for the shared turn-on and recovery flow.
@@ -558,6 +564,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       }
       return _withDirectInbox(
         _buildErrorScreen(sessionData.error, session: sessionData.value),
+        session: sessionData.value,
       );
     }
 
@@ -602,7 +609,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     final hasStartedJoin =
         flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     if (!hasStartedJoin || loadingData) {
-      return _withDirectInbox(preJoinView);
+      return _withDirectInbox(preJoinView, session: session);
     }
 
     return ProviderScope(

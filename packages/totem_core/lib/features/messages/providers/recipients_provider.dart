@@ -84,8 +84,10 @@ class Recipients extends _$Recipients {
       clearError: true,
     );
     late final Future<void> request;
-    request = _loadPage(accountSlug, () => identical(_pageRequest, request))
-        .whenComplete(() {
+    request =
+        Future<void>(
+          () => _loadPage(accountSlug, () => identical(_pageRequest, request)),
+        ).whenComplete(() {
           if (identical(_pageRequest, request)) _pageRequest = null;
         });
     _pageRequest = request;

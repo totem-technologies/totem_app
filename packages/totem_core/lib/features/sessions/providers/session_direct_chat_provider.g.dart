@@ -10,23 +10,30 @@ part of 'session_direct_chat_provider.dart';
 // ignore_for_file: type=lint, type=warning
 
 @ProviderFor(SessionDirectChat)
-final sessionDirectChatProvider = SessionDirectChatProvider._();
+final sessionDirectChatProvider = SessionDirectChatFamily._();
 
 final class SessionDirectChatProvider
     extends $NotifierProvider<SessionDirectChat, SessionDirectChatState> {
-  SessionDirectChatProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'sessionDirectChatProvider',
-        isAutoDispose: true,
-        dependencies: null,
-        $allTransitiveDependencies: null,
-      );
+  SessionDirectChatProvider._({
+    required SessionDirectChatFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'sessionDirectChatProvider',
+         isAutoDispose: false,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
 
   @override
   String debugGetCreateSourceHash() => _$sessionDirectChatHash();
+
+  @override
+  String toString() {
+    return r'sessionDirectChatProvider'
+        ''
+        '($argument)';
+  }
 
   @$internal
   @override
@@ -39,12 +46,50 @@ final class SessionDirectChatProvider
       providerOverride: $SyncValueProvider<SessionDirectChatState>(value),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    return other is SessionDirectChatProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
 }
 
-String _$sessionDirectChatHash() => r'9f380cb3628d6dcf0c132ae2092c50c6ddbfafc1';
+String _$sessionDirectChatHash() => r'958403d6fbd3653cd6bccf4913ae452e0b5610d6';
+
+final class SessionDirectChatFamily extends $Family
+    with
+        $ClassFamilyOverride<
+          SessionDirectChat,
+          SessionDirectChatState,
+          SessionDirectChatState,
+          SessionDirectChatState,
+          String
+        > {
+  SessionDirectChatFamily._()
+    : super(
+        retry: null,
+        name: r'sessionDirectChatProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: false,
+      );
+
+  SessionDirectChatProvider call(String sessionSlug) =>
+      SessionDirectChatProvider._(argument: sessionSlug, from: this);
+
+  @override
+  String toString() => r'sessionDirectChatProvider';
+}
 
 abstract class _$SessionDirectChat extends $Notifier<SessionDirectChatState> {
-  SessionDirectChatState build();
+  late final _$args = ref.$arg as String;
+  String get sessionSlug => _$args;
+
+  SessionDirectChatState build(String sessionSlug);
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
@@ -58,6 +103,6 @@ abstract class _$SessionDirectChat extends $Notifier<SessionDirectChatState> {
               Object?,
               Object?
             >;
-    return element.handleCreate(ref, build);
+    return element.handleCreate(ref, () => build(_$args));
   }
 }

@@ -75,6 +75,8 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
 
   @override
   Widget build(BuildContext context) {
+    final sessionSlug = ref.watch(sessionScopeProvider)?.sessionSlug ?? '';
+    final directChatProvider = sessionDirectChatProvider(sessionSlug);
     final isChatOpen = ref.watch(sessionChatSelectedProvider);
     final everyoneUnread = ref.watch(
       sessionPresentationProvider.select((state) => state.everyoneUnread),
@@ -148,7 +150,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
           final visible =
               ref.read(sessionChatSelectedProvider) &&
               currentPresentation.directChatMode &&
-              ref.read(sessionDirectChatProvider).conversationId == item.id;
+              ref.read(directChatProvider).conversationId == item.id;
           final localSlug = ref.read(authControllerProvider).user?.slug.value;
           if (!_shouldNotify(
             'direct:${item.id}:${message.id}',
@@ -161,9 +163,7 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
             title: 'New direct message from ${item.peer.name}',
             message: message.text ?? '',
             onTap: () {
-              ref
-                  .read(sessionDirectChatProvider.notifier)
-                  .selectConversation(item.id);
+              ref.read(directChatProvider.notifier).selectConversation(item.id);
               ref.read(sessionPresentationProvider.notifier).openDirectChat();
             },
           );

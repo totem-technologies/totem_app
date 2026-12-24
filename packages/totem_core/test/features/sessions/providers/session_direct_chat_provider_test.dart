@@ -68,6 +68,62 @@ ConversationSummarySchema _conversation(String id) => ConversationSummarySchema(
 );
 
 void main() {
+  test('remembered conversations are isolated by session and account', () {
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_MutableAuthController.new),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sessionA = sessionDirectChatProvider('session-a');
+    final sessionB = sessionDirectChatProvider('session-b');
+    container
+        .read(sessionA.notifier)
+        .rememberDirectConversation('account-a', 'conversation-a');
+    check(
+      container.read(sessionA).rememberedConversationId,
+    ).equals('conversation-a');
+    check(container.read(sessionB).rememberedConversationId).isNull();
+
+    (container.read(authControllerProvider.notifier) as _MutableAuthController)
+        .changeAccount('account-b');
+    check(container.read(sessionA).rememberedConversationId).isNull();
+  });
+
+  test(
+    'concurrent session hosts keep separate conversation requests',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_MutableAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sessionA = container.read(
+        sessionDirectChatProvider('session-a').notifier,
+      );
+      final sessionB = container.read(
+        sessionDirectChatProvider('session-b').notifier,
+      );
+
+      final openingA = sessionA.openConversation('peer-a');
+      final openingB = sessionB.openConversation('peer-b');
+      repository.requests['peer-b']!.complete(_conversation('conversation-b'));
+      await openingB;
+      repository.requests['peer-a']!.complete(_conversation('conversation-a'));
+      await openingA;
+
+      check(
+        container.read(sessionDirectChatProvider('session-a')).conversationId,
+      ).equals('conversation-a');
+      check(
+        container.read(sessionDirectChatProvider('session-b')).conversationId,
+      ).equals('conversation-b');
+    },
+  );
+
   test('selecting and clearing a conversation updates the selected ID', () {
     final container = ProviderContainer(
       overrides: [
@@ -76,11 +132,11 @@ void main() {
     );
     addTearDown(container.dispose);
     final selectedIds = <String?>[];
-    container.listen(sessionDirectChatProvider, (previous, next) {
+    container.listen(sessionDirectChatProvider('session-a'), (previous, next) {
       selectedIds.add(next.conversationId);
     });
 
-    container.read(sessionDirectChatProvider.notifier)
+    container.read(sessionDirectChatProvider('session-a').notifier)
       ..selectConversation('conversation-1')
       ..clearConversation();
 
@@ -95,7 +151,9 @@ void main() {
         messagesRepositoryProvider.overrideWithValue(repository),
       ],
     );
-    final notifier = container.read(sessionDirectChatProvider.notifier);
+    final notifier = container.read(
+      sessionDirectChatProvider('session-a').notifier,
+    );
     final opening = notifier.openConversation('peer-a');
 
     container.dispose();
@@ -116,7 +174,9 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      final notifier = container.read(sessionDirectChatProvider.notifier);
+      final notifier = container.read(
+        sessionDirectChatProvider('session-a').notifier,
+      );
 
       final openingA = notifier.openConversation('peer-a');
       (container.read(authControllerProvider.notifier)
@@ -130,10 +190,12 @@ void main() {
       await openingA;
 
       check(
-        container.read(sessionDirectChatProvider).conversationId,
+        container.read(sessionDirectChatProvider('session-a')).conversationId,
       ).equals('conversation-b');
       check(
-        container.read(sessionDirectChatProvider).openingConversation,
+        container
+            .read(sessionDirectChatProvider('session-a'))
+            .openingConversation,
       ).isFalse();
     },
   );
