@@ -13,8 +13,6 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/circle_icon_button.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
-typedef MessageKeeperCallback = Future<void> Function(String recipientSlug);
-
 class SessionErrorScreen extends ConsumerWidget {
   const SessionErrorScreen({
     this.onRetry,

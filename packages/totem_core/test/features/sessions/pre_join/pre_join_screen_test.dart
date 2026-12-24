@@ -15,6 +15,8 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
@@ -37,16 +39,95 @@ import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_b
 import 'package:totem_core/features/sessions/widgets/action_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/widgets/session_waiting_view.dart';
 import 'package:totem_core/shared/router.dart';
 
-import '../../../auth/controllers/auth_controller_mock.dart';
 import '../../../mocks/flutter_foreground_task_mock.dart';
 import '../../../setup.dart';
 import '../../permissions/fake_media_permission_adapter.dart';
 import '../livekit_mocks.dart';
 
 const _slug = 'pre-join-screen-test';
+
+class _MutableAuthController extends AuthController {
+  _MutableAuthController(this._authState);
+
+  AuthState _authState;
+  final _authChanges = StreamController<AuthState>.broadcast();
+
+  @override
+  AuthState build() {
+    ref.onDispose(() => unawaited(_authChanges.close()));
+    return _authState;
+  }
+
+  void update(AuthState authState) {
+    _authState = authState;
+    state = authState;
+    _authChanges.add(authState);
+  }
+
+  @override
+  Stream<AuthState> get authStateChanges => _authChanges.stream;
+
+  @override
+  Future<void> checkExistingAuth() async {}
+
+  @override
+  Future<void> deleteAccount() async {}
+
+  @override
+  bool get isAuthenticated => _authState.status == AuthStatus.authenticated;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  UserSchema? get user => _authState.user;
+}
+
+class _KeeperMessagesRepository extends Fake implements MessagesRepository {
+  final openedRecipients = <String>[];
+
+  static final conversation = ConversationSummarySchema(
+    id: 'keeper-conversation',
+    peer: const PeerSchema(
+      name: 'Keeper',
+      slug: 'keeper',
+      profileAvatarSeed: null,
+      profileImage: null,
+    ),
+    lastMessage: null,
+    latestActivityAt: null,
+    historyUpdatedAt: DateTime(2024),
+    isUnread: false,
+    canSend: true,
+  );
+
+  @override
+  Future<ConversationSummarySchema> openConversation(
+    String recipientSlug,
+  ) async {
+    openedRecipients.add(recipientSlug);
+    return conversation;
+  }
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async => conversation;
+
+  @override
+  Future<MessagePageSchema> getMessagePage(
+    String conversationId, {
+    int page = 1,
+    int perPage = 50,
+  }) async => const MessagePageSchema(count: 0, items: []);
+
+  @override
+  Future<void> markAsRead(String conversationId) async {}
+}
 
 class _TrackFactory extends PreJoinPreviewTrackFactory {
   final videoTracks = <MockLocalVideoTrack>[];
@@ -324,13 +405,28 @@ void main() {
     Future<JoinResponse> Function()? getSessionToken,
     Future<SessionDetailSchema> Function()? getSession,
     Future<bool> Function()? confirmRsvp,
-    Future<void> Function(String keeperSlug)? onMessageKeeper,
+    _KeeperMessagesRepository? messagesRepository,
+    void Function(_MutableAuthController)? captureAuthController,
     DateTime Function()? now,
     PreJoinPreviewTrackFactory? trackFactory,
     PreJoinFlowController Function()? flowController,
     FakeMediaPermissionAdapter? adapter,
     PlatformInfo platform = const IosApp(),
   }) async {
+    final authController = _MutableAuthController(
+      AuthState.authenticated(
+        user: UserSchema(
+          isMessagingKeeper: false,
+          profileAvatarType: ProfileAvatarTypeEnum.td,
+          circleCount: 0,
+          email: 'user@example.com',
+          dateCreated: DateTime(2024),
+          name: const Omittable('Test User'),
+          slug: Omittable(earlyParticipant ? 'participant' : 'keeper'),
+        ),
+      ),
+    );
+    captureAuthController?.call(authController);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -338,21 +434,7 @@ void main() {
           mediaPermissionAdapterProvider.overrideWithValue(
             adapter ?? FakeMediaPermissionAdapter(),
           ),
-          authControllerProvider.overrideWith(
-            () => FakeAuthController(
-              AuthState.authenticated(
-                user: UserSchema(
-                  isMessagingKeeper: false,
-                  profileAvatarType: ProfileAvatarTypeEnum.td,
-                  circleCount: 0,
-                  email: 'user@example.com',
-                  dateCreated: DateTime(2024),
-                  name: const Omittable('Test User'),
-                  slug: Omittable(earlyParticipant ? 'participant' : 'keeper'),
-                ),
-              ),
-            ),
-          ),
+          authControllerProvider.overrideWith(() => authController),
           preJoinPreviewTrackFactoryProvider.overrideWithValue(
             trackFactory ?? _TrackFactory(),
           ),
@@ -360,6 +442,8 @@ void main() {
             (ref) => Stream.value(initiallyOffline),
           ),
           getRecommendedSessionsProvider(limit: 1).overrideWith((_) => []),
+          if (messagesRepository != null)
+            messagesRepositoryProvider.overrideWithValue(messagesRepository),
           if (confirmRsvp != null)
             rsvpConfirmProvider(
               'next-session',
@@ -415,11 +499,7 @@ void main() {
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
-            home: PreJoinScreen(
-              sessionSlug: _slug,
-              onMessageKeeper: onMessageKeeper,
-              now: now ?? DateTime.now,
-            ),
+            home: PreJoinScreen(sessionSlug: _slug, now: now ?? DateTime.now),
           ),
         ),
       ),
@@ -428,41 +508,54 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('messages Keeper without joining and preserves pre-join state', (
+  testWidgets('Keeper contact opens the existing session chat pane', (
     tester,
   ) async {
-    String? messagedKeeperSlug;
     _FailingSessionController.cause = StateError('join failed');
     addTearDown(() => _FailingSessionController.cause = null);
+    final messages = _KeeperMessagesRepository();
     await pumpScreen(
       tester,
       failingJoin: true,
+      messagesRepository: messages,
       getSession: () async => _event().copyWith(canMessageKeeper: () => true),
-      onMessageKeeper: (slug) async => messagedKeeperSlug = slug,
     );
 
-    await tester.tap(find.text('Message Keeper'));
+    await tester.tap(find.bySemanticsLabel('Message Keeper'));
+    await tester.pump();
     await tester.pump();
 
-    check(messagedKeeperSlug).equals('keeper');
-    check(find.text('Message Keeper').evaluate()).length.equals(1);
+    check(messages.openedRecipients).deepEquals(['keeper']);
+    check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
+    check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
+    check(find.text('Direct messages').evaluate()).length.equals(1);
+    check(find.text('Everyone').evaluate()).isEmpty();
   });
 
-  testWidgets('hides Keeper contact when no callback is provided', (
+  testWidgets('closes the Keeper panel when the account changes', (
     tester,
   ) async {
-    _FailingSessionController.cause = StateError('join failed');
-    addTearDown(() => _FailingSessionController.cause = null);
+    late _MutableAuthController authController;
     await pumpScreen(
       tester,
-      failingJoin: true,
+      messagesRepository: _KeeperMessagesRepository(),
+      captureAuthController: (controller) => authController = controller,
       getSession: () async => _event().copyWith(canMessageKeeper: () => true),
     );
 
-    check(find.text('Message Keeper').evaluate()).isEmpty();
+    await tester.tap(find.bySemanticsLabel('Message Keeper'));
+    await tester.pump();
+    await tester.pump();
+    check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
+
+    authController.update(AuthState.unauthenticated());
+    await tester.pumpAndSettle();
+
+    check(find.byType(SessionPanelScaffold).evaluate()).isEmpty();
+    check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
   });
 
-  testWidgets('hides Keeper contact while waiting without a callback', (
+  testWidgets('shows Keeper contact while waiting when allowed by the server', (
     tester,
   ) async {
     await pumpScreen(
@@ -471,7 +564,7 @@ void main() {
       getSession: () async => _event().copyWith(canMessageKeeper: () => true),
     );
 
-    check(find.text('Message Keeper').evaluate()).isEmpty();
+    check(find.bySemanticsLabel('Message Keeper').evaluate()).length.equals(1);
   });
 
   for (final (label, cause, note) in <(String, Object?, String)>[

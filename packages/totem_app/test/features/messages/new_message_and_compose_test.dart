@@ -99,6 +99,46 @@ void main() {
     },
   );
 
+  test('concurrent retries share the pending bulk request', () async {
+    final repository = _ComposeRepository()..failNextSend = true;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = composeToParticipantsProvider('session');
+    final subscription = container.listen(provider, (_, _) {});
+    addTearDown(subscription.close);
+    final notifier = container.read(provider.notifier);
+    notifier.seedRecipients(['one']);
+    check(await notifier.send('retry me')).isFalse();
+
+    final pending = Completer<BulkMessageResponseSchema>();
+    repository.pendingResponse = pending;
+    final firstRetry = notifier.retryLastSend();
+    final secondRetry = notifier.retryLastSend();
+    check(identical(firstRetry, secondRetry)).isTrue();
+    check(repository.sent).length.equals(2);
+
+    pending.complete(
+      BulkMessageResponseSchema(
+        items: [
+          MessageSchema(
+            id: 'message-one',
+            conversationId: 'conversation-one',
+            senderId: 'sender',
+            text: 'retry me',
+            sentAt: DateTime(2025),
+            clientMessageId: repository.sent.first.$2['one']!,
+          ),
+        ],
+      ),
+    );
+    check(await firstRetry).isTrue();
+  });
+
   test(
     'resending unchanged bulk content after dismissing failure reuses IDs',
     () async {

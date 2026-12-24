@@ -18,7 +18,6 @@ import 'package:totem_core/features/keeper/screens/keeper_profile_screen.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
-import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/logger.dart';
@@ -898,21 +897,7 @@ class AppTotemRouter extends TotemRouter {
           name: RouteNames.session(':slug'),
           builder: (context, state) {
             final slug = state.pathParameters['slug'] ?? '';
-            return SentryDisplayWidget(
-              child: PreJoinScreen(
-                sessionSlug: slug,
-                onMessageKeeper: (recipientSlug) async {
-                  final summary = await ref
-                      .read(messagesRepositoryProvider)
-                      .openConversation(recipientSlug);
-                  if (!context.mounted) return;
-                  context.push(
-                    RouteNames.messageThread(summary.id),
-                    extra: ThreadRouteExtra(slug),
-                  );
-                },
-              ),
-            );
+            return SentryDisplayWidget(child: PreJoinScreen(sessionSlug: slug));
           },
         ),
       ],

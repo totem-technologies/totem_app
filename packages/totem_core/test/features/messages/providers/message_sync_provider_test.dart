@@ -94,6 +94,7 @@ class _MessagesRepository implements MessagesRepository {
   bool holdThreadRefresh = false;
   int failInboxRequests = 0;
   int conversationReads = 0;
+  bool inboxConversationUnread = false;
 
   @override
   Future<ConversationSummarySchema> getConversation(
@@ -124,7 +125,28 @@ class _MessagesRepository implements MessagesRepository {
     if (holdFirst && inboxRequests == 1) return firstResponse.future;
     if (inboxRequests == 2) secondRequest.complete();
     return Future.syncValue(
-      const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 0),
+      ConversationPageSchema(
+        count: inboxConversationUnread ? 1 : 0,
+        items: inboxConversationUnread
+            ? [
+                ConversationSummarySchema(
+                  id: 'conversation',
+                  peer: const PeerSchema(
+                    name: 'Peer',
+                    slug: 'peer',
+                    profileAvatarSeed: null,
+                    profileImage: null,
+                  ),
+                  lastMessage: null,
+                  latestActivityAt: null,
+                  historyUpdatedAt: DateTime(2024),
+                  isUnread: true,
+                  canSend: true,
+                ),
+              ]
+            : const [],
+        totalUnreadCount: inboxConversationUnread ? 1 : 0,
+      ),
     );
   }
 
@@ -247,10 +269,10 @@ void main() {
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-      check(repository.inboxRequests).equals(3);
+      check(repository.inboxRequests).equals(2);
       await tester.pump(const Duration(seconds: 60));
       await tester.pump();
-      check(repository.inboxRequests).equals(4);
+      check(repository.inboxRequests).equals(3);
     },
   );
 
@@ -436,7 +458,7 @@ void main() {
   test(
     'refreshes the visible conversation and acknowledges it as read',
     () async {
-      final repository = _MessagesRepository();
+      final repository = _MessagesRepository()..inboxConversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(
@@ -454,6 +476,30 @@ void main() {
 
       check(repository.threadRequests).isGreaterThan(1);
       check(repository.readAcknowledgements).isGreaterThan(0);
+    },
+  );
+
+  test(
+    'does not acknowledge a visible thread without inbox unread state',
+    () async {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      addTearDown(subscription.close);
+      final notifier = container.read(messageSyncProvider.notifier);
+
+      await (notifier..setVisibleConversation('conversation')).refresh();
+
+      check(repository.threadRequests).isGreaterThan(0);
+      check(repository.readAcknowledgements).equals(0);
     },
   );
 
@@ -518,7 +564,9 @@ void main() {
   test(
     'waits for the outstanding visible-thread refresh before completing',
     () async {
-      final repository = _MessagesRepository()..holdThreadRefresh = true;
+      final repository = _MessagesRepository()
+        ..holdThreadRefresh = true
+        ..inboxConversationUnread = true;
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(

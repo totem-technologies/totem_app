@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,28 +42,8 @@ class PrivateThreadContent extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     MessageSchema message,
+    String action,
   ) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Edit message'),
-              onTap: () => Navigator.pop(context, 'edit'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: const Text('Delete message'),
-              onTap: () => Navigator.pop(context, 'delete'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!context.mounted || action == null) return;
-
     final notifier = ref.read(threadProvider(conversationId).notifier);
     try {
       if (action == 'delete') {
@@ -253,6 +234,7 @@ class PrivateThreadContent extends ConsumerWidget {
     final pending = notifier.pendingMessages;
     final sendEnabled =
         canSend &&
+        (notifier.canSend ?? true) &&
         messages.hasValue &&
         !messages.hasError &&
         !notifier.isRevoked;
@@ -361,21 +343,139 @@ class PrivateThreadContent extends ConsumerWidget {
                   final isOwn =
                       currentUserSlug != null &&
                       message.senderId == currentUserSlug;
+                  final canShowActions =
+                      isOwn && message.deletedAt.value == null;
                   final bubble = MessageBubble(
                     text: message.deletedAt.value == null
                         ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
                         : 'Message deleted',
                     timestamp: DateFormat.jm().format(message.sentAt.toLocal()),
                     isOwn: isOwn,
-                    onLongPress: isOwn && message.deletedAt.value == null
-                        ? () => _showMessageActions(context, ref, message)
-                        : null,
                   );
+                  if (!canShowActions) {
+                    return Padding(
+                      padding: EdgeInsetsDirectional.only(bottom: itemSpacing),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [bubble],
+                      ),
+                    );
+                  }
                   return Padding(
                     padding: EdgeInsetsDirectional.only(bottom: itemSpacing),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [bubble],
+                      children: [
+                        MenuAnchor(
+                          clipBehavior: Clip.hardEdge,
+                          menuChildren: [
+                            MenuItemButton(
+                              style: MenuItemButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                foregroundColor: Colors.white,
+                                disabledForegroundColor: Colors.white54,
+                                padding: const EdgeInsetsDirectional.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                textStyle: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              leadingIcon: const Icon(Icons.edit_outlined),
+                              onPressed: () => _showMessageActions(
+                                context,
+                                ref,
+                                message,
+                                'edit',
+                              ),
+                              child: const Text('Edit message'),
+                            ),
+                            MenuItemButton(
+                              style: MenuItemButton.styleFrom(
+                                backgroundColor: Colors.transparent,
+                                foregroundColor: Colors.white,
+                                disabledForegroundColor: Colors.white54,
+                                padding: const EdgeInsetsDirectional.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                textStyle: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              leadingIcon: const Icon(Icons.delete_outline),
+                              onPressed: () => _showMessageActions(
+                                context,
+                                ref,
+                                message,
+                                'delete',
+                              ),
+                              child: const Text('Delete message'),
+                            ),
+                          ],
+                          style: MenuStyle(
+                            backgroundColor: WidgetStatePropertyAll(
+                              Colors.black.withValues(alpha: 0.8),
+                            ),
+                            shape: const WidgetStatePropertyAll(
+                              RoundedRectangleBorder(
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(16),
+                                ),
+                              ),
+                            ),
+                            elevation: const WidgetStatePropertyAll(0),
+                            padding: const WidgetStatePropertyAll(
+                              EdgeInsetsDirectional.zero,
+                            ),
+                            minimumSize: const WidgetStatePropertyAll(
+                              Size(170, 0),
+                            ),
+                          ),
+                          builder: (context, controller, _) => Focus(
+                            onKeyEvent: (_, event) {
+                              if (event is KeyDownEvent &&
+                                  (event.logicalKey ==
+                                          LogicalKeyboardKey.contextMenu ||
+                                      event.logicalKey ==
+                                          LogicalKeyboardKey.enter ||
+                                      event.logicalKey ==
+                                          LogicalKeyboardKey.space ||
+                                      (event.logicalKey ==
+                                              LogicalKeyboardKey.f10 &&
+                                          HardwareKeyboard
+                                              .instance
+                                              .isShiftPressed))) {
+                                controller.open();
+                                return KeyEventResult.handled;
+                              }
+                              return KeyEventResult.ignored;
+                            },
+                            child: MouseRegion(
+                              onEnter: (_) => controller.open(),
+                              child: GestureDetector(
+                                onSecondaryTapDown: (details) => controller
+                                    .open(position: details.globalPosition),
+                                child: MessageBubble(
+                                  text: message.deletedAt.value == null
+                                      ? '${message.text ?? 'This message is unavailable.'}${message.editedAt.value != null ? ' (edited)' : ''}'
+                                      : 'Message deleted',
+                                  timestamp: DateFormat.jm().format(
+                                    message.sentAt.toLocal(),
+                                  ),
+                                  isOwn: isOwn,
+                                  onLongPress: controller.open,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 },
@@ -402,7 +502,7 @@ class PrivateThreadContent extends ConsumerWidget {
                         ),
                       );
                     }
-                    return true;
+                    return false;
                   }
                 }
               : null,

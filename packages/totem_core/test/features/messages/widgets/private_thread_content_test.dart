@@ -8,6 +8,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 
@@ -41,7 +42,7 @@ class _AuthController extends AuthController {
 }
 
 void main() {
-  testWidgets('failed send clears the composer and retries only that message', (
+  testWidgets('failed send keeps the draft and retries only that message', (
     tester,
   ) async {
     final sendGate = Completer<void>();
@@ -99,8 +100,8 @@ void main() {
     await tester.pump();
     check(
       tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
-    ).equals('');
-    check(tester.widgetList(find.text('hello')).length).equals(1);
+    ).equals('hello');
+    check(tester.widgetList(find.text('hello')).length).equals(2);
     check(tester.widgetList(find.text('Sending…')).length).equals(0);
     check(tester.widgetList(find.text('Retry')).length).equals(1);
     check(
@@ -118,7 +119,7 @@ void main() {
     check(
       repository.sent.map((message) => message.text).toList(),
     ).deepEquals(['hello', 'hello']);
-    check(tester.widgetList(find.text('hello')).length).equals(1);
+    check(tester.widgetList(find.text('hello')).length).equals(2);
     check(tester.widgetList(find.text('Retry')).length).equals(0);
   });
 
@@ -235,14 +236,13 @@ void main() {
     await tester.tap(find.text('Send'));
     await tester.pump();
     check(find.byType(AlertDialog).evaluate().length).equals(1);
-    check(find.text('invalid').evaluate().length).equals(1);
 
     await tester.enterText(correctionField, 'still invalid');
     await tester.pump();
     await tester.tap(find.text('Send'));
     await tester.pump();
     await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(1);
+    check(find.text('invalid').evaluate().length).equals(2);
     check(tester.widgetList(find.text('Edit')).length).equals(1);
 
     await tester.tap(find.text('Edit'));
@@ -262,7 +262,7 @@ void main() {
     check(
       repository.sent.map((message) => message.text).toList(),
     ).deepEquals(['invalid', 'still invalid', correctedText]);
-    check(find.text('invalid').evaluate().length).equals(0);
+    check(find.text('invalid').evaluate().length).equals(1);
     check(tester.widgetList(find.text('Edit')).length).equals(0);
   });
 
@@ -296,13 +296,93 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('message-input-send')));
     await tester.pumpAndSettle();
-    check(find.text('invalid').evaluate().length).equals(1);
+    check(find.text('invalid').evaluate().length).equals(2);
     check(tester.widgetList(find.text('Retry')).length).equals(0);
 
     await tester.tap(find.text('Discard'));
     await tester.pump();
-    check(find.text('invalid').evaluate().length).equals(0);
+    check(find.text('invalid').evaluate().length).equals(1);
+    check(
+      tester.widget<TextFormField>(find.byType(TextFormField)).controller!.text,
+    ).equals('invalid');
     check(tester.widgetList(find.text('Discard')).length).equals(0);
+  });
+
+  testWidgets('mutation revalidation updates composer send permission', (
+    tester,
+  ) async {
+    var canSend = true;
+    final repository = FakeMessagesRepository()
+      ..onConversation = (conversationId) async {
+        return ConversationSummarySchema(
+          id: conversationId,
+          peer: const PeerSchema(
+            name: 'Peer',
+            slug: 'peer',
+            profileAvatarSeed: null,
+            profileImage: null,
+          ),
+          lastMessage: null,
+          latestActivityAt: null,
+          historyUpdatedAt: DateTime(2024),
+          isUnread: false,
+          canSend: canSend,
+        );
+      }
+      ..onRead = (conversationId, _) async {
+        return MessagePageSchema(
+          count: 1,
+          items: [
+            MessageSchema(
+              id: 'own-message',
+              clientMessageId: 'own-message',
+              conversationId: conversationId,
+              senderId: 'me',
+              text: 'Earlier message',
+              sentAt: DateTime(2024),
+            ),
+          ],
+        );
+      }
+      ..onEdit = (_, _, _) async {
+        canSend = false;
+        throw AppDataException('Message unavailable', code: 'HTTP_ERROR_404');
+      };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_AuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(threadProvider('conversation').future);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: PrivateThreadContent(
+              conversationId: 'conversation',
+              canSend: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+    await tester.pump();
+    await tester.pump();
+
+    await check(
+      container
+          .read(threadProvider('conversation').notifier)
+          .edit('own-message', 'Updated history'),
+    ).throws<AppDataException>();
+    await tester.pump();
+
+    check(
+      tester.widget<TextFormField>(find.byType(TextFormField)).enabled,
+    ).equals(false);
   });
 
   testWidgets('read-only history keeps own edit and delete actions available', (

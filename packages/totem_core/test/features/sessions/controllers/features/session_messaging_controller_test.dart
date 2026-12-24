@@ -32,6 +32,7 @@ void main() {
         SessionCommunicationTopics.everyoneMessage: 'totem-everyone-message',
         SessionCommunicationTopics.participantRemoved:
             'lk-participant-removed-topic',
+        SessionCommunicationTopics.messagingChanged: 'totem.messaging.changed',
       };
 
       check(SessionCommunicationTopics.values).length.equals(topicNames.length);

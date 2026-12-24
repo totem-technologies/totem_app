@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/media/livekit_session_transport.dart';
+import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import '../livekit_mocks.dart';
 
@@ -115,7 +116,7 @@ void main() {
             participant: remote,
             participantIdentity: 'keeper',
             data: '{"type":"messaging_changed"}'.codeUnits,
-            topic: 'totem.messaging.changed',
+            topic: SessionCommunicationTopics.messagingChanged.topic,
           ),
         );
         await Future<void>.value();
@@ -126,7 +127,7 @@ void main() {
             participant: null,
             participantIdentity: 'keeper',
             data: '{"type":"messaging_changed"}'.codeUnits,
-            topic: 'totem.messaging.changed',
+            topic: SessionCommunicationTopics.messagingChanged.topic,
           ),
         );
         await Future<void>.value();
@@ -136,7 +137,7 @@ void main() {
           sdk.DataReceivedEvent(
             participant: null,
             data: '{}'.codeUnits,
-            topic: 'totem.messaging.changed',
+            topic: SessionCommunicationTopics.messagingChanged.topic,
           ),
         );
         await Future<void>.value();
@@ -146,7 +147,7 @@ void main() {
           sdk.DataReceivedEvent(
             participant: null,
             data: '{"type":42}'.codeUnits,
-            topic: 'totem.messaging.changed',
+            topic: SessionCommunicationTopics.messagingChanged.topic,
           ),
         );
         await Future<void>.value();
@@ -156,7 +157,7 @@ void main() {
           sdk.DataReceivedEvent(
             participant: null,
             data: '{"type":"messaging_changed"}'.codeUnits,
-            topic: 'totem.messaging.changed',
+            topic: SessionCommunicationTopics.messagingChanged.topic,
           ),
         );
         await Future<void>.value();

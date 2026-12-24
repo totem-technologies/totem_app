@@ -99,6 +99,7 @@ enum SessionDisconnectedReason {
 @riverpod
 class SessionController extends _$SessionController {
   SessionRoomState get admissionState => state;
+
   MessageSync? _messageSync;
   SessionRuntime? _runtime;
   SessionRuntime get runtime =>

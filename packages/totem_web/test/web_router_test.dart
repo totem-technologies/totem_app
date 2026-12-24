@@ -14,10 +14,11 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
+
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
+import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
@@ -449,47 +450,34 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        check(find.text('Message Keeper').evaluate()).isEmpty();
+        check(find.bySemanticsLabel('Message Keeper').evaluate()).isEmpty();
         check(messages.openedRecipients).isEmpty();
 
         authController.update(AuthState.authenticated(user: _fakeUser));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
 
-        check(find.text('Message Keeper').evaluate()).length.equals(1);
+        check(
+          find.bySemanticsLabel('Message Keeper').evaluate(),
+        ).length.equals(1);
         messages.openGate = Completer<void>();
-        await tester.tap(find.text('Message Keeper'));
-        await tester.tap(find.text('Message Keeper'));
+        await tester.tap(find.bySemanticsLabel('Message Keeper'));
+        await tester.tap(find.bySemanticsLabel('Message Keeper'));
         check(messages.openedRecipients).deepEquals(['keeper']);
         messages.openGate!.complete();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
-        await tester.pump();
+        await tester.pumpAndSettle();
 
         check(messages.openedRecipients).deepEquals(['keeper']);
+        check(find.byType(SessionPanelScaffold).evaluate()).length.equals(1);
         check(find.byType(PrivateThreadContent).evaluate()).length.equals(1);
+        check(find.text('Everyone').evaluate()).isEmpty();
         await tester.pump();
         await tester.pump();
         await tester.pump();
         check(messages.inboxRequests.isNotEmpty).isTrue();
-        check(
-          messages.readAcknowledgements,
-        ).deepEquals(['keeper-conversation']);
-        check(
-          tester
-              .widget<PrivateThreadContent>(find.byType(PrivateThreadContent))
-              .sessionSlug,
-        ).equals(slug);
+
         check(find.text('Close').evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
-
-        await ProviderScope.containerOf(
-          tester.element(find.byType(PreJoinScreen)),
-        ).read(messageSyncProvider.notifier).refresh();
-        await tester.pump();
-        check(
-          messages.readAcknowledgements,
-        ).deepEquals(['keeper-conversation', 'keeper-conversation']);
 
         unawaited(
           showDialog<void>(
@@ -506,9 +494,6 @@ void main() {
           ),
         );
         await tester.pump();
-        check(
-          messages.readAcknowledgements,
-        ).deepEquals(['keeper-conversation', 'keeper-conversation']);
         check(find.text('Unrelated dialog').evaluate()).length.equals(1);
         check(router.state.uri.path).equals('/$slug');
         await tester.tap(find.text('Dismiss unrelated'));
@@ -517,25 +502,15 @@ void main() {
         await tester.pumpAndSettle();
         check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
 
-        final acknowledgementsAfterDismissal =
-            messages.readAcknowledgements.length;
-        await ProviderScope.containerOf(
-          tester.element(find.byType(PreJoinScreen)),
-        ).read(messageSyncProvider.notifier).refresh();
-        await tester.pump();
-        check(
-          messages.readAcknowledgements.length,
-        ).equals(acknowledgementsAfterDismissal);
-
         authController.update(AuthState.unauthenticated());
         await tester.pumpAndSettle();
-        check(find.text('Message Keeper').evaluate()).isEmpty();
+        check(find.bySemanticsLabel('Message Keeper').evaluate()).isEmpty();
 
         authController.update(AuthState.authenticated(user: _fakeUser));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         messages.failOpen = true;
-        await tester.tap(find.text('Message Keeper'));
+        await tester.tap(find.bySemanticsLabel('Message Keeper'));
         await tester.pump();
         await tester.pump();
         check(

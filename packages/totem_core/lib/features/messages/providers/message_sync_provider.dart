@@ -52,6 +52,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
       WidgetsBinding.instance.addObserver(this);
       ref.onDispose(() {
+        _sessionActive = false;
         _observing = false;
         WidgetsBinding.instance.removeObserver(this);
         _cancelTimer();
@@ -80,7 +81,11 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     if (!ref.mounted || _sessionActive == active) return;
     _sessionActive = active;
     _cancelTimer();
-    refresh();
+    if (active) {
+      refresh();
+    } else if (_foreground == true && _accountSlug != null) {
+      _scheduleIfAllowed();
+    }
   }
 
   Future<void> refresh({bool resetRetryBudget = true}) {
@@ -142,9 +147,17 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
           continue;
         }
         await ref.read(threadProvider(conversationId).notifier).refresh();
-        if (_isCurrent(account) &&
-            _visibleConversationId == conversationId &&
-            _foreground == true) {
+        if (!_isCurrent(account) || _visibleConversationId != conversationId) {
+          continue;
+        }
+        final conversation = ref
+            .read(inboxUnreadProvider(account))
+            .items
+            .where((item) => item.id == conversationId)
+            .firstOrNull;
+        if (conversation?.isUnread == true &&
+            _foreground == true &&
+            _isCurrent(account)) {
           final acknowledged = await ref
               .read(threadProvider(conversationId).notifier)
               .acknowledgeRead();

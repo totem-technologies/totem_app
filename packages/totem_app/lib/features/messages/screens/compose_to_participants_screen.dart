@@ -30,7 +30,6 @@ class _ComposeToParticipantsScreenState
   var _loadingAll = false;
   var _selectAllLimitExceeded = false;
   var _selectAllLoadFailed = false;
-  var _retryingSend = false;
 
   String get _sessionSlug => widget.session.slug;
 
@@ -93,7 +92,7 @@ class _ComposeToParticipantsScreenState
   Future<void> _sendMessages(BuildContext context) async {
     final provider = composeToParticipantsProvider(_sessionSlug);
     final state = ref.read(provider);
-    if (state.isSending || _retryingSend) return;
+    if (state.isSending) return;
     final selectedCount = state.selected.length;
     final message = _messageController.text.trim();
     if (selectedCount == 0 ||
@@ -112,29 +111,25 @@ class _ComposeToParticipantsScreenState
       errorMessage: success
           ? null
           : _bulkSendErrorMessage(notifier.lastSendError),
+      canRetry: !_isPermanentBulkSendFailure(notifier.lastSendError),
     );
   }
 
   Future<void> _retrySend(BuildContext context, int selectedCount) async {
-    if (_retryingSend) return;
-    _retryingSend = true;
-    try {
-      final notifier = ref.read(
-        composeToParticipantsProvider(_sessionSlug).notifier,
-      );
-      final success = await notifier.retryLastSend();
-      if (!context.mounted) return;
-      await _showSendResult(
-        context,
-        success: success,
-        sentCount: selectedCount,
-        errorMessage: success
-            ? null
-            : _bulkSendErrorMessage(notifier.lastSendError),
-      );
-    } finally {
-      _retryingSend = false;
-    }
+    final notifier = ref.read(
+      composeToParticipantsProvider(_sessionSlug).notifier,
+    );
+    final success = await notifier.retryLastSend();
+    if (!context.mounted) return;
+    await _showSendResult(
+      context,
+      success: success,
+      sentCount: selectedCount,
+      errorMessage: success
+          ? null
+          : _bulkSendErrorMessage(notifier.lastSendError),
+      canRetry: !_isPermanentBulkSendFailure(notifier.lastSendError),
+    );
   }
 
   Future<void> _showSendResult(
@@ -142,6 +137,7 @@ class _ComposeToParticipantsScreenState
     required bool success,
     required int sentCount,
     String? errorMessage,
+    bool canRetry = true,
   }) => showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.5),
@@ -151,6 +147,7 @@ class _ComposeToParticipantsScreenState
       sentCount: success ? sentCount : 0,
       sessionName: widget.session.space.title,
       errorMessage: errorMessage,
+      canRetry: canRetry,
       onGoToMessages: () {
         Navigator.of(context).pop();
         context.go(RouteNames.messages);
@@ -518,6 +515,7 @@ class _SendResultDialog extends StatelessWidget {
     required this.sentCount,
     required this.sessionName,
     required this.errorMessage,
+    required this.canRetry,
     required this.onGoToMessages,
     required this.onRetry,
     required this.onDismiss,
@@ -527,6 +525,7 @@ class _SendResultDialog extends StatelessWidget {
   final int sentCount;
   final String sessionName;
   final String? errorMessage;
+  final bool canRetry;
   final VoidCallback onGoToMessages;
   final VoidCallback onRetry;
   final VoidCallback onDismiss;
@@ -589,7 +588,11 @@ class _SendResultDialog extends StatelessWidget {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: success ? onGoToMessages : onRetry,
+                onPressed: success
+                    ? onGoToMessages
+                    : canRetry
+                    ? onRetry
+                    : onDismiss,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.mauve,
                   foregroundColor: AppTheme.white,
@@ -603,10 +606,16 @@ class _SendResultDialog extends StatelessWidget {
                     height: 1.2,
                   ),
                 ),
-                child: Text(success ? 'Go to Messages' : 'Try Again'),
+                child: Text(
+                  success
+                      ? 'Go to Messages'
+                      : canRetry
+                      ? 'Try Again'
+                      : 'Dismiss',
+                ),
               ),
             ),
-            if (!success)
+            if (!success && canRetry)
               TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
           ],
         ),
@@ -639,6 +648,17 @@ class _ResultIcon extends StatelessWidget {
       ),
     );
   }
+}
+
+bool _isPermanentBulkSendFailure(Object? error) {
+  final statusCode = switch (error) {
+    ApiError<dynamic, dynamic>(statusCode: final status) => status,
+    AppDataException(code: final code?) => int.tryParse(
+      code.startsWith('HTTP_ERROR_') ? code.substring(11) : '',
+    ),
+    _ => null,
+  };
+  return statusCode == 400 || statusCode == 422;
 }
 
 String _bulkSendErrorMessage(Object? error) {

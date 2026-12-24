@@ -4,7 +4,8 @@ import 'package:totem_core/features/sessions/transport/session_transport.dart';
 enum SessionCommunicationTopics {
   emoji('lk-emoji-topic'),
   everyoneMessage('totem-everyone-message'),
-  participantRemoved('lk-participant-removed-topic');
+  participantRemoved('lk-participant-removed-topic'),
+  messagingChanged('totem.messaging.changed');
 
   const SessionCommunicationTopics(this.topic);
   final String topic;

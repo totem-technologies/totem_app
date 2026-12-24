@@ -55,6 +55,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
   var _didSeed = false;
 
   Future<bool>? _sending;
+  BulkSendMessageSchema? _sendingRequest;
   BulkSendMessageSchema? _retryRequest;
   Object? lastSendError;
 
@@ -72,6 +73,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
 
     _didSeed = false;
     _sending = null;
+    _sendingRequest = null;
     _retryRequest = null;
     ref.listen(sessionParticipantsProvider(sessionSlug), (previous, next) {
       if (!_didSeed && next.hasLoaded) {
@@ -175,7 +177,13 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
         recipients.length > maxRecipients) {
       return Future.syncValue(false);
     }
-    if (_sending case final pending?) return pending;
+    if (_sending case final pending?) {
+      final sendingRequest = _sendingRequest!;
+      return sendingRequest.text == message &&
+              _recipientsMatch(sendingRequest, recipients)
+          ? pending
+          : Future.syncValue(false);
+    }
     final retryRequest = _retryRequest;
     final request =
         retryRequest != null &&
@@ -225,6 +233,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
     final completer = Completer<bool>();
     final future = completer.future;
     _sending = future;
+    _sendingRequest = request;
     _send(request, _accountSlug, () => identical(_sending, future)).then(
       completer.complete,
       onError: (Object error, StackTrace stackTrace) {
@@ -286,7 +295,7 @@ class ComposeToParticipantsNotifier extends _$ComposeToParticipantsNotifier {
     } finally {
       if (ref.mounted && _accountSlug == accountSlug && isCurrentSend()) {
         _sending = null;
-
+        _sendingRequest = null;
         state = state.copyWith(isSending: false);
       }
     }

@@ -58,8 +58,10 @@ class ThreadNotifier extends _$ThreadNotifier {
   Future<void>? _refreshFuture;
   late Future<(MessagePageSchema, ConversationSummarySchema)> _buildFuture;
   DateTime? _historyUpdatedAt;
+  bool? _canSend;
 
   bool get isRevoked => _revoked;
+  bool? get canSend => _canSend;
 
   @override
   Future<List<MessageSchema>> build(String conversationId) {
@@ -91,6 +93,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       final (page, conversation) = await initialLoad;
       if (!_isCurrent(initialLoad)) return page.items;
       _historyUpdatedAt = conversation.historyUpdatedAt;
+      _canSend = conversation.canSend;
       _loadedCount = page.items.length;
       _hasMore = page.items.length < page.count;
       return page.items;
@@ -147,12 +150,13 @@ class ThreadNotifier extends _$ThreadNotifier {
       var reachedBoundary = crossedBoundary(pages.expand((page) => page.items));
       while (!reachedBoundary && pages.isNotEmpty) {
         final lastPage = pages.last;
-        final loadedCount = pages.expand((page) => page.items).length;
-        if (lastPage.items.isEmpty || loadedCount >= lastPage.count) break;
-        final loadedIds = pages
-            .expand((page) => page.items)
-            .map((item) => item.id)
-            .toSet();
+        final loadedIds = <String>{
+          for (final page in pages)
+            for (final message in page.items) message.id,
+        };
+        if (lastPage.items.isEmpty || loadedIds.length >= lastPage.count) {
+          break;
+        }
         final result = await repository.getMessagePage(
           conversationId,
           page: pages.length + 1,
@@ -168,12 +172,14 @@ class ThreadNotifier extends _$ThreadNotifier {
       final latestConversation = await repository.getConversation(
         conversationId,
       );
+      if (!_isCurrent(build) || _revoked) return;
       if (latestConversation.historyUpdatedAt !=
-              conversation.historyUpdatedAt ||
-          !_isCurrent(build) ||
-          _revoked) {
+          conversation.historyUpdatedAt) {
+        _historyUpdatedAt = null;
+        await _refresh();
         return;
       }
+      _updateCanSend(latestConversation.canSend);
       _page = pages.length;
       final result = pages.first;
       final refreshed = pages.expand((page) => page.items).toList();
@@ -363,30 +369,33 @@ class ThreadNotifier extends _$ThreadNotifier {
     Set<String> preferCurrentKeys = const {},
   }) {
     final merged = <MessageSchema>[];
-    final ids = <String>{};
-    final clientIds = <String>{};
+    final indicesById = <String, int>{};
+    final indicesByClientId = <String, int>{};
 
-    bool matches(MessageSchema first, MessageSchema second) =>
-        first.id == second.id ||
-        (_isOwn(first) &&
-            _isOwn(second) &&
-            first.clientMessageId == second.clientMessageId);
+    int? indexOf(MessageSchema message) =>
+        indicesById[message.id] ??
+        (_isOwn(message) ? indicesByClientId[message.clientMessageId] : null);
 
     void add(MessageSchema candidate) {
-      if (_isOwn(candidate) && !clientIds.add(candidate.clientMessageId)) {
-        return;
+      final index = indexOf(candidate);
+      if (index != null) return;
+      final indexToAdd = merged.length;
+      merged.add(candidate);
+      indicesById[candidate.id] = indexToAdd;
+      if (_isOwn(candidate)) {
+        indicesByClientId[candidate.clientMessageId] = indexToAdd;
       }
-      if (ids.add(candidate.id)) merged.add(candidate);
     }
 
+    final currentById = {for (final item in current) item.id: item};
+    final currentByClientId = {
+      for (final item in current)
+        if (_isOwn(item)) item.clientMessageId: item,
+    };
     for (final message in refreshed) {
-      MessageSchema? preserved;
-      for (final item in current) {
-        if (matches(item, message)) {
-          preserved = item;
-          break;
-        }
-      }
+      final preserved =
+          currentById[message.id] ??
+          (_isOwn(message) ? currentByClientId[message.clientMessageId] : null);
       final preferCurrent =
           preserved != null &&
           (preferCurrentKeys.contains(preserved.id) ||
@@ -396,7 +405,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     for (final message in current) {
       if (preferCurrentKeys.contains(message.id) ||
           preferCurrentKeys.contains(message.clientMessageId)) {
-        if (!merged.any((existing) => matches(existing, message))) add(message);
+        if (indexOf(message) == null) add(message);
       }
     }
     return merged;
@@ -462,20 +471,20 @@ class ThreadNotifier extends _$ThreadNotifier {
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
     if (!ref.mounted || !_isCurrent(build)) return;
-    if (error is AppAuthException) {
-      _revoke();
-      return;
-    }
-    if (!_isNotFound(error)) return;
+    if (!_isMutationPermissionError(error)) return;
 
     try {
+      final conversation = await ref
+          .read(messagesRepositoryProvider)
+          .getConversation(conversationId);
+      if (!ref.mounted || !_isCurrent(build) || _revoked) return;
+      _updateCanSend(conversation.canSend);
+      _historyUpdatedAt = null;
       final activeRefresh = _refreshFuture;
       if (activeRefresh != null) await activeRefresh;
-      if (!ref.mounted || !_isCurrent(build) || _revoked) return;
-      _historyUpdatedAt = null;
-      await refresh();
-    } catch (_) {
-      // Keep the mutation error; refresh handles conversation-level revocation.
+      if (_isCurrent(build) && !_revoked) await refresh();
+    } catch (error) {
+      if (_isCurrent(build) && _isRevocation(error)) _revoke();
     }
     final account = ref.read(authControllerProvider).user?.slug.value;
     if (account == null || !ref.mounted) return;
@@ -488,9 +497,20 @@ class ThreadNotifier extends _$ThreadNotifier {
     }
   }
 
-  bool _isNotFound(Object error) =>
-      error is AppDataException && error.code == 'HTTP_ERROR_404' ||
-      error is ApiError<dynamic, dynamic> && error.statusCode == 404;
+  void _updateCanSend(bool value) {
+    if (_canSend == value) return;
+    _canSend = value;
+    if (ref.mounted && state.hasValue) {
+      state = AsyncData([...state.requireValue]);
+    }
+  }
+
+  bool _isMutationPermissionError(Object error) =>
+      error is AppAuthException ||
+      error is AppDataException &&
+          (error.code == 'HTTP_ERROR_403' || error.code == 'HTTP_ERROR_404') ||
+      error is ApiError<dynamic, dynamic> &&
+          (error.statusCode == 403 || error.statusCode == 404);
 
   Future<void> _serializeMessageMutation(
     String messageId,
@@ -508,7 +528,10 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   bool _isRevocation(Object error) =>
       error is AppAuthException ||
-      error is AppDataException && error.code == 'HTTP_ERROR_404' ||
+      error is AppDataException &&
+          (error.code == 'HTTP_ERROR_401' ||
+              error.code == 'HTTP_ERROR_403' ||
+              error.code == 'HTTP_ERROR_404') ||
       error is ApiError<dynamic, dynamic> &&
           (error.statusCode == 401 ||
               error.statusCode == 403 ||

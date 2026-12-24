@@ -31,6 +31,8 @@ class _MessagesRepository implements MessagesRepository {
   int conversationReads = 0;
   int totalCount = 1000;
   DateTime historyUpdatedAt = DateTime(2024);
+  bool canSend = true;
+  Exception? conversationError;
   final requestedPages = <int>[];
   Future<void> Function(int page, int read)? beforeRead;
   Future<MessagePageSchema> Function(int page, int read)? readPage;
@@ -56,6 +58,7 @@ class _MessagesRepository implements MessagesRepository {
     String conversationId,
   ) async {
     await beforeConversationRead?.call(++conversationReads);
+    if (conversationError case final error?) throw error;
     return ConversationSummarySchema(
       id: conversationId,
       peer: const PeerSchema(
@@ -68,7 +71,7 @@ class _MessagesRepository implements MessagesRepository {
       latestActivityAt: null,
       historyUpdatedAt: historyUpdatedAt,
       isUnread: false,
-      canSend: true,
+      canSend: canSend,
     );
   }
 
@@ -563,11 +566,6 @@ void main() {
       await notifier.refresh();
       check(
         container.read(provider).requireValue.single.text,
-      ).equals('original');
-
-      await notifier.refresh();
-      check(
-        container.read(provider).requireValue.single.text,
       ).equals('refreshed');
     },
   );
@@ -844,6 +842,7 @@ void main() {
           throw AppDataException('message not found', code: 'HTTP_ERROR_404');
       await container.read(provider.future);
       repository
+        ..canSend = false
         ..historyUpdatedAt = DateTime(2025)
         ..messages = [_message('current history')];
 
@@ -852,6 +851,7 @@ void main() {
       ).throws<AppDataException>();
 
       check(container.read(provider.notifier).isRevoked).isFalse();
+      check(container.read(provider.notifier).canSend).equals(false);
       check(
         container.read(provider).requireValue.single.text,
       ).equals('current history');

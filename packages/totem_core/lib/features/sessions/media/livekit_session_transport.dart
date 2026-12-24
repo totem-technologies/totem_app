@@ -7,6 +7,7 @@ import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
+import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 class LiveKitSessionTransportFactory implements SessionTransportFactory {
@@ -98,7 +99,7 @@ class LiveKitSessionTransport implements SessionTransport {
         if (_disposed) return;
         // LiveKit marks Server API data with no participant or identity.
         // Hidden participants share this marker, so room policy must exclude them.
-        if (event.topic == 'totem.messaging.changed' &&
+        if (event.topic == SessionCommunicationTopics.messagingChanged.topic &&
             event.participant == null &&
             event.participantIdentity.isEmpty &&
             _isMessagingChanged(event.data)) {

@@ -32,6 +32,7 @@ class PreJoinView extends StatelessWidget {
     this.tips,
     this.preview,
     this.controls,
+    this.onMessageKeeper,
     super.key,
   });
 
@@ -54,6 +55,7 @@ class PreJoinView extends StatelessWidget {
 
   /// Replaces the provider-backed action bar and its keyboard shortcuts.
   final Widget? controls;
+  final VoidCallback? onMessageKeeper;
 
   final AsyncCallback onToggleCamera;
   final AsyncCallback onToggleMicrophone;
@@ -105,6 +107,7 @@ class PreJoinView extends StatelessWidget {
       onCameraDeviceSelected: onCameraDeviceSelected,
       microphoneProblem: mediaState.microphone.problem,
       cameraProblem: mediaState.camera.problem,
+      onMessageKeeper: onMessageKeeper,
     );
     final actionBar = KeyedSubtree(
       key: controlsKey,

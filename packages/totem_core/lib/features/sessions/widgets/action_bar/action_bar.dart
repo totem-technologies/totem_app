@@ -471,6 +471,7 @@ class PrejoinActionBar extends ConsumerWidget {
     required this.onCameraDeviceSelected,
     this.microphoneProblem,
     this.cameraProblem,
+    this.onMessageKeeper,
     super.key,
   });
 
@@ -480,6 +481,7 @@ class PrejoinActionBar extends ConsumerWidget {
   /// Why each preview device isn't working, for its badge.
   final DeviceProblem? microphoneProblem;
   final DeviceProblem? cameraProblem;
+  final VoidCallback? onMessageKeeper;
   final bool isMicOn;
   final AsyncCallback onToggleMic;
   final bool isSpeakerOn;
@@ -520,6 +522,7 @@ class PrejoinActionBar extends ConsumerWidget {
         cameraProblem,
         platform,
       ),
+      onMessageKeeper: onMessageKeeper,
     );
   }
 }
@@ -542,6 +545,7 @@ class PrejoinActionBarView extends StatelessWidget {
     required this.onCameraFacingChanged,
     required this.onCameraDeviceSelected,
     required this.cameraNeedsAttention,
+    this.onMessageKeeper,
     super.key,
   });
 
@@ -560,6 +564,7 @@ class PrejoinActionBarView extends StatelessWidget {
   final ValueChanged<CameraFacing> onCameraFacingChanged;
   final ValueChanged<MediaDeviceInfo> onCameraDeviceSelected;
   final bool cameraNeedsAttention;
+  final VoidCallback? onMessageKeeper;
 
   @override
   Widget build(BuildContext context) {
@@ -598,6 +603,15 @@ class PrejoinActionBarView extends StatelessWidget {
         //       : (v) => onToggleSpeaker(),
         // ),
         cameraButton,
+        if (onMessageKeeper != null)
+          ActionBarTooltip(
+            message: 'Message Keeper',
+            child: ActionBarButton(
+              semanticsLabel: 'Message Keeper',
+              onPressed: onMessageKeeper,
+              child: const TotemIcon(TotemIcons.chat),
+            ),
+          ),
       ],
     );
   }
