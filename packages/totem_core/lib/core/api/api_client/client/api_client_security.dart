@@ -196,6 +196,57 @@ final class ClientSecurity {
     const ApiSecurityRequirement({'JWTAuth': []}),
     const ApiSecurityRequirement({'SessionAuth': []}),
   ];
+  static final messagesConversationsRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesConversationCreateRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final messagesConversationDetailRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final messagesHistoryRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesSendRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesEditRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesDeleteRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesReadRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesRecipientsRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesBulkRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
+  static final messagesSessionParticipantsRequirements =
+      <ApiSecurityRequirement>[
+        const ApiSecurityRequirement({'JWTAuth': []}),
+        const ApiSecurityRequirement({'SessionAuth': []}),
+      ];
+  static final messagesEveryoneRequirements = <ApiSecurityRequirement>[
+    const ApiSecurityRequirement({'JWTAuth': []}),
+    const ApiSecurityRequirement({'SessionAuth': []}),
+  ];
 
   static ApiConfig applyJWTAuth(ApiConfig config, String token) =>
       config.copyWith(

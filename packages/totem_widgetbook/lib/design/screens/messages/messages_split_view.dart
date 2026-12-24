@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 import 'messages_screen.dart';
@@ -15,7 +15,7 @@ class MessagesSplitView extends StatefulWidget {
   const MessagesSplitView({this.initiallySelected, super.key});
 
   /// Conversation open on the right at first; null shows the placeholder.
-  final Conversation? initiallySelected;
+  final ConversationSummarySchema? initiallySelected;
 
   /// Width of the conversation list pane.
   static const double listPaneWidth = 360;
@@ -25,7 +25,7 @@ class MessagesSplitView extends StatefulWidget {
 }
 
 class _MessagesSplitViewState extends State<MessagesSplitView> {
-  Conversation? _selected;
+  ConversationSummarySchema? _selected;
 
   @override
   void initState() {

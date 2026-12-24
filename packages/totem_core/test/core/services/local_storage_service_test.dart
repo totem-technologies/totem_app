@@ -21,6 +21,7 @@ void main() {
 
   test('serializes and restores a user through secure storage', () async {
     final user = UserSchema(
+      isMessagingKeeper: false,
       profileAvatarType: ProfileAvatarTypeEnum.td,
       circleCount: 3,
       email: 'keeper@example.com',

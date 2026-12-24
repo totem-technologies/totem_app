@@ -122,6 +122,11 @@ class TransportPacketReceived extends SessionTransportEvent {
   final SessionTransportPacket packet;
 }
 
+/// LiveKit notification hint that messaging data for this participant changed.
+class TransportMessagingChanged extends SessionTransportEvent {
+  const TransportMessagingChanged();
+}
+
 class TransportMediaChanged extends SessionTransportEvent {
   const TransportMediaChanged();
 }

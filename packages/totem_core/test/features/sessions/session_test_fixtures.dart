@@ -18,6 +18,7 @@ AuthState testAuthenticatedState({
 }) {
   return AuthState.authenticated(
     user: UserSchema(
+      isMessagingKeeper: false,
       email: 'test@test.com',
       name: const Omittable('Test User'),
       slug: Omittable(slug),

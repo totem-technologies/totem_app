@@ -1,23 +1,90 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
-import 'package:totem_core/shared/router.dart';
-import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-import '../mocks/message_mocks.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/shared/router.dart';
+
 import '../widgets/chat_card.dart';
 import '../widgets/message_search_field.dart';
 
-class MessagesScreen extends ConsumerWidget {
+class MessagesScreen extends ConsumerStatefulWidget {
   const MessagesScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MessagesScreen> createState() => _MessagesScreenState();
+}
+
+class _MessagesScreenState extends ConsumerState<MessagesScreen> {
+  final _scrollController = ScrollController();
+  String? _accountSlug;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_loadMoreWhenNearEnd);
+    final auth = ref.read(authControllerProvider);
+    _accountSlug = auth.status == AuthStatus.authenticated
+        ? auth.user?.slug.value
+        : null;
+    final account = _accountSlug;
+    if (account != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(inboxUnreadProvider(account).notifier).refresh(clear: true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_loadMoreWhenNearEnd)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _loadMoreWhenNearEnd() {
+    if (_scrollController.position.extentAfter < 300 && _accountSlug != null) {
+      ref.read(inboxUnreadProvider(_accountSlug!).notifier).loadMore();
+    }
+  }
+
+  Future<void> _refreshInbox() async {
+    final account = _accountSlug;
+    if (account != null) {
+      await ref.read(inboxUnreadProvider(account).notifier).refresh();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(authControllerProvider, (previous, next) {
+      final accountSlug = next.status == AuthStatus.authenticated
+          ? next.user?.slug.value
+          : null;
+      if (_accountSlug == accountSlug) return;
+      _accountSlug = accountSlug;
+      if (accountSlug != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _accountSlug == accountSlug) {
+            ref
+                .read(inboxUnreadProvider(accountSlug).notifier)
+                .refresh(clear: true);
+          }
+        });
+      }
+    });
+    final account = _accountSlug;
+    final inbox = account == null
+        ? const InboxState()
+        : ref.watch(inboxUnreadProvider(account));
+    final conversations = inbox.items;
     final theme = Theme.of(context);
-    final asyncConversations = ref.watch(conversationsProvider);
 
     return Scaffold(
       backgroundColor: AppTheme.cream,
@@ -36,13 +103,38 @@ class MessagesScreen extends ConsumerWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Messages',
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        color: AppTheme.textHeading,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 21,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          'Messages',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: AppTheme.textHeading,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 21,
+                          ),
+                        ),
+                        if (inbox.totalUnreadCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsetsDirectional.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.messagePurple,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${inbox.totalUnreadCount}',
+                              style: const TextStyle(
+                                color: AppTheme.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     InkWell(
                       onTap: () => context.push(RouteNames.newMessage),
@@ -78,14 +170,83 @@ class MessagesScreen extends ConsumerWidget {
             ),
           ),
           Expanded(
-            child: asyncConversations.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) =>
-                  const Center(child: Text('Could not load messages.')),
-              data: (conversations) => conversations.isEmpty
-                  ? const _EmptyState()
-                  : _ConversationList(conversations: conversations),
-            ),
+            child: inbox.loading && conversations.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : RefreshIndicator(
+                    onRefresh: _refreshInbox,
+                    child: inbox.error != null && conversations.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 100),
+                              Center(child: Text('Could not load messages.')),
+                            ],
+                          )
+                        : conversations.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 100),
+                              _EmptyState(),
+                            ],
+                          )
+                        : ListView.separated(
+                            controller: _scrollController,
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              20,
+                              12,
+                              20,
+                              20,
+                            ),
+                            itemCount:
+                                conversations.length +
+                                (inbox.loadingMore ? 1 : 0),
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (context, index) {
+                              if (index == conversations.length) {
+                                return const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                );
+                              }
+                              final conv = conversations[index];
+                              final lastMsg = conv.lastMessage;
+                              final currentUserSlug = ref
+                                  .read(authControllerProvider)
+                                  .user
+                                  ?.slug
+                                  .value;
+                              final isOwn =
+                                  lastMsg != null &&
+                                  currentUserSlug != null &&
+                                  lastMsg.senderId == currentUserSlug;
+                              final preview = lastMsg == null
+                                  ? ''
+                                  : isOwn
+                                  ? 'You: ${lastMsg.text ?? 'This message is unavailable.'}'
+                                  : lastMsg.text ??
+                                        'This message is unavailable.';
+                              return ChatCard(
+                                name: conv.peer.name,
+                                lastMessage: preview,
+                                timestamp:
+                                    conv.latestActivityAt ??
+                                    conv.lastMessage?.sentAt ??
+                                    DateTime.fromMillisecondsSinceEpoch(0),
+                                avatarSeed: conv.peer.profileAvatarSeed,
+                                isUnread: conv.isUnread,
+                                isOwnLastMessage: isOwn,
+                                onTap: () => context.push(
+                                  RouteNames.messageThread(conv.id),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
           ),
         ],
       ),
@@ -106,121 +267,30 @@ class _EmptyState extends StatelessWidget {
           color: AppTheme.white,
           borderRadius: BorderRadius.circular(20),
         ),
-        child: Column(
+        child: const Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Column(
-              children: [
-                Text(
-                  'Start a conversation',
-                  style: TextStyle(
-                    color: AppTheme.textHeading,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                SizedBox(height: 8),
-                Text(
-                  'Recommended Keepers for you',
-                  style: TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 15),
-            ...mockRecommendedKeepers.map(
-              (k) => _KeeperCard(name: k.name, seed: k.seed),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _KeeperCard extends StatelessWidget {
-  const _KeeperCard({required this.name, required this.seed});
-
-  final String name;
-  final String seed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.symmetric(vertical: 14),
-      child: Row(
-        children: [
-          UserAvatar.custom(seed: seed, radius: 24, borderWidth: 0),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              name,
-              style: const TextStyle(
+            Text(
+              'Start a conversation',
+              style: TextStyle(
                 color: AppTheme.textHeading,
-                fontSize: 13.5,
+                fontSize: 18,
                 fontWeight: FontWeight.w600,
               ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Container(
-            padding: const EdgeInsetsDirectional.symmetric(
-              horizontal: 14,
-              vertical: 7,
-            ),
-            decoration: BoxDecoration(
-              color: AppTheme.messagePurpleLight,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Text(
-              'Message',
+            SizedBox(height: 8),
+            Text(
+              'Find someone to start a conversation.',
               style: TextStyle(
-                color: AppTheme.mauve,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
+                color: AppTheme.textMuted,
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
               ),
             ),
-          ),
-        ],
+            SizedBox(height: 15),
+          ],
+        ),
       ),
-    );
-  }
-}
-
-class _ConversationList extends StatelessWidget {
-  const _ConversationList({required this.conversations});
-
-  final List<Conversation> conversations;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView.separated(
-      padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 20, 20),
-      itemCount: conversations.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final conv = conversations[index];
-        final lastMsg = conv.lastMessage;
-        final preview = lastMsg == null
-            ? ''
-            : lastMsg.isOwn
-            ? 'You: ${lastMsg.text}'
-            : lastMsg.text;
-
-        return ChatCard(
-          name: conv.peer.name.value ?? 'Unknown',
-          lastMessage: preview,
-          timestamp: conv.updatedAt,
-          avatarSeed: conv.peer.profileAvatarSeed,
-          unreadCount: conv.unreadCount,
-          isOwnLastMessage: lastMsg?.isOwn ?? false,
-          onTap: () =>
-              context.push(RouteNames.messageThread(conv.id), extra: conv),
-        );
-      },
     );
   }
 }

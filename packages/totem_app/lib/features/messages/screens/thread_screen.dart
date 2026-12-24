@@ -1,93 +1,153 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
+
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
-import 'package:totem_core/features/messages/providers/thread_provider.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
+
 import 'package:totem_core/shared/totem_icons.dart';
 
 import 'package:totem_core/shared/widgets/user_avatar.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 
-import '../widgets/day_separator.dart';
-import '../widgets/message_bubble.dart';
-import '../widgets/message_input_bar.dart';
-
-class ThreadScreen extends ConsumerWidget {
+class ThreadScreen extends ConsumerStatefulWidget {
   const ThreadScreen({
     super.key,
     required this.conversationId,
-    required this.conversation,
+    this.sessionSlug,
   });
 
   final String conversationId;
-  final Conversation conversation;
+  final String? sessionSlug;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final asyncMessages = ref.watch(threadProvider(conversationId));
-
-    return Scaffold(
-      backgroundColor: AppTheme.cream,
-      body: Column(
-        children: [
-          _ThreadHeader(conversation: conversation),
-          Expanded(
-            child: asyncMessages.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) =>
-                  const Center(child: Text('Could not load messages.')),
-              data: (messages) => _MessageList(messages: messages),
-            ),
-          ),
-          MessageInputBar(
-            onSend: (text) async {
-              await ref
-                  .read(threadProvider(conversationId).notifier)
-                  .send(text);
-              return true;
-            },
-          ),
-        ],
-      ),
-    );
-  }
+  ConsumerState<ThreadScreen> createState() => _ThreadScreenState();
 }
 
-class _MessageList extends StatelessWidget {
-  const _MessageList({required this.messages});
+class _ThreadScreenState extends ConsumerState<ThreadScreen> {
+  MessageSync? _messageSync;
+  final _draftController = TextEditingController();
+  String? _loadedAccount;
 
-  final List<Message> messages;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reportVisibility();
+  }
+
+  @override
+  void didUpdateWidget(covariant ThreadScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId) {
+      _draftController.clear();
+      _reportVisibility();
+    }
+  }
+
+  @override
+  void dispose() {
+    _messageSync?.clearVisibleConversation(widget.conversationId);
+    _draftController.dispose();
+    super.dispose();
+  }
+
+  void _reportVisibility() {
+    final conversationId = widget.conversationId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.conversationId != conversationId) return;
+      final messageSync = ref.read(messageSyncProvider.notifier);
+      _messageSync = messageSync;
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        messageSync.setVisibleConversation(conversationId);
+      } else {
+        messageSync.clearVisibleConversation(conversationId);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    return ListView.builder(
-      reverse: true,
-      padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
-      itemCount: messages.length + 1,
-      itemBuilder: (context, index) {
-        if (index == messages.length) {
-          return const DaySeparator(label: 'Today');
+    final accountProvider = authControllerProvider.select(
+      (value) => value.status == AuthStatus.authenticated
+          ? value.user?.slug.value
+          : null,
+    );
+    ref.listen(accountProvider, (previous, next) {
+      if (previous != next) _draftController.clear();
+    });
+    final account = ref.watch(accountProvider);
+    final watchedConversation = ref.watch(
+      messageConversationProvider(widget.conversationId),
+    );
+    final conversation = _loadedAccount != account
+        ? watchedConversation.unwrapPrevious()
+        : watchedConversation;
+    return conversation.when(
+      skipLoadingOnReload: true,
+      loading: () {
+        final previous = conversation.value;
+        if (previous != null && _loadedAccount == account && account != null) {
+          return _conversationScreen(previous);
         }
-        final msg = messages[index];
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(bottom: 19),
-          child: MessageBubble(
-            text: msg.text,
-            timestamp: DateFormat.jm().format(msg.sentAt),
-            isOwn: msg.isOwn,
-          ),
+        return const Scaffold(
+          backgroundColor: AppTheme.cream,
+          body: Center(child: CircularProgressIndicator()),
         );
+      },
+      error: (error, stackTrace) => Scaffold(
+        backgroundColor: AppTheme.cream,
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Could not load conversation.'),
+              TextButton(
+                onPressed: () => ref.invalidate(
+                  messageConversationProvider(widget.conversationId),
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      data: (conversation) {
+        _loadedAccount = account;
+        return _conversationScreen(conversation);
       },
     );
   }
+
+  Widget _conversationScreen(ConversationSummarySchema conversation) =>
+      Scaffold(
+        backgroundColor: AppTheme.cream,
+        body: Column(
+          children: [
+            _ThreadHeader(conversation: conversation),
+            Expanded(
+              child: PrivateThreadContent(
+                conversationId: widget.conversationId,
+                canSend: conversation.canSend,
+                sessionSlug: widget.sessionSlug,
+                draftController: _draftController,
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 20, 20),
+                itemSpacing: 19,
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 class _ThreadHeader extends StatelessWidget {
   const _ThreadHeader({required this.conversation});
 
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
 
   @override
   Widget build(BuildContext context) {
@@ -120,7 +180,7 @@ class _ThreadHeader extends StatelessWidget {
               const SizedBox(width: 15),
               Expanded(
                 child: Text(
-                  peer.name.value ?? 'Unknown',
+                  peer.name,
                   style: const TextStyle(
                     color: AppTheme.textHeading,
                     fontSize: 17,

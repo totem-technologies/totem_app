@@ -10,6 +10,9 @@ import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/api_service.dart';
+import 'package:totem_core/core/services/repository_utils.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/sessions/admission/session_admission_service.dart';
 import 'package:totem_core/features/sessions/controllers/core/join_media_owner.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
@@ -96,6 +99,8 @@ enum SessionDisconnectedReason {
 @riverpod
 class SessionController extends _$SessionController {
   SessionRoomState get admissionState => state;
+
+  MessageSync? _messageSync;
   SessionRuntime? _runtime;
   SessionRuntime get runtime =>
       _runtime ?? (throw StateError('Session runtime is not initialized'));
@@ -248,7 +253,6 @@ class SessionController extends _$SessionController {
   SessionRoomState build(SessionOptions options) {
     _transportFactory = ref.read(sessionTransportFactoryProvider(options));
     _chat = SessionChatService(
-      sessionSlug: options.sessionSlug,
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
@@ -256,6 +260,17 @@ class SessionController extends _$SessionController {
           ref.mounted &&
           !runtime.isLeaving &&
           state.roomState.status != RoomStatus.ended,
+      sendEveryoneMessage: (request) => RepositoryUtils.handleApiCall<void>(
+        apiCall: () => ref
+            .read(apiServiceProvider)
+            .messages
+            .messagesEveryone(sessionSlug: options.sessionSlug, body: request),
+        operationName: switch (request.action) {
+          EveryoneMessageRequestAction.send => 'send Everyone message',
+          EveryoneMessageRequestAction.unsend => 'unsend Everyone message',
+          _ => 'send Everyone message',
+        },
+      ),
     );
     final ownedReactionBuffer = _reactionBuffer = SessionReactionBuffer(
       now: ref.read(emojiReactionClockProvider),
@@ -342,6 +357,12 @@ class SessionController extends _$SessionController {
     (RoomConnectionState, RoomStatus, String, bool?, String?, bool)?
     admissionInputs;
     listenSelf((_, next) {
+      final messageSync = ref.read(messageSyncProvider.notifier);
+      _messageSync = messageSync;
+      messageSync.setSessionActive(
+        next.connection.state == RoomConnectionState.connected ||
+            next.connection.isReconnecting,
+      );
       devices.syncWithSession();
       final connection = transport;
       final inputs = (
@@ -370,6 +391,7 @@ class SessionController extends _$SessionController {
     }, fireImmediately: true);
 
     ref.onDispose(() {
+      _messageSync?.setSessionActive(false);
       unawaited(
         ownedRuntime.dispose().catchError((
           Object error,
@@ -1056,6 +1078,7 @@ class SessionController extends _$SessionController {
               _onConnected();
             } else {
               _setReconnecting(isReconnecting: false);
+              ref.read(messageSyncProvider.notifier).refresh();
               _applyMediaSubscriptionPermissions(force: true);
             }
           case SessionTransportConnectionState.reconnecting:
@@ -1091,6 +1114,8 @@ class SessionController extends _$SessionController {
         }
       case TransportPacketReceived():
         break;
+      case TransportMessagingChanged():
+        ref.read(messageSyncProvider.notifier).refreshFromSessionEvent();
       case TransportParticipantChanged(:final participant, :final present):
         if (present) {
           _onParticipantConnected(participant);

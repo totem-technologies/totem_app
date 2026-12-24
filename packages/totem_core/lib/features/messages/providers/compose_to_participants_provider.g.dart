@@ -82,7 +82,7 @@ final class ComposeToParticipantsNotifierProvider
 }
 
 String _$composeToParticipantsNotifierHash() =>
-    r'1f04235fd48d0a416a91ae8cc44411e07d8f872e';
+    r'f651f376e8bd1d66be100eddde6c4d192de074fd';
 
 /// Compose state for broadcasting a message to a session's participants.
 ///

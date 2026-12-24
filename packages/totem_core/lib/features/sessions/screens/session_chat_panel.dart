@@ -4,17 +4,27 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter/physics.dart';
-
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
-import 'package:totem_core/features/sessions/media/participant_info.dart';
 
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
+import 'package:totem_core/features/messages/providers/recipients_provider.dart';
+
+import 'package:totem_core/features/messages/widgets/message_action_menu.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
+
+import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/services/session_chat_service.dart';
 import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
@@ -22,12 +32,18 @@ import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:totem_core/shared/widgets/chat/message_input_bar.dart';
+import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:totem_core/shared/widgets/sheet_drag_handle.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-/// Height of the thread selector, which can grow with large text.
-const _headerSelectorMinHeight = 44.0;
 const _recipientMenuRadius = 20.0;
+const _recipientRowInset = 6.0;
+const double _recipientRowRadius = _recipientMenuRadius - _recipientRowInset;
+const _recipientRowHorizontalPadding = 12.0;
+const _recipientRowVerticalPadding = 12.0;
+const double _recipientMenuLeading =
+    sessionPanelHorizontalPadding -
+    (_recipientRowInset + _recipientRowHorizontalPadding);
 const _chatPopupDecoration = BoxDecoration(
   color: AppTheme.white,
   borderRadius: BorderRadius.all(Radius.circular(_recipientMenuRadius)),
@@ -39,20 +55,6 @@ const _chatPopupDecoration = BoxDecoration(
     ),
   ],
 );
-
-/// Horizontal inset from the menu card edges.
-const _recipientRowInset = 6.0;
-
-/// Concentric with the menu card: card radius minus the edge inset.
-const double _recipientRowRadius = _recipientMenuRadius - _recipientRowInset;
-const _recipientRowHorizontalPadding = 12.0;
-const _recipientRowVerticalPadding = 12.0;
-
-/// Leading offset so row content (inset + padding) lines up with the header.
-const double _recipientMenuLeading =
-    sessionPanelHorizontalPadding -
-    (_recipientRowInset + _recipientRowHorizontalPadding);
-
 const _messageChromeGap = 12.0;
 const _messageEdgeFadeExtent = 16.0;
 
@@ -70,6 +72,9 @@ class SessionChatPanel extends ConsumerStatefulWidget {
     this.scrollController,
     this.embedded = false,
     this.showDragHandle = false,
+    this.sessionSlug,
+    this.initialKeeperSlug,
+    this.initialIsKeeper,
   });
 
   final ScrollController? scrollController;
@@ -78,6 +83,9 @@ class SessionChatPanel extends ConsumerStatefulWidget {
   final bool embedded;
 
   final bool showDragHandle;
+  final String? sessionSlug;
+  final String? initialKeeperSlug;
+  final bool? initialIsKeeper;
 
   @override
   ConsumerState<SessionChatPanel> createState() => _SessionChatPanelState();
@@ -85,15 +93,23 @@ class SessionChatPanel extends ConsumerStatefulWidget {
 
 class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     with SingleTickerProviderStateMixin {
-  static const _autoScrollThreshold = 80.0;
-
   ScrollController? _localController;
   ScrollController get scrollController =>
       widget.scrollController ?? (_localController ??= ScrollController());
+  String get sessionSlug =>
+      widget.sessionSlug ??
+      ref.read(sessionScopeProvider)?.sessionSlug ??
+      ref.read(currentSessionEventProvider)?.slug ??
+      '';
+  SessionDirectChatProvider get directChatProvider =>
+      sessionDirectChatProvider(sessionSlug);
 
+  String? _visibleDirectConversationId;
   var _dropdownOpen = false;
+  late final AnimationController _dropdownController;
   SessionChatMessage? _openMessageMenu;
   SessionChatMessage? _hoveredMessage;
+  late final MessageSync _messageSync;
 
   bool _openMenuFor(SessionChatMessage message) {
     if (_openMessageMenu == message) return true;
@@ -116,7 +132,6 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
 
   void _clearMessageActions(SessionChatMessage message) {
     if (_openMessageMenu != message && _hoveredMessage != message) return;
-    // Slivers can unmount a message during layout, so clear the lock after it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _closeMenuFor(message);
@@ -124,32 +139,98 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     });
   }
 
-  /// Critically damped spring so the recipient menu can be grabbed mid-flight.
-  late final AnimationController _dropdownController;
-
   @override
   void initState() {
     super.initState();
     _dropdownController = AnimationController.unbounded(vsync: this);
-    // Open on the most recent message; [ref.listen] only covers later arrivals.
+    _messageSync = ref.read(messageSyncProvider.notifier);
+    ref.listenManual(
+      sessionPresentationProvider.select((state) => state.directChatRequest),
+      (previous, next) => _reportDirectVisibility(),
+      fireImmediately: true,
+    );
+    ref.listenManual(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+      (previousAccount, accountSlug) {
+        if (previousAccount != null && previousAccount != accountSlug) {
+          ref
+              .read(sessionPresentationProvider.notifier)
+              .clearRememberedDirectConversation();
+          ref.read(directChatProvider.notifier).clearConversation();
+        }
+        if (accountSlug == null) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              ref.read(authControllerProvider).user?.slug.value ==
+                  accountSlug) {
+            ref.read(inboxUnreadProvider(accountSlug).notifier).refresh();
+          }
+        });
+      },
+      fireImmediately: true,
+    );
     unawaited(_scrollToBottom());
+    final accountSlugAtInitialization = ref
+        .read(authControllerProvider)
+        .user
+        ?.slug
+        .value;
+    final sessionSlugAtInitialization = sessionSlug;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _markVisibleThreadRead();
+      if (!mounted ||
+          ref.read(authControllerProvider).user?.slug.value !=
+              accountSlugAtInitialization ||
+          sessionSlug != sessionSlugAtInitialization) {
+        return;
+      }
+      final session = ref.read(currentSessionProvider);
+      final keeperSlug =
+          widget.initialKeeperSlug ??
+          session?.session?.space.author.slug.value ??
+          ref.read(currentSessionEventProvider)?.space.author.slug.value;
+      final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+      final directChat = ref.read(directChatProvider);
+      final rememberedConversationId =
+          directChat.rememberedAccountSlug == accountSlug
+          ? directChat.rememberedConversationId
+          : null;
+      if (rememberedConversationId != null) {
+        ref
+            .read(directChatProvider.notifier)
+            .selectConversation(rememberedConversationId);
+        _setDirectChatMode(true);
+      }
+      if (widget.initialIsKeeper == true) {
+        if (rememberedConversationId == null) {
+          _setDirectChatMode(false);
+          _setDropdownOpen(true);
+        }
+      } else if (widget.initialIsKeeper == false &&
+          keeperSlug != null &&
+          rememberedConversationId == null) {
+        unawaited(_openDirectConversation(keeperSlug));
+      } else if (ref.read(connectionStateProvider) ==
+          RoomConnectionState.connected) {
+        if (rememberedConversationId == null) _setDirectChatMode(false);
+      } else if (ref.read(isCurrentUserKeeperProvider)) {
+        _setDirectChatMode(false);
+        _setDropdownOpen(true);
+      } else if (keeperSlug != null && rememberedConversationId == null) {
+        unawaited(_openDirectConversation(keeperSlug));
+      }
     });
   }
 
   @override
   void dispose() {
+    final conversationId = _visibleDirectConversationId;
+    _visibleDirectConversationId = null;
+    if (conversationId != null) {
+      _messageSync.clearVisibleConversation(conversationId);
+    }
     _dropdownController.dispose();
     _localController?.dispose();
     super.dispose();
-  }
-
-  bool get _isNearBottom {
-    if (!scrollController.hasClients) return false;
-    final position = scrollController.position;
-    if (!position.hasContentDimensions) return false;
-    return position.maxScrollExtent - position.pixels <= _autoScrollThreshold;
   }
 
   Future<void> _scrollToBottom() async {
@@ -168,38 +249,150 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
     await jumpToBottom();
   }
 
+  void _reportDirectVisibility() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !ref.read(sessionPresentationProvider).directChatMode ||
+          !ref.read(sessionChatSelectedProvider)) {
+        return;
+      }
+      _showDirectConversation(ref.read(directChatProvider).conversationId);
+    });
+  }
+
+  void _showDirectConversation(String? conversationId) {
+    final previous = _visibleDirectConversationId;
+    if (previous != null && previous != conversationId) {
+      _messageSync.clearVisibleConversation(previous);
+    }
+    _visibleDirectConversationId = conversationId;
+    _messageSync.setVisibleConversation(conversationId);
+  }
+
+  void _clearVisibleDirectConversation() {
+    final conversationId = _visibleDirectConversationId;
+    _visibleDirectConversationId = null;
+    if (conversationId != null) {
+      _messageSync.clearVisibleConversation(conversationId);
+    }
+  }
+
+  Future<void> _unsend(SessionChatMessage message) async {
+    final chat = ref.read(currentSessionProvider)?.chat;
+    if (chat == null || !chat.canUnsend(message)) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Unsend message?'),
+        content: const Text('This message will be removed for everyone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Unsend'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final outcome = await chat.unsend(message);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          outcome == ChatSendOutcome.sent
+              ? 'Message unsent.'
+              : 'Could not unsend message. Please try again.',
+        ),
+      ),
+    );
+  }
+
   void _setDropdownOpen(bool open) {
     if (_dropdownOpen == open) return;
     setState(() => _dropdownOpen = open);
-
-    // Damping 2√k gives a critically damped settle (~0.3s response).
     const spring = SpringDescription(mass: 1, stiffness: 400, damping: 40);
-    final simulation = SpringSimulation(
-      spring,
-      _dropdownController.value,
-      open ? 1 : 0,
-      _dropdownController.velocity,
-    );
-    _dropdownController.animateWith(simulation);
-  }
-
-  String? _localIdentity() {
-    final user = ref.read(authControllerProvider).user;
-    return sessionChatLocalIdentity(
-      roomIdentity: ref.read(localParticipantIdentityProvider),
-      userSlug: user?.slug.value,
-      userEmail: user?.email,
+    _dropdownController.animateWith(
+      SpringSimulation(
+        spring,
+        _dropdownController.value,
+        open ? 1 : 0,
+        _dropdownController.velocity,
+      ),
     );
   }
 
-  void _markVisibleThreadRead() {
+  void _setDirectChatMode(bool direct) {
+    ref.read(sessionPresentationProvider.notifier).setDirectChatMode(direct);
+  }
+
+  void _selectEveryone() {
+    _setDropdownOpen(false);
+    if (ref.read(connectionStateProvider) != RoomConnectionState.connected) {
+      return;
+    }
     ref
-        .read(sessionChatUnreadThreadsProvider.notifier)
-        .markRead(ref.read(sessionChatThreadTargetProvider));
+        .read(sessionPresentationProvider.notifier)
+        .clearRememberedDirectConversation();
+    ref.read(directChatProvider.notifier).clearRememberedDirectConversation();
+    ref.read(directChatProvider.notifier).clearConversation();
+    _setDirectChatMode(false);
+    _clearVisibleDirectConversation();
+  }
+
+  void _selectDirectConversation(String conversationId) {
+    _setDropdownOpen(false);
+    ref.read(directChatProvider.notifier).selectConversation(conversationId);
+    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+    if (accountSlug != null) {
+      ref
+          .read(directChatProvider.notifier)
+          .rememberDirectConversation(accountSlug, conversationId);
+      ref
+          .read(sessionPresentationProvider.notifier)
+          .rememberDirectConversation(accountSlug, conversationId);
+    }
+    _setDirectChatMode(true);
+    _showDirectConversation(conversationId);
+  }
+
+  Future<void> _openDirectConversation(String recipientSlug) async {
+    _setDropdownOpen(false);
+    if (recipientSlug.isEmpty) return;
+    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+    if (accountSlug == null) return;
+    final sessionSlug = this.sessionSlug;
+    try {
+      final conversation = await ref
+          .read(directChatProvider.notifier)
+          .openConversation(recipientSlug);
+      if (!mounted ||
+          ref.read(authControllerProvider).user?.slug.value != accountSlug ||
+          this.sessionSlug != sessionSlug) {
+        return;
+      }
+      ref
+          .read(directChatProvider.notifier)
+          .rememberDirectConversation(accountSlug, conversation.id);
+      ref
+          .read(sessionPresentationProvider.notifier)
+          .rememberDirectConversation(accountSlug, conversation.id);
+      _setDropdownOpen(false);
+      _setDirectChatMode(true);
+      _showDirectConversation(conversation.id);
+    } catch (_) {
+      if (mounted) {
+        ErrorHandler.showErrorSnackBar(context, 'Could not open conversation.');
+      }
+    }
   }
 
   void _closePanel() {
     _setDropdownOpen(false);
+    _clearVisibleDirectConversation();
     if (widget.embedded || ref.read(currentSessionProvider) != null) {
       ref
           .read(sessionPresentationProvider.notifier)
@@ -211,113 +404,71 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
 
   @override
   Widget build(BuildContext context) {
-    ref
-      // Scroll on arrival rather than on a length change during build: a thread
-      // switch no longer counts as an arrival, and two threads of equal length
-      // no longer mask one.
-      ..listen(sessionMessagesProvider, (previous, next) {
-        if (next.isEmpty) return;
-        final message = next.last;
-        if (previous?.contains(message) ?? false) return;
-        final belongs = message.belongsToThread(
-          localIdentity: _localIdentity(),
-          threadTarget: ref.read(sessionChatThreadTargetProvider),
+    final bool isKeeper =
+        widget.initialIsKeeper ?? ref.watch(isCurrentUserKeeperProvider);
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
+    final messages = ref.watch(sessionMessagesProvider);
+    final directPanel = ref.watch(directChatProvider);
+    final inbox = accountSlug == null
+        ? const InboxState()
+        : ref.watch(inboxUnreadProvider(accountSlug));
+    final keeperSlug =
+        widget.initialKeeperSlug ??
+        ref.watch(
+          currentSessionEventProvider.select(
+            (session) => session?.space.author.slug.value,
+          ),
         );
-        if (belongs && _isNearBottom) unawaited(_scrollToBottom());
-      })
-      // A newly selected thread should open at its most recent message.
-      ..listen(sessionChatThreadTargetProvider, (previous, next) {
-        unawaited(_scrollToBottom());
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _markVisibleThreadRead();
-        });
-      });
+    final canSelectEveryone =
+        ref.watch(connectionStateProvider) == RoomConnectionState.connected;
+    ref.listen(directChatProvider.select((state) => state.conversationId), (
+      previous,
+      next,
+    ) {
+      if (ref.read(sessionPresentationProvider).directChatMode &&
+          ref.read(sessionChatSelectedProvider)) {
+        _showDirectConversation(next);
+      }
+    });
+    ref.listen(sessionChatSelectedProvider, (previous, isOpen) {
+      if (!isOpen) _clearVisibleDirectConversation();
+    });
 
-    final session = ref.watch(currentSessionProvider);
-    final isKeeper = ref.watch(isCurrentUserKeeperProvider);
-    // Reevaluate the chat service's authorization on room lifecycle changes.
-    ref.watch(roomStatusProvider);
-    final threadTarget = ref.watch(sessionChatThreadTargetProvider);
-    final participants = ref.watch(sessionParticipantsProvider);
-    final user = ref.watch(authControllerProvider.select((auth) => auth.user));
-    final roomIdentity = ref.watch(
-      currentSessionStateProvider.select(
-        (_) => session?.transport?.localIdentity,
-      ),
+    ref.listen(
+      sessionPresentationProvider.select((state) => state.directChatMode),
+      (previous, isDirect) {
+        if (!isDirect) _clearVisibleDirectConversation();
+      },
     );
-    final chat = session?.transport == null ? null : session?.chat;
-    final localIdentity = sessionChatLocalIdentity(
-      roomIdentity: roomIdentity,
-      userSlug: user?.slug.value,
-      userEmail: user?.email,
+    final directMode = ref.watch(
+      sessionPresentationProvider.select((state) => state.directChatMode),
     );
-    final keeperIdentity = sessionChatKeeperIdentity(
-      roomKeeper: ref.watch(keeperIdentityProvider),
-      spaceAuthor: ref.watch(
-        currentSessionEventProvider.select(
-          (session) => session?.space.author.slug.value,
-        ),
-      ),
-    );
-
-    final privatePeer = sessionChatTwoPersonPeer(
-      participants,
-      localIdentity,
-      keeperIdentity,
-    );
-
-    final hasEveryoneHistory = ref.watch(
-      sessionMessagesProvider.select(
-        (messages) => messages.any((message) => message.isEveryoneThread),
-      ),
-    );
-    final canViewEveryone = privatePeer == null || hasEveryoneHistory;
-    final threadMessages = ref.watch(
-      sessionThreadMessagesProvider((
-        localIdentity: localIdentity,
-        threadTarget: threadTarget,
-      )),
-    );
-    final timeFormat = DateFormat.jm();
-
-    final isPrivateThread = threadTarget != null;
-    final canCompose = isKeeper || isPrivateThread;
-    final autofocus = switch (defaultTargetPlatform) {
-      TargetPlatform.android ||
-      TargetPlatform.iOS ||
-      TargetPlatform.fuchsia => false,
-      _ => true,
-    };
-    final keeperIsPresent =
-        _participantFor(participants, keeperIdentity) != null;
-    final recipientName = _participantFor(participants, threadTarget)?.name;
-    final hintText = _pinnedHint(
-      isKeeper: isKeeper,
-      isPrivateThread: isPrivateThread,
-      recipientName: recipientName,
-    );
-
-    Future<bool> send(String text) async {
-      final messaging = ref.read(currentSessionProvider)?.messaging;
-      if (messaging == null) return false;
-      final accepted = await messaging.sendMessage(
-        text,
-        recipientIdentity: threadTarget,
-      );
-      if (accepted) unawaited(_scrollToBottom());
-      return accepted;
+    final chat = ref.watch(currentSessionProvider)?.chat;
+    final selectedConversationId = directPanel.conversationId;
+    ConversationSummarySchema? selectedConversation;
+    if (directMode && selectedConversationId != null) {
+      for (final item in inbox.items) {
+        if (item.id == selectedConversationId) {
+          selectedConversation = item;
+          break;
+        }
+      }
+      selectedConversation ??= ref
+          .watch(messageConversationProvider(selectedConversationId))
+          .when(
+            data: (item) => item,
+            error: (_, _) => null,
+            loading: () => null,
+          );
     }
 
-    Future<void> unsend(SessionChatMessage message) async {
-      final chat = ref.read(currentSessionProvider)?.chat;
-      if (chat == null) return;
-      final outcome = await chat.unsend(message);
-      if (!context.mounted ||
-          outcome == ChatSendOutcome.sent ||
-          !identical(ref.read(currentSessionProvider)?.chat, chat)) {
-        return;
-      }
-      ErrorHandler.showErrorSnackBar(context, 'Couldn’t unsend the message.');
+    Future<bool> send(String text) async {
+      if (chat == null) return false;
+      final sent = await chat.send(text) == ChatSendOutcome.sent;
+      if (sent) unawaited(_scrollToBottom());
+      return sent;
     }
 
     return Padding(
@@ -335,124 +486,117 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                 child: SheetDragHandle(),
               ),
             _SessionChatHeader(
+              directMode: directMode,
               isKeeper: isKeeper,
-              threadTarget: threadTarget,
-              keeperIdentity: keeperIdentity,
-              participants: participants,
+              keeperSlug: keeperSlug,
               dropdownOpen: _dropdownOpen,
-              onClose: _closePanel,
               onToggleDropdown: () => _setDropdownOpen(!_dropdownOpen),
+              selectedConversation: selectedConversation,
+              onClose: _closePanel,
             ),
             Expanded(
               child: Stack(
-                // Let the popover shadow paint past the stack bounds.
                 clipBehavior: Clip.none,
                 children: [
-                  Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                          sessionPanelHorizontalPadding,
-                          16,
-                          sessionPanelHorizontalPadding,
-                          _messageChromeGap,
-                        ),
-                        child: _PinnedHintPill(text: hintText),
-                      ),
-                      Expanded(
-                        child: _MessageScrollEdgeFade(
-                          child: CustomScrollView(
-                            controller: scrollController,
-                            slivers: [
-                              if (threadMessages.isEmpty)
-                                const SliverFillRemaining(
-                                  hasScrollBody: false,
-                                  child: Padding(
-                                    padding: _messageListPadding,
-                                    child: IgnorePointer(
-                                      child: Center(
-                                        child: Text(
-                                          'No messages yet',
-                                          style: TextStyle(
-                                            color: AppTheme.gray,
-                                          ),
-                                          textAlign: TextAlign.center,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              else
-                                SliverPadding(
-                                  padding: _messageListPadding,
-                                  sliver: SliverList.separated(
-                                    itemCount: threadMessages.length,
-                                    findItemIndexCallback: (key) {
-                                      final index = threadMessages.indexOf(
-                                        (key as ObjectKey).value!
-                                            as SessionChatMessage,
-                                      );
-                                      return index < 0 ? null : index;
-                                    },
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 14),
-                                    itemBuilder: (context, index) {
-                                      final message = threadMessages[index];
-                                      final actionOwner =
-                                          _openMessageMenu ?? _hoveredMessage;
-                                      final timestamp = timeFormat.format(
-                                        DateTime.fromMillisecondsSinceEpoch(
-                                          message.timestamp,
-                                        ).toLocal(),
-                                      );
-                                      MessageBubble bubble({
-                                        Widget? action,
-                                        bool actionOpen = false,
-                                        VoidCallback? onLongPress,
-                                      }) => MessageBubble(
-                                        key: ObjectKey(message),
-                                        text: message.message,
-                                        timestamp: timestamp,
-                                        isOwn: message.sender,
-                                        action: action,
-                                        actionOpen: actionOpen,
-                                        actionSuppressed:
-                                            actionOwner != null &&
-                                            actionOwner != message,
-                                        onActionHoverChanged: action == null
-                                            ? null
-                                            : (hovered) => _setMessageHovered(
-                                                message,
-                                                hovered,
-                                              ),
-                                        onLongPress: onLongPress,
-                                      );
-                                      if (chat?.canUnsend(message) != true) {
-                                        return bubble();
-                                      }
-                                      return _MessageActions(
-                                        key: ObjectKey(message),
-                                        onOpen: () => _openMenuFor(message),
-                                        onClose: () => _closeMenuFor(message),
-                                        onRemoved: () =>
-                                            _clearMessageActions(message),
-                                        onUnsend: () =>
-                                            unawaited(unsend(message)),
-                                        builder: (action, openMenu, isOpen) =>
-                                            bubble(
-                                              action: action,
-                                              actionOpen: isOpen,
-                                              onLongPress: openMenu,
-                                            ),
-                                      );
-                                    },
-                                  ),
+                  Positioned.fill(
+                    child: directMode
+                        ? _SessionDirectPanel(
+                            conversationId: directPanel.conversationId,
+                            key: ValueKey(accountSlug),
+                          )
+                        : Column(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsetsDirectional.fromSTEB(
+                                  sessionPanelHorizontalPadding,
+                                  16,
+                                  sessionPanelHorizontalPadding,
+                                  12,
                                 ),
+                                child: _PinnedHintPill(
+                                  text: isKeeper
+                                      ? 'Messages to Everyone — only you can post'
+                                      : 'Messages to Everyone — only the Keeper can post',
+                                ),
+                              ),
+                              Expanded(
+                                child: _MessageScrollEdgeFade(
+                                  child: messages.isEmpty
+                                      ? const Center(
+                                          child: SessionPanelMessage(
+                                            'No messages yet',
+                                          ),
+                                        )
+                                      : ListView.separated(
+                                          controller: scrollController,
+                                          padding: _messageListPadding,
+                                          itemCount: messages.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(height: 14),
+                                          itemBuilder: (context, index) {
+                                            final message = messages[index];
+                                            final canUnsend =
+                                                message.sender &&
+                                                chat?.canUnsend(message) ==
+                                                    true;
+                                            final actionOwner =
+                                                _openMessageMenu ??
+                                                _hoveredMessage;
+                                            MessageBubble bubble({
+                                              Widget? action,
+                                              bool actionOpen = false,
+                                              VoidCallback? openMenu,
+                                              VoidCallback? onSecondaryTap,
+                                            }) => MessageBubble(
+                                              text: message.message,
+                                              timestamp: DateFormat.jm().format(
+                                                DateTime.fromMillisecondsSinceEpoch(
+                                                  message.timestamp,
+                                                ).toLocal(),
+                                              ),
+                                              isOwn: message.sender,
+                                              action: action,
+                                              actionOpen: actionOpen,
+                                              actionSuppressed:
+                                                  actionOwner != null &&
+                                                  actionOwner != message,
+                                              onActionHoverChanged: canUnsend
+                                                  ? (hovered) =>
+                                                        _setMessageHovered(
+                                                          message,
+                                                          hovered,
+                                                        )
+                                                  : null,
+                                              onLongPress: openMenu,
+                                              onSecondaryTap: onSecondaryTap,
+                                            );
+                                            if (!canUnsend) return bubble();
+                                            return MessageActionMenu(
+                                              key: ObjectKey(message),
+                                              onOpen: () =>
+                                                  _openMenuFor(message),
+                                              onClose: () =>
+                                                  _closeMenuFor(message),
+                                              onRemoved: () =>
+                                                  _clearMessageActions(message),
+                                              onUnsend: () =>
+                                                  unawaited(_unsend(message)),
+                                              builder:
+                                                  (action, openMenu, isOpen) =>
+                                                      bubble(
+                                                        action: action,
+                                                        actionOpen: isOpen,
+                                                        openMenu: openMenu,
+                                                        onSecondaryTap:
+                                                            openMenu,
+                                                      ),
+                                            );
+                                          },
+                                        ),
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                      ),
-                    ],
                   ),
                   if (_dropdownOpen)
                     Positioned.fill(
@@ -462,68 +606,41 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
                         child: const ColoredBox(color: Colors.transparent),
                       ),
                     ),
-                  _RecipientDropdownOverlay(
+                  _SessionRecipientDropdownOverlay(
                     animation: _dropdownController,
                     interactive: _dropdownOpen,
+                    directMode: directMode,
                     isKeeper: isKeeper,
-                    threadTarget: threadTarget,
-                    keeperIdentity: keeperIdentity,
-                    localIdentity: localIdentity,
-                    participants: participants,
-                    onSelectEveryone: !canViewEveryone
-                        ? null
-                        : () {
-                            ref
-                                    .read(
-                                      sessionChatThreadTargetProvider.notifier,
-                                    )
-                                    .target =
-                                null;
-                            _setDropdownOpen(false);
-                          },
-                    onSelectParticipant: (identity) {
-                      ref
-                              .read(sessionChatThreadTargetProvider.notifier)
-                              .target =
-                          identity;
-                      _setDropdownOpen(false);
-                    },
+                    keeperSlug: keeperSlug,
+                    selectedConversation: selectedConversation,
+                    conversations: inbox.items,
+                    canSelectEveryone: canSelectEveryone,
+                    onSelectEveryone: _selectEveryone,
+                    onSelectConversation: _selectDirectConversation,
+                    onOpenRecipient: _openDirectConversation,
                   ),
                 ],
               ),
             ),
-            if (!isKeeper &&
-                canViewEveryone &&
-                (isPrivateThread || keeperIsPresent))
-              _ParticipantThreadChip(
-                isPrivateThread: isPrivateThread,
-                // The composer clears the bottom safe area when it is shown.
-                clearBottomSafeArea: !canCompose,
-                onMessageKeeper: () {
-                  final keeper = keeperIdentity;
-                  if (keeper == null || keeper.isEmpty) return;
-                  _setDropdownOpen(false);
-                  ref.read(sessionChatThreadTargetProvider.notifier).target =
-                      keeper;
-                },
-                onViewEveryone: () {
-                  _setDropdownOpen(false);
-                  ref.read(sessionChatThreadTargetProvider.notifier).target =
-                      null;
-                },
+            if (directMode && selectedConversation != null && canSelectEveryone)
+              _SessionThreadSwitchChip(
+                label: 'View Everyone messages',
+                clearBottomSafeArea: false,
+                onTap: _selectEveryone,
+              )
+            else if (!directMode && !isKeeper && keeperSlug != null)
+              _SessionThreadSwitchChip(
+                label: 'Message Keeper privately',
+                clearBottomSafeArea: true,
+                onTap: () => unawaited(_openDirectConversation(keeperSlug)),
               ),
-            if (canCompose)
+            if (!directMode && isKeeper)
               MessageInputBar(
-                // A fresh State per thread, so a private draft can
-                // never be sent to Everyone after a thread switch.
-                key: ValueKey(threadTarget),
-                hintText: _composerHint(
-                  isPrivateThread: isPrivateThread,
-                  threadTarget: threadTarget,
-                  participants: participants,
-                  keeperIdentity: keeperIdentity,
-                ),
-                autofocus: autofocus,
+                autofocus:
+                    defaultTargetPlatform != TargetPlatform.android &&
+                    defaultTargetPlatform != TargetPlatform.iOS &&
+                    defaultTargetPlatform != TargetPlatform.fuchsia,
+                maxLength: 2000,
                 onSend: send,
               ),
           ],
@@ -533,296 +650,89 @@ class _SessionChatPanelState extends ConsumerState<SessionChatPanel>
   }
 }
 
-ParticipantInfo? _participantFor(
-  List<ParticipantInfo> participants,
-  String? identity,
-) {
-  return participants.cast<ParticipantInfo?>().firstWhere(
-    (participant) => participant?.identity == identity,
-    orElse: () => null,
-  );
-}
-
-String _pinnedHint({
-  required bool isKeeper,
-  required bool isPrivateThread,
-  required String? recipientName,
-}) {
-  if (isPrivateThread) {
-    if (!isKeeper) return 'Private messages — only the Keeper can see them';
-    final name = recipientName;
-    return 'Private messages with ${name != null && name.isNotEmpty ? name : 'this participant'}';
-  }
-  if (isKeeper) {
-    return 'Messages to Everyone — only you can post';
-  }
-  return 'Messages to Everyone — only the Keeper can post';
-}
-
-String _composerHint({
-  required bool isPrivateThread,
-  required String? threadTarget,
-  required List<ParticipantInfo> participants,
-  required String? keeperIdentity,
-}) {
-  if (!isPrivateThread) {
-    return 'Message Everyone';
-  }
-  if (threadTarget == keeperIdentity) {
-    return 'Message Keeper privately';
-  }
-  final match = _participantFor(participants, threadTarget);
-  final name = match?.name;
-  if (name != null && name.isNotEmpty) {
-    return 'Message $name privately';
-  }
-  return 'Type a message...';
-}
-
-class _MessageActions extends StatefulWidget {
-  const _MessageActions({
-    required this.onUnsend,
-    required this.onOpen,
-    required this.onClose,
-    required this.onRemoved,
-    required this.builder,
-    super.key,
-  });
-
-  final VoidCallback onUnsend;
-  final ValueGetter<bool> onOpen;
-  final VoidCallback onClose;
-  final VoidCallback onRemoved;
-  final Widget Function(Widget action, VoidCallback openMenu, bool isOpen)
-  builder;
-
-  @override
-  State<_MessageActions> createState() => _MessageActionsState();
-}
-
-class _MessageActionsState extends State<_MessageActions> {
-  final _portal = OverlayPortalController();
-  final _triggerFocus = FocusNode();
-  final _optionFocus = FocusNode();
-
-  @override
-  void dispose() {
-    widget.onRemoved();
-    _optionFocus.dispose();
-    _triggerFocus.dispose();
-    super.dispose();
-  }
-
-  void _show() {
-    if (widget.onOpen()) setState(_portal.show);
-  }
-
-  void _dismiss({bool restoreFocus = false}) {
-    if (!_portal.isShowing) return;
-    setState(_portal.hide);
-    widget.onClose();
-    if (restoreFocus) _triggerFocus.requestFocus();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final trigger = TextFieldTapRegion(
-      child: OverlayPortal.overlayChildLayoutBuilder(
-        controller: _portal,
-        overlayChildBuilder: (context, info) {
-          final anchor = MatrixUtils.transformRect(
-            info.childPaintTransform,
-            Offset.zero & info.childSize,
-          );
-          return CustomSingleChildLayout(
-            delegate: _MessagePopupPosition(
-              anchor: anchor,
-              bottomInset: MediaQuery.viewInsetsOf(context).bottom,
-              rtl: Directionality.of(context) == TextDirection.rtl,
-            ),
-            child: TapRegion(
-              groupId: _portal,
-              onTapOutside: (_) => _dismiss(),
-              child: TextFieldTapRegion(
-                child: CallbackShortcuts(
-                  bindings: {
-                    const SingleActivator(LogicalKeyboardKey.escape): () =>
-                        _dismiss(restoreFocus: true),
-                  },
-                  child: DecoratedBox(
-                    decoration: _chatPopupDecoration,
-                    child: Material(
-                      color: AppTheme.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: _chatPopupDecoration.borderRadius!,
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: Padding(
-                        padding: const EdgeInsets.all(_recipientRowInset),
-                        child: TextButton(
-                          focusNode: _optionFocus,
-                          onPressed: () {
-                            _dismiss();
-                            widget.onUnsend();
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppTheme.errorColor,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: _recipientRowHorizontalPadding,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                _recipientRowRadius,
-                              ),
-                            ),
-                          ),
-                          child: const Text(
-                            'Unsend',
-                            style: TextStyle(decoration: TextDecoration.none),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-        child: TapRegion(
-          groupId: _portal,
-          child: IconButton(
-            key: const ValueKey('session-message-more'),
-            focusNode: _triggerFocus,
-
-            visualDensity: VisualDensity.compact,
-            onPressed: () {
-              if (_portal.isShowing) {
-                _dismiss();
-                return;
-              }
-              _show();
-              if (_portal.isShowing && _triggerFocus.hasFocus) {
-                _optionFocus.requestFocus();
-              }
-            },
-            color: AppTheme.slate,
-            icon: Semantics(
-              label: 'More message actions',
-              child: const RotatedBox(
-                quarterTurns: 1,
-                child: TotemIcon(TotemIcons.more, size: 14),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return widget.builder(trigger, _show, _portal.isShowing);
-  }
-}
-
-class _MessagePopupPosition extends SingleChildLayoutDelegate {
-  _MessagePopupPosition({
-    required this.anchor,
-    required this.bottomInset,
-    required this.rtl,
-  });
-
-  final Rect anchor;
-  final double bottomInset;
-  final bool rtl;
-  static const _margin = 8.0;
-  static const _gap = 4.0;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(
-        maxWidth: math.max(0, constraints.maxWidth - 2 * _margin),
-        maxHeight: math.max(
-          0,
-          constraints.maxHeight - bottomInset - 2 * _margin,
-        ),
-      );
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final maxX = math.max(_margin, size.width - childSize.width - _margin);
-    final maxY = math.max(
-      _margin,
-      size.height - bottomInset - childSize.height - _margin,
-    );
-    final below = anchor.bottom + _gap;
-    final y = below <= maxY ? below : anchor.top - _gap - childSize.height;
-    final x = rtl ? anchor.right - childSize.width : anchor.left;
-    return Offset(x.clamp(_margin, maxX), y.clamp(_margin, maxY));
-  }
-
-  @override
-  bool shouldRelayout(_MessagePopupPosition oldDelegate) =>
-      anchor != oldDelegate.anchor ||
-      bottomInset != oldDelegate.bottomInset ||
-      rtl != oldDelegate.rtl;
-}
-
 class _SessionChatHeader extends StatelessWidget {
   const _SessionChatHeader({
+    required this.directMode,
     required this.isKeeper,
-    required this.threadTarget,
-    required this.keeperIdentity,
-    required this.participants,
+    required this.keeperSlug,
     required this.dropdownOpen,
-    required this.onClose,
     required this.onToggleDropdown,
+    required this.selectedConversation,
+    required this.onClose,
   });
 
+  final bool directMode;
   final bool isKeeper;
-  final String? threadTarget;
-  final String? keeperIdentity;
-  final List<ParticipantInfo> participants;
+  final String? keeperSlug;
   final bool dropdownOpen;
-  final VoidCallback onClose;
   final VoidCallback onToggleDropdown;
+  final ConversationSummarySchema? selectedConversation;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
+    final title = directMode
+        ? selectedConversation?.peer.name ?? 'People'
+        : 'Everyone';
+    final showKeeperSubtitle =
+        !isKeeper && selectedConversation?.peer.slug == keeperSlug;
+    final subtitle = showKeeperSubtitle ? 'Keeper' : null;
+    final avatar = directMode
+        ? selectedConversation == null
+              ? const _DirectMessagesAvatar()
+              : UserAvatar.custom(
+                  seed: selectedConversation!.peer.profileAvatarSeed,
+                  radius: 16,
+                  borderWidth: 0,
+                )
+        : const _EveryoneAvatar();
+
     return SessionPanelHeader(
       onClose: onClose,
       closeLabel: 'Close chat',
-      // The whole selector toggles the menu. Its expanded title makes it fill
-      // the header up to the divider, so the chevron marks the selector's
-      // trailing edge instead of trailing the label.
-      title: InkWell(
-        onTap: onToggleDropdown,
-        borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: _headerSelectorMinHeight,
-          ),
-          child: Row(
-            spacing: 12.0,
-            children: [
-              _HeaderAvatar(threadTarget: threadTarget),
-              Expanded(
-                child: _HeaderTitle(
-                  threadTarget: threadTarget,
-                  keeperIdentity: keeperIdentity,
-                  isKeeper: isKeeper,
-                  participants: participants,
+      title: Semantics(
+        button: true,
+        expanded: dropdownOpen,
+        child: InkWell(
+          key: const ValueKey('session-chat-recipient-selector'),
+          onTap: onToggleDropdown,
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              spacing: 12,
+              children: [
+                avatar,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: sessionPanelTitleStyle,
+                      ),
+                      if (subtitle != null)
+                        const Text('Keeper', style: sessionPanelSubtitleStyle),
+                    ],
+                  ),
                 ),
-              ),
-              AnimatedRotation(
-                key: const ValueKey('session-chat-recipient-chevron'),
-                turns: dropdownOpen ? 0.5 : 0,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: const TotemIcon(
-                  TotemIcons.chevronDown,
-                  size: 12,
-                  color: AppTheme.gray,
+                AnimatedRotation(
+                  key: const ValueKey('session-chat-recipient-chevron'),
+                  turns: dropdownOpen ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: const TotemIcon(
+                    TotemIcons.chevronDown,
+                    size: 12,
+                    color: AppTheme.gray,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -830,17 +740,326 @@ class _SessionChatHeader extends StatelessWidget {
   }
 }
 
-class _HeaderAvatar extends StatelessWidget {
-  const _HeaderAvatar({required this.threadTarget});
+class _SessionRecipientDropdownOverlay extends ConsumerStatefulWidget {
+  const _SessionRecipientDropdownOverlay({
+    required this.animation,
+    required this.interactive,
+    required this.directMode,
+    required this.isKeeper,
+    required this.keeperSlug,
+    required this.selectedConversation,
+    required this.conversations,
+    required this.canSelectEveryone,
+    required this.onSelectEveryone,
+    required this.onSelectConversation,
+    required this.onOpenRecipient,
+  });
 
-  final String? threadTarget;
+  final Animation<double> animation;
+  final bool interactive;
+  final bool directMode;
+  final bool isKeeper;
+  final String? keeperSlug;
+  final ConversationSummarySchema? selectedConversation;
+  final List<ConversationSummarySchema> conversations;
+  final bool canSelectEveryone;
+  final VoidCallback onSelectEveryone;
+  final ValueChanged<String> onSelectConversation;
+  final ValueChanged<String> onOpenRecipient;
+
+  @override
+  ConsumerState<_SessionRecipientDropdownOverlay> createState() =>
+      _SessionRecipientDropdownOverlayState();
+}
+
+class _SessionRecipientDropdownOverlayState
+    extends ConsumerState<_SessionRecipientDropdownOverlay> {
+  final _searchController = TextEditingController();
+  String? _search;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (threadTarget == null) {
-      return const _EveryoneAvatar();
-    }
-    return _ParticipantAvatar(identity: threadTarget!);
+    final availableHeight =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    final maxMenuHeight = math.max(0.0, availableHeight * 0.6);
+    final recipients = widget.interactive && _search != null
+        ? ref.watch(recipientsProvider(_search))
+        : null;
+
+    return AnimatedBuilder(
+      animation: widget.animation,
+      builder: (context, child) {
+        final value = widget.animation.value.clamp(0.0, 1.0);
+        if (value <= 0) return const SizedBox.shrink();
+        return PositionedDirectional(
+          top: 10,
+          start: _recipientMenuLeading,
+          end: sessionPanelHorizontalPadding,
+          child: IgnorePointer(
+            ignoring: !widget.interactive || value < 0.5,
+            child: Opacity(
+              opacity: value,
+              child: Transform.scale(
+                alignment: Alignment.topCenter,
+                scale: 0.96 + (0.04 * value),
+                child: child,
+              ),
+            ),
+          ),
+        );
+      },
+      child: DecoratedBox(
+        decoration: _chatPopupDecoration,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(_recipientMenuRadius),
+          child: Material(
+            color: AppTheme.white,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxMenuHeight),
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (_search != null &&
+                      notification.metrics.maxScrollExtent > 0 &&
+                      notification.metrics.extentAfter < 80 &&
+                      recipients?.hasLoaded == true &&
+                      recipients!.items.length < recipients.count &&
+                      !recipients.isLoadingMore) {
+                    ref
+                        .read(recipientsProvider(_search).notifier)
+                        .loadNextPage();
+                  }
+                  return false;
+                },
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  children: [
+                    _SessionRecipientMenuRow(
+                      selected: !widget.directMode,
+                      title: 'Everyone',
+                      subtitle: widget.isKeeper
+                          ? 'Messages to Everyone'
+                          : 'Messages from the Keeper',
+                      leading: const _EveryoneAvatar(),
+                      onPressed: widget.canSelectEveryone
+                          ? widget.onSelectEveryone
+                          : null,
+                    ),
+                    for (final conversation in widget.conversations)
+                      _SessionRecipientMenuRow(
+                        selected:
+                            widget.directMode &&
+                            widget.selectedConversation?.id == conversation.id,
+                        title: conversation.peer.name.isEmpty
+                            ? 'Unknown User'
+                            : conversation.peer.name,
+                        subtitle:
+                            !widget.isKeeper &&
+                                conversation.peer.slug == widget.keeperSlug
+                            ? 'Keeper'
+                            : 'Private messages',
+                        unread: conversation.isUnread,
+                        leading: UserAvatar.custom(
+                          seed: conversation.peer.profileAvatarSeed,
+                          radius: 16,
+                          borderWidth: 0,
+                        ),
+                        onPressed: () =>
+                            widget.onSelectConversation(conversation.id),
+                      ),
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        16,
+                        8,
+                        16,
+                        8,
+                      ),
+                      child: TextField(
+                        controller: _searchController,
+                        decoration: const InputDecoration(
+                          hintText: 'Find people',
+                          isDense: true,
+                        ),
+                        onChanged: (value) => setState(() {
+                          _search = value.trim().isEmpty ? null : value.trim();
+                        }),
+                      ),
+                    ),
+                    if (_search != null) ...[
+                      if (recipients?.isLoading == true)
+                        const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: LoadingIndicator(),
+                        )
+                      else if (recipients?.error != null)
+                        ListTile(
+                          title: const Text('Could not load people'),
+                          trailing: TextButton(
+                            onPressed: () =>
+                                ref.invalidate(recipientsProvider(_search)),
+                            child: const Text('Retry'),
+                          ),
+                        )
+                      else if (recipients?.items.isEmpty ?? true)
+                        const ListTile(title: Text('No people found'))
+                      else
+                        for (final recipient in recipients!.items)
+                          _SessionRecipientMenuRow(
+                            selected: false,
+                            title: recipient.name,
+                            subtitle:
+                                recipient.recentSessionTitle ??
+                                'Start a private conversation',
+                            leading: UserAvatar.custom(
+                              seed: recipient.profileAvatarSeed,
+                              radius: 16,
+                              borderWidth: 0,
+                            ),
+                            onPressed: recipient.slug == null
+                                ? null
+                                : () => widget.onOpenRecipient(recipient.slug!),
+                          ),
+                      if (recipients?.isLoadingMore == true)
+                        const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: LoadingIndicator(),
+                        )
+                      else if (recipients?.hasLoaded == true &&
+                          recipients!.items.length < recipients.count)
+                        ListTile(
+                          title: const Text('Load more people'),
+                          onTap: () => ref
+                              .read(recipientsProvider(_search).notifier)
+                              .loadNextPage(),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionRecipientMenuRow extends StatelessWidget {
+  const _SessionRecipientMenuRow({
+    required this.selected,
+    required this.title,
+    required this.subtitle,
+    required this.leading,
+    required this.onPressed,
+    this.unread = false,
+  });
+
+  final bool selected;
+  final String title;
+  final String subtitle;
+  final Widget leading;
+  final VoidCallback? onPressed;
+  final bool unread;
+
+  @override
+  Widget build(BuildContext context) {
+    const shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(_recipientRowRadius)),
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selected,
+      enabled: onPressed != null,
+      inMutuallyExclusiveGroup: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _recipientRowInset,
+          vertical: 2,
+        ),
+        child: Material(
+          color: selected ? AppTheme.messagePurpleLight : AppTheme.white,
+          shape: shape,
+          child: Opacity(
+            opacity: onPressed == null ? 0.5 : 1,
+            child: InkWell(
+              onTap: onPressed,
+              customBorder: shape,
+              splashColor: AppTheme.mauve.withValues(alpha: 0.16),
+              highlightColor: AppTheme.mauve.withValues(alpha: 0.10),
+              hoverColor: AppTheme.mauve.withValues(alpha: 0.06),
+              focusColor: AppTheme.mauve.withValues(alpha: 0.10),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.symmetric(
+                  horizontal: _recipientRowHorizontalPadding,
+                  vertical: _recipientRowVerticalPadding,
+                ),
+                child: Row(
+                  children: [
+                    leading,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 4,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.slate,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.gray,
+                              fontSize: 11,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (selected)
+                      const TotemIcon(
+                        TotemIcons.checkmark,
+                        size: 16,
+                        color: AppTheme.mauve,
+                      )
+                    else if (unread)
+                      Semantics(
+                        label: 'Unread',
+                        child: const SizedBox.square(
+                          dimension: 8,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: AppTheme.mauve,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -848,84 +1067,184 @@ class _EveryoneAvatar extends StatelessWidget {
   const _EveryoneAvatar();
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 32,
-      height: 32,
-      decoration: const BoxDecoration(
-        color: AppTheme.mauve,
-        shape: BoxShape.circle,
-      ),
-      alignment: Alignment.center,
-      child: const TotemIcon(TotemIcons.chat, size: 18, color: AppTheme.white),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    width: 32,
+    height: 32,
+    alignment: Alignment.center,
+    decoration: const BoxDecoration(
+      color: AppTheme.mauve,
+      shape: BoxShape.circle,
+    ),
+    child: const TotemIcon(TotemIcons.chat, size: 18, color: AppTheme.white),
+  );
 }
 
-class _ParticipantAvatar extends ConsumerWidget {
-  const _ParticipantAvatar({required this.identity});
-
-  final String identity;
-  static const double radius = 16;
+class _DirectMessagesAvatar extends StatelessWidget {
+  const _DirectMessagesAvatar();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return UserAvatar.slug(identity, radius: radius, borderWidth: 0);
-  }
+  Widget build(BuildContext context) => Container(
+    width: 32,
+    height: 32,
+    alignment: Alignment.center,
+    decoration: const BoxDecoration(
+      color: AppTheme.messagePurpleLight,
+      shape: BoxShape.circle,
+    ),
+    child: const TotemIcon(
+      TotemIcons.messages,
+      size: 18,
+      color: AppTheme.mauve,
+    ),
+  );
 }
 
-class _HeaderTitle extends StatelessWidget {
-  const _HeaderTitle({
-    required this.threadTarget,
-    required this.keeperIdentity,
-    required this.isKeeper,
-    required this.participants,
+class _PinnedHintPill extends StatelessWidget {
+  const _PinnedHintPill({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Container(
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: 16,
+        vertical: 5,
+      ),
+      decoration: BoxDecoration(
+        color: AppTheme.messageDaySeparatorBg,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          color: AppTheme.gray,
+          fontSize: 12,
+          height: 1.2,
+          fontWeight: FontWeight.w400,
+        ),
+      ),
+    ),
+  );
+}
+
+class _SessionThreadSwitchChip extends StatelessWidget {
+  const _SessionThreadSwitchChip({
+    required this.label,
+    required this.clearBottomSafeArea,
+    required this.onTap,
   });
 
-  final String? threadTarget;
-  final String? keeperIdentity;
-  final bool isKeeper;
-  final List<ParticipantInfo> participants;
+  final String label;
+  final bool clearBottomSafeArea;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    left: false,
+    right: false,
+    bottom: clearBottomSafeArea,
+    child: Padding(
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: sessionPanelHorizontalPadding,
+        vertical: _messageChromeGap,
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(33),
+            boxShadow: const [
+              BoxShadow(
+                color: Color.fromRGBO(0, 0, 0, 0.25),
+                offset: Offset(2, 2),
+                blurRadius: 2,
+              ),
+            ],
+          ),
+          child: Material(
+            color: AppTheme.mauve,
+            borderRadius: BorderRadius.circular(33),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(33),
+              splashColor: AppTheme.white.withValues(alpha: 0.22),
+              highlightColor: AppTheme.white.withValues(alpha: 0.12),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.symmetric(
+                  horizontal: 15,
+                  vertical: 10,
+                ),
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppTheme.white,
+                    fontSize: 12,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SessionDirectPanel extends ConsumerStatefulWidget {
+  const _SessionDirectPanel({super.key, required this.conversationId});
+
+  final String? conversationId;
+
+  @override
+  ConsumerState<_SessionDirectPanel> createState() =>
+      _SessionDirectPanelState();
+}
+
+class _SessionDirectPanelState extends ConsumerState<_SessionDirectPanel> {
+  String? _loadedAccountSlug;
 
   @override
   Widget build(BuildContext context) {
-    if (threadTarget == null) {
-      return const Text(
-        'Everyone',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: sessionPanelTitleStyle,
+    final id = widget.conversationId;
+    if (id == null) {
+      return const Center(
+        child: SessionPanelMessage('Choose a person from the menu'),
       );
     }
 
-    final match = _participantFor(participants, threadTarget);
-    final name = (match?.name != null && match!.name.isNotEmpty)
-        ? match.name
-        : threadTarget!;
-    final showKeeperSubtitle = !isKeeper && threadTarget == keeperIdentity;
-
-    if (!showKeeperSubtitle) {
-      return Text(
-        name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: sessionPanelTitleStyle,
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: sessionPanelTitleStyle,
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
+    final conversation = ref.watch(messageConversationProvider(id));
+    final preserveConversation = _loadedAccountSlug == accountSlug;
+    return conversation.when(
+      skipLoadingOnReload: preserveConversation,
+      skipError: preserveConversation,
+      loading: () => const LoadingIndicator(),
+      error: (_, _) => Center(
+        child: TextButton(
+          onPressed: () => ref.invalidate(messageConversationProvider(id)),
+          child: const Text('Could not load conversation. Retry'),
         ),
-        const Text('Keeper', style: sessionPanelSubtitleStyle),
-      ],
+      ),
+      data: (item) {
+        _loadedAccountSlug = accountSlug;
+        return PrivateThreadContent(
+          key: ValueKey(item.id),
+          conversationId: item.id,
+          canSend: item.canSend,
+          padding: _messageListPadding,
+          itemSpacing: 14,
+          composerHint: item.canSend
+              ? 'Message privately'
+              : 'Messaging is unavailable',
+        );
+      },
     );
   }
 }
@@ -985,336 +1304,6 @@ class _MessageEdgeFadeBand extends StatelessWidget {
                 cream.withValues(alpha: 0),
               ],
               stops: const [0, 0.4, 1],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PinnedHintPill extends StatelessWidget {
-  const _PinnedHintPill({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        padding: const EdgeInsetsDirectional.symmetric(
-          horizontal: 16,
-          vertical: 5,
-        ),
-        decoration: BoxDecoration(
-          color: AppTheme.messageDaySeparatorBg,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Text(
-          text,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: AppTheme.gray,
-            fontSize: 12,
-            height: 1.2,
-            fontWeight: FontWeight.w400,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ParticipantThreadChip extends StatelessWidget {
-  const _ParticipantThreadChip({
-    required this.isPrivateThread,
-    required this.clearBottomSafeArea,
-    required this.onMessageKeeper,
-    required this.onViewEveryone,
-  });
-
-  final bool isPrivateThread;
-
-  /// Whether the chip is the panel's last row and must clear the home
-  /// indicator or gesture bar itself.
-  final bool clearBottomSafeArea;
-  final VoidCallback onMessageKeeper;
-  final VoidCallback onViewEveryone;
-
-  @override
-  Widget build(BuildContext context) {
-    final label = isPrivateThread
-        ? 'View Everyone messages'
-        : 'Message Keeper privately';
-    const radius = 33.0;
-    // Inset like the messages above it. Side safe areas are left to the
-    // panel's container, as for the header, hint and messages, so the chip
-    // stays aligned with them.
-    return SafeArea(
-      top: false,
-      left: false,
-      right: false,
-      bottom: clearBottomSafeArea,
-      child: Padding(
-        padding: const EdgeInsetsDirectional.symmetric(
-          horizontal: sessionPanelHorizontalPadding,
-          vertical: _messageChromeGap,
-        ),
-        child: Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color.fromRGBO(0, 0, 0, 0.25),
-                  offset: Offset(2, 2),
-                  blurRadius: 2,
-                ),
-              ],
-            ),
-            child: Material(
-              color: AppTheme.mauve,
-              borderRadius: BorderRadius.circular(radius),
-              child: InkWell(
-                onTap: isPrivateThread ? onViewEveryone : onMessageKeeper,
-                borderRadius: BorderRadius.circular(radius),
-                splashColor: AppTheme.white.withValues(alpha: 0.22),
-                highlightColor: AppTheme.white.withValues(alpha: 0.12),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.symmetric(
-                    horizontal: 15,
-                    vertical: 10,
-                  ),
-                  child: Text(
-                    label,
-                    style: const TextStyle(
-                      color: AppTheme.white,
-                      fontSize: 12,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RecipientDropdownOverlay extends StatelessWidget {
-  const _RecipientDropdownOverlay({
-    required this.animation,
-    required this.interactive,
-    required this.isKeeper,
-    required this.threadTarget,
-    required this.keeperIdentity,
-    required this.localIdentity,
-    required this.participants,
-    required this.onSelectEveryone,
-    required this.onSelectParticipant,
-  });
-
-  final Animation<double> animation;
-  final bool interactive;
-  final bool isKeeper;
-  final String? threadTarget;
-  final String? keeperIdentity;
-  final String? localIdentity;
-  final List<ParticipantInfo> participants;
-  final VoidCallback? onSelectEveryone;
-  final ValueChanged<String> onSelectParticipant;
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = <ParticipantInfo>[];
-    if (isKeeper) {
-      for (final participant in participants) {
-        if (participant.identity == localIdentity) continue;
-        rows.add(participant);
-      }
-    } else if (keeperIdentity != null) {
-      final keeper = _participantFor(participants, keeperIdentity);
-      if (keeper != null) {
-        rows.add(keeper);
-      }
-    }
-
-    final count = participants.length;
-    final countLabel = '$count ${count == 1 ? 'participant' : 'participants'}';
-    final availableHeight =
-        MediaQuery.sizeOf(context).height -
-        MediaQuery.viewInsetsOf(context).bottom;
-    final maxMenuHeight = math.max(
-      0.0,
-      // height * recipient menu max height factor
-      availableHeight * 0.6,
-    );
-
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, child) {
-        final t = animation.value.clamp(0.0, 1.0);
-        if (t <= 0) {
-          return const SizedBox.shrink();
-        }
-        return PositionedDirectional(
-          top: 10,
-          start: _recipientMenuLeading,
-          end: sessionPanelHorizontalPadding,
-          child: IgnorePointer(
-            ignoring: !interactive || t < 0.5,
-            child: Opacity(
-              opacity: t,
-              child: Transform.scale(
-                alignment: Alignment.topCenter,
-                scale: 0.96 + (0.04 * t),
-                child: child,
-              ),
-            ),
-          ),
-        );
-      },
-      child: DecoratedBox(
-        decoration: _chatPopupDecoration,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(_recipientMenuRadius),
-          child: Material(
-            color: AppTheme.white,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: maxMenuHeight),
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                itemCount: rows.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return _RecipientRow(
-                      selected: threadTarget == null,
-                      title: 'Everyone',
-                      subtitle: onSelectEveryone == null
-                          ? 'Available when more participants join'
-                          : isKeeper
-                          ? '$countLabel · messages to everyone'
-                          : '$countLabel · messages from the Keeper',
-                      leading: const _EveryoneAvatar(),
-                      onTap: onSelectEveryone,
-                    );
-                  }
-
-                  final participant = rows[index - 1];
-                  return _RecipientRow(
-                    selected: threadTarget == participant.identity,
-                    title: participant.name.isNotEmpty
-                        ? participant.name
-                        : participant.identity,
-                    subtitle: isKeeper
-                        ? 'Private messages'
-                        : 'Private messages with the Keeper',
-                    leading: _ParticipantAvatar(identity: participant.identity),
-                    onTap: () => onSelectParticipant(participant.identity),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _RecipientRow extends StatelessWidget {
-  const _RecipientRow({
-    required this.selected,
-    required this.title,
-    required this.leading,
-    required this.onTap,
-    this.subtitle,
-  });
-
-  final bool selected;
-  final String title;
-  final String? subtitle;
-  final Widget leading;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    // Inset the selection from the menu card so it reads against white siblings.
-    final fill = selected ? AppTheme.messagePurpleLight : AppTheme.white;
-    const shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(_recipientRowRadius)),
-    );
-    return Semantics(
-      container: true,
-      button: true,
-      selected: selected,
-      enabled: onTap != null,
-      inMutuallyExclusiveGroup: true,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: _recipientRowInset,
-          vertical: 2,
-        ),
-        child: Material(
-          color: fill,
-          shape: shape,
-          child: Opacity(
-            opacity: onTap == null ? 0.5 : 1,
-            child: InkWell(
-              onTap: onTap,
-              customBorder: shape,
-              splashColor: AppTheme.mauve.withValues(alpha: 0.16),
-              highlightColor: AppTheme.mauve.withValues(alpha: 0.10),
-              hoverColor: AppTheme.mauve.withValues(alpha: 0.06),
-              focusColor: AppTheme.mauve.withValues(alpha: 0.10),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.symmetric(
-                  horizontal: _recipientRowHorizontalPadding,
-                  vertical: _recipientRowVerticalPadding,
-                ),
-                child: Row(
-                  children: [
-                    leading,
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 4,
-                        children: [
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              color: AppTheme.slate,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (subtitle != null)
-                            Text(
-                              subtitle!,
-                              style: const TextStyle(
-                                color: AppTheme.gray,
-                                fontSize: 11,
-                                height: 1.3,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (selected)
-                      const TotemIcon(
-                        TotemIcons.checkmark,
-                        size: 16,
-                        color: AppTheme.mauve,
-                      ),
-                  ],
-                ),
-              ),
             ),
           ),
         ),

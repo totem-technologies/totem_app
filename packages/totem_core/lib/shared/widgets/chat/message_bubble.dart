@@ -21,10 +21,13 @@ class MessageBubble extends StatefulWidget {
     required this.timestamp,
     required this.isOwn,
     this.action,
+    this.edited = false,
+    this.deleted = false,
     this.actionOpen = false,
     this.actionSuppressed = false,
     this.onActionHoverChanged,
     this.onLongPress,
+    this.onSecondaryTap,
     super.key,
   });
 
@@ -32,10 +35,13 @@ class MessageBubble extends StatefulWidget {
   final String timestamp;
   final bool isOwn;
   final Widget? action;
+  final bool edited;
+  final bool deleted;
   final bool actionOpen;
   final bool actionSuppressed;
   final ValueChanged<bool>? onActionHoverChanged;
   final VoidCallback? onLongPress;
+  final VoidCallback? onSecondaryTap;
 
   static const double _ownMaxWidthFactor = 0.84;
   static const double _receivedMaxWidthFactor = 0.86;
@@ -55,6 +61,7 @@ class _MessageBubbleState extends State<MessageBubble> {
   late List<TapGestureRecognizer> _recognizers;
   bool _hovered = false;
   bool _actionFocused = false;
+  bool _hasTextSelection = false;
 
   @override
   void initState() {
@@ -66,6 +73,7 @@ class _MessageBubbleState extends State<MessageBubble> {
   void didUpdateWidget(covariant MessageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.text == widget.text) return;
+    _hasTextSelection = false;
     _disposeRecognizers();
     _createRecognizers();
   }
@@ -140,10 +148,15 @@ class _MessageBubbleState extends State<MessageBubble> {
 
   List<InlineSpan> _messageSpans() {
     final messageStyle = TextStyle(
-      color: widget.isOwn ? AppTheme.messagePurpleText : AppTheme.slate,
+      color: widget.deleted
+          ? AppTheme.textMuted
+          : widget.isOwn
+          ? AppTheme.messagePurpleText
+          : AppTheme.slate,
       fontSize: 16,
       height: 1.5,
       fontWeight: FontWeight.w400,
+      fontStyle: widget.deleted ? FontStyle.italic : null,
     );
     final linkColor = widget.isOwn ? AppTheme.messagePurple : AppTheme.mauve;
     final linkStyle = messageStyle.copyWith(
@@ -180,6 +193,14 @@ class _MessageBubbleState extends State<MessageBubble> {
     if (cursor < widget.text.length) {
       spans.add(
         TextSpan(text: widget.text.substring(cursor), style: messageStyle),
+      );
+    }
+    if (widget.edited && !widget.deleted) {
+      spans.add(
+        TextSpan(
+          text: ' (edited)',
+          style: messageStyle.copyWith(fontStyle: FontStyle.italic),
+        ),
       );
     }
     return spans.isEmpty
@@ -252,6 +273,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                       SelectableText.rich(
                         TextSpan(children: _messageSpans()),
                         textWidthBasis: TextWidthBasis.longestLine,
+                        onSelectionChanged: (selection, _) {
+                          _hasTextSelection = !selection.isCollapsed;
+                        },
                       ),
                       SizedBox(height: widget.isOwn ? 11 : 5),
                       _footer(),
@@ -262,34 +286,46 @@ class _MessageBubbleState extends State<MessageBubble> {
             ),
           );
           final action = widget.action;
-          if (action == null) return bubble;
           final onLongPress = widget.onLongPress;
+          final onSecondaryTap = widget.onSecondaryTap;
+          final pressableBubble = Semantics(
+            onLongPress: onLongPress,
+            child: Listener(
+              onPointerDown: (event) {
+                if (event.kind == PointerDeviceKind.mouse &&
+                    (event.buttons & kSecondaryButton) != 0 &&
+                    !_hasTextSelection) {
+                  onSecondaryTap?.call();
+                }
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                child: onLongPress == null
+                    ? bubble
+                    : Stack(
+                        children: [
+                          bubble,
+                          // Give touch long presses priority without blocking selection.
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              supportedDevices: const {
+                                PointerDeviceKind.touch,
+                                PointerDeviceKind.stylus,
+                              },
+                              excludeFromSemantics: true,
+                              onLongPress: onLongPress,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+          if (action == null) return pressableBubble;
           final showAction =
               !widget.actionSuppressed &&
               (widget.actionOpen || _hovered || _actionFocused);
-          final pressableBubble = onLongPress == null
-              ? bubble
-              : Semantics(
-                  onLongPress: onLongPress,
-                  child: Stack(
-                    children: [
-                      bubble,
-                      // The translucent layer gets first chance at touch long presses,
-                      // without blocking taps, drags, or mouse selection on the text.
-                      Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          supportedDevices: const {
-                            PointerDeviceKind.touch,
-                            PointerDeviceKind.stylus,
-                          },
-                          excludeFromSemantics: true,
-                          onLongPress: onLongPress,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
           return MouseRegion(
             onEnter: (event) {
               if (event.kind == PointerDeviceKind.mouse) {
@@ -313,7 +349,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                     axis: Axis.vertical,
                   )?.position,
                   child: Focus(
-                    canRequestFocus: false,
                     onFocusChange: (focused) =>
                         setState(() => _actionFocused = focused),
                     child: IgnorePointer(

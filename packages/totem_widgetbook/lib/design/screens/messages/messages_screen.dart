@@ -1,16 +1,15 @@
 // Catalog-only copy of the main-tab Messages UI from
 // packages/totem_app/lib/features/messages/screens/messages_screen.dart.
 // Keep it in sync with the app; navigation calls are removed.
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/providers/conversations_provider.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
-
-import 'chat_card.dart';
-import 'message_mocks.dart';
-import 'message_search_field.dart';
+import 'package:totem_widgetbook/design/screens/messages/chat_card.dart';
+import 'package:totem_widgetbook/design/screens/messages/message_mocks.dart';
+import 'package:totem_widgetbook/design/screens/messages/message_search_field.dart';
 
 class MessagesScreen extends ConsumerWidget {
   const MessagesScreen({
@@ -25,7 +24,7 @@ class MessagesScreen extends ConsumerWidget {
   final String? selectedConversationId;
 
   /// Split layout: called when a conversation is tapped.
-  final ValueChanged<Conversation>? onConversationTap;
+  final ValueChanged<ConversationSummarySchema>? onConversationTap;
 
   /// Split layout: keeps the list above the bottom tab bar, which the
   /// screen otherwise draws behind (the tab shell uses extendBody).
@@ -38,7 +37,7 @@ class MessagesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final asyncConversations = ref.watch(conversationsProvider);
+    final conversations = ref.watch(inboxUnreadProvider('catalog')).items;
 
     return Scaffold(
       backgroundColor: splitPane ? AppTheme.surfaceCard : AppTheme.cream,
@@ -106,20 +105,15 @@ class MessagesScreen extends ConsumerWidget {
             ),
           ),
           Expanded(
-            child: asyncConversations.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (_, _) =>
-                  const Center(child: Text('Could not load messages.')),
-              data: (conversations) => conversations.isEmpty
-                  ? const _EmptyState()
-                  : _ConversationList(
-                      conversations: conversations,
-                      selectedConversationId: selectedConversationId,
-                      onConversationTap: onConversationTap,
-                      reserveBottomNavSpace: reserveBottomNavSpace,
-                      flatRows: splitPane,
-                    ),
-            ),
+            child: conversations.isEmpty
+                ? const _EmptyState()
+                : _ConversationList(
+                    conversations: conversations,
+                    selectedConversationId: selectedConversationId,
+                    onConversationTap: onConversationTap,
+                    reserveBottomNavSpace: reserveBottomNavSpace,
+                    flatRows: splitPane,
+                  ),
           ),
         ],
       ),
@@ -233,9 +227,9 @@ class _ConversationList extends StatelessWidget {
     this.flatRows = false,
   });
 
-  final List<Conversation> conversations;
+  final List<ConversationSummarySchema> conversations;
   final String? selectedConversationId;
-  final ValueChanged<Conversation>? onConversationTap;
+  final ValueChanged<ConversationSummarySchema>? onConversationTap;
   final bool reserveBottomNavSpace;
   final bool flatRows;
 
@@ -255,19 +249,18 @@ class _ConversationList extends StatelessWidget {
       itemBuilder: (context, index) {
         final conv = conversations[index];
         final lastMsg = conv.lastMessage;
-        final preview = lastMsg == null
-            ? ''
-            : lastMsg.isOwn
-            ? 'You: ${lastMsg.text}'
-            : lastMsg.text;
+        final preview = lastMsg?.text ?? '';
 
         return ChatCard(
-          name: conv.peer.name.value ?? 'Unknown',
+          name: conv.peer.name,
           lastMessage: preview,
-          timestamp: conv.updatedAt,
+          timestamp:
+              conv.latestActivityAt ??
+              conv.lastMessage?.sentAt ??
+              DateTime.fromMillisecondsSinceEpoch(0),
           avatarSeed: conv.peer.profileAvatarSeed,
-          unreadCount: conv.unreadCount,
-          isOwnLastMessage: lastMsg?.isOwn ?? false,
+          unreadCount: conv.isUnread ? 1 : 0,
+
           onTap: onConversationTap == null
               ? () {}
               : () => onConversationTap!(conv),

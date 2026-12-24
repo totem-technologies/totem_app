@@ -2,6 +2,7 @@ import 'package:checks/checks.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/shared/widgets/chat/message_bubble.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -212,6 +213,155 @@ void main() {
     check(
       tester.binding.mouseTracker.debugDeviceActiveCursor(1),
     ).equals(SystemMouseCursors.text);
+  });
+
+  testWidgets('renders only the edited suffix in italic', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: MessageBubble(
+            text: 'Updated message',
+            edited: true,
+            timestamp: '10:25 AM',
+            isOwn: false,
+          ),
+        ),
+      ),
+    );
+
+    final message = tester.widget<SelectableText>(find.byType(SelectableText));
+    final spans = _textSpans(message.textSpan!).toList();
+    check(
+      spans.map((span) => span.text ?? '').join(),
+    ).equals('Updated message (edited)');
+    check(spans.first.style?.fontStyle).equals(null);
+    check(spans.last.style?.fontStyle).equals(FontStyle.italic);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: MessageBubble(
+            text: 'Message deleted',
+            deleted: true,
+            timestamp: '10:25 AM',
+            isOwn: true,
+          ),
+        ),
+      ),
+    );
+    final deleted = tester.widget<SelectableText>(find.byType(SelectableText));
+    final deletedSpan = _textSpans(
+      deleted.textSpan!,
+    ).singleWhere((span) => span.text == 'Message deleted');
+    check(deletedSpan.text).equals('Message deleted');
+    check(deletedSpan.style?.fontStyle).equals(FontStyle.italic);
+    check(deletedSpan.style?.color).equals(AppTheme.textMuted);
+  });
+
+  testWidgets('action visibility follows hover, focus, and long press', (
+    tester,
+  ) async {
+    var actionOpen = false;
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => MessageBubble(
+              text: 'Message',
+              timestamp: '10:25 AM',
+              isOwn: true,
+              actionOpen: actionOpen,
+              action: IconButton(
+                focusNode: focusNode,
+                tooltip: 'Message actions',
+                onPressed: () {},
+                icon: const Icon(Icons.more_vert),
+              ),
+              onLongPress: () => setState(() => actionOpen = true),
+            ),
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    AnimatedOpacity opacity() => tester.widget<AnimatedOpacity>(
+      find.ancestor(
+        of: find.byTooltip('Message actions'),
+        matching: find.byType(AnimatedOpacity),
+      ),
+    );
+
+    check(opacity().opacity).equals(0.0);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('Message')));
+    await tester.pump();
+    check(opacity().opacity).equals(1.0);
+    await mouse.moveTo(const Offset(5, 5));
+    await tester.pump();
+    check(opacity().opacity).equals(0.0);
+
+    focusNode.requestFocus();
+    await tester.pump();
+    check(opacity().opacity).equals(1.0);
+    focusNode.unfocus();
+    await tester.pump();
+    check(opacity().opacity).equals(0.0);
+
+    await tester.longPress(find.text('Message'));
+    await tester.pump();
+    check(opacity().opacity).equals(1.0);
+  });
+
+  testWidgets('secondary click preserves selected text for its context menu', (
+    tester,
+  ) async {
+    var actionsOpened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MessageBubble(
+            text: 'Selectable message',
+            timestamp: '10:25 AM',
+            isOwn: true,
+            onSecondaryTap: () => actionsOpened++,
+          ),
+        ),
+      ),
+    );
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    final mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.down(tester.getCenter(find.text('Selectable message')));
+    await mouse.up();
+    await tester.pump();
+    check(actionsOpened).equals(1);
+
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    final renderEditable = editable.renderEditable;
+    editable.userUpdateTextEditingValue(
+      const TextEditingValue(
+        text: 'Selectable message',
+        selection: TextSelection(baseOffset: 0, extentOffset: 5),
+      ),
+      SelectionChangedCause.longPress,
+    );
+    await tester.pump();
+    final selectedCaret = renderEditable.getLocalRectForCaret(
+      const TextPosition(offset: 2),
+    );
+    await mouse.down(renderEditable.localToGlobal(selectedCaret.center));
+    await mouse.up();
+    await tester.pumpAndSettle();
+    check(actionsOpened).equals(1);
+    check(renderEditable.selection!.isCollapsed).isFalse();
   });
 
   testWidgets('highlights URLs, emails, and phone numbers as actions', (

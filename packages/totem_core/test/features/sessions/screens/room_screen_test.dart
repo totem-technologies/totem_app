@@ -497,6 +497,7 @@ Future<_MutableRoomScreenHarness> _pumpRoomScreenWithMutableState(
       () => FakeAuthController(
         AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             profileAvatarType: ProfileAvatarTypeEnum.im,
             circleCount: 0,
             email: 'test@totem.org',
@@ -640,11 +641,11 @@ void main() {
       when(() => session.room).thenReturn(room);
       when(() => session.transport).thenReturn(transport);
       final chat = SessionChatService(
-        sessionSlug: testSessionOptions.sessionSlug,
         transport: () => transport,
         keeperIdentity: () => session.state.roomState.keeper,
         isKeeper: session.isCurrentUserKeeper,
         isChatOpen: () => session.state.roomState.status != RoomStatus.ended,
+        sendEveryoneMessage: (_) async {},
       );
       addTearDown(chat.dispose);
       when(() => session.chat).thenReturn(chat);
@@ -900,7 +901,7 @@ void main() {
       );
 
       final chatContext = tester.element(find.byType(ListeningTurnScreen));
-      unawaited(showSessionChat(chatContext));
+      unawaited(showSessionChat(chatContext, sessionSlug: event.slug));
       await tester.pumpAndSettle();
       check(tester.widgetList(find.byType(SessionChatPanel))).length.equals(1);
 
@@ -1132,17 +1133,12 @@ void main() {
           container
               .read(sessionPresentationProvider.notifier)
               .openPanel(SessionPanel.admission);
-          container.read(sessionChatThreadTargetProvider.notifier).target =
-              'keeper-1';
         },
       );
 
       check(
         harness.container.read(sessionPresentationProvider).panel,
       ).equals(SessionPanel.admission);
-      check(
-        harness.container.read(sessionChatThreadTargetProvider),
-      ).equals('keeper-1');
     });
 
     for (final panel in [
@@ -1153,118 +1149,102 @@ void main() {
       SessionPanel.banned,
       SessionPanel.declined,
     ]) {
-      testWidgets(
-        '$panel closes on layout changes in both directions without losing unread state',
-        (tester) async {
-          tester.view.physicalSize = const Size(400, 900);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
-          await _pumpRoomScreenForResolvedScreen(
-            tester,
-            session: session,
-            event: _createSessionEventWithElapsed(_testNow(tester)),
-            screen: RoomScreen.listening,
-            isCurrentUserKeeper: true,
-            extraOverrides: [
-              sessionPromptsControllerProvider(
-                'test-session',
-              ).overrideWith(_PresentationPrompts.new),
-              sessionAdmissionPreferencesProvider.overrideWith(
-                (ref) async => _MemoryAdmissionPreferences(),
-              ),
-            ],
-          );
-          final container = ProviderScope.containerOf(
-            tester.element(find.byType(VideoSessionScreen)),
-            listen: false,
-          );
-          final controller = container.read(
-            sessionPresentationProvider.notifier,
-          );
-          container
-              .read(sessionChatUnreadThreadsProvider.notifier)
-              .markUnread('guest');
-          container.read(sessionChatThreadTargetProvider.notifier).target =
-              'keeper-1';
-          controller.openPanel(panel);
-          await tester.pumpAndSettle();
-          final finder = switch (panel) {
-            SessionPanel.chat => find.byType(SessionChatPanel),
-            SessionPanel.prompts => find.byType(SessionPromptsModal),
-            SessionPanel.reorder => find.byType(ParticipantReorderWidget),
-            SessionPanel.banned => find.byType(BannedParticipantsPanel),
-            SessionPanel.declined => find.byType(DeclinedParticipantsPanel),
-            _ => find.byType(SessionAdmissionPanel),
-          };
+      testWidgets('$panel closes on layout changes in both directions', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(400, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await _pumpRoomScreenForResolvedScreen(
+          tester,
+          session: session,
+          event: _createSessionEventWithElapsed(_testNow(tester)),
+          screen: RoomScreen.listening,
+          isCurrentUserKeeper: true,
+          extraOverrides: [
+            sessionPromptsControllerProvider(
+              'test-session',
+            ).overrideWith(_PresentationPrompts.new),
+            sessionAdmissionPreferencesProvider.overrideWith(
+              (ref) async => _MemoryAdmissionPreferences(),
+            ),
+          ],
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(VideoSessionScreen)),
+          listen: false,
+        );
+        final controller = container.read(sessionPresentationProvider.notifier)
+          ..openPanel(panel);
+        await tester.pumpAndSettle();
+        final finder = switch (panel) {
+          SessionPanel.chat => find.byType(SessionChatPanel),
+          SessionPanel.prompts => find.byType(SessionPromptsModal),
+          SessionPanel.reorder => find.byType(ParticipantReorderWidget),
+          SessionPanel.banned => find.byType(BannedParticipantsPanel),
+          SessionPanel.declined => find.byType(DeclinedParticipantsPanel),
+          _ => find.byType(SessionAdmissionPanel),
+        };
+        check(finder.evaluate()).length.equals(1);
+        if (panel == SessionPanel.prompts) {
+          final prompts =
+              (container.read(
+                      sessionPromptsControllerProvider('test-session').notifier,
+                    )
+                    as _PresentationPrompts)
+                ..setSaving(true);
+          await tester.pump();
+          controller.closePanel();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 320));
           check(finder.evaluate()).length.equals(1);
-          if (panel == SessionPanel.prompts) {
-            final prompts =
-                (container.read(
-                        sessionPromptsControllerProvider(
-                          'test-session',
-                        ).notifier,
-                      )
-                      as _PresentationPrompts)
-                  ..setSaving(true);
-            await tester.pump();
-            controller.closePanel();
-            await tester.pump();
-            await tester.pump(const Duration(milliseconds: 320));
-            check(finder.evaluate()).length.equals(1);
-            prompts.setSaving(false);
-            await tester.pumpAndSettle();
-            check(finder.evaluate()).isEmpty();
-            controller.openPanel(panel);
-            await tester.pumpAndSettle();
-          }
-          for (final size in [
-            const Size(1600, 1200),
-            const Size(900, 900),
-            const Size(1600, 1200),
-            const Size(400, 900),
-          ]) {
-            if (panel == SessionPanel.prompts) {
-              await tester.tap(find.text('Add Prompt'));
-              await tester.pumpAndSettle();
-              await tester.enterText(
-                find.byType(TextFormField),
-                'A draft across resizing',
-              );
-            }
-            tester.view.physicalSize = size;
-            await tester.pumpAndSettle();
-            check(finder.evaluate()).isEmpty();
-            check(find.text('A draft across resizing').evaluate()).isEmpty();
-            check(
-              container.read(sessionPresentationProvider).panel,
-            ).equals(SessionPanel.none);
-            // Only a new explicit action opens a panel at the new size.
-            if (size.width != 400) {
-              controller.openPanel(panel);
-              await tester.pumpAndSettle();
-              check(finder.evaluate()).length.equals(1);
-            }
-            check(
-              container.read(sessionChatUnreadThreadsProvider),
-            ).contains('guest');
-            check(
-              container.read(sessionChatThreadTargetProvider),
-            ).equals('keeper-1');
-          }
-          // A later resize cannot reopen an already dismissed panel.
-          tester.view.physicalSize = const Size(1600, 1200);
+          prompts.setSaving(false);
           await tester.pumpAndSettle();
           check(finder.evaluate()).isEmpty();
+          controller.openPanel(panel);
+          await tester.pumpAndSettle();
+        }
+        for (final size in [
+          const Size(1600, 1200),
+          const Size(900, 900),
+          const Size(1600, 1200),
+          const Size(400, 900),
+        ]) {
+          if (panel == SessionPanel.prompts) {
+            await tester.tap(find.text('Add Prompt'));
+            await tester.pumpAndSettle();
+            await tester.enterText(
+              find.byType(TextFormField),
+              'A draft across resizing',
+            );
+          }
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          check(finder.evaluate()).isEmpty();
+          check(find.text('A draft across resizing').evaluate()).isEmpty();
           check(
             container.read(sessionPresentationProvider).panel,
           ).equals(SessionPanel.none);
-          controller.closePanel();
-          await tester.pumpAndSettle();
-          check(finder.evaluate()).isEmpty();
-          await _unmountRoomScreen(tester);
-        },
-      );
+          // Only a new explicit action opens a panel at the new size.
+          if (size.width != 400) {
+            controller.openPanel(panel);
+            await tester.pumpAndSettle();
+            check(finder.evaluate()).length.equals(1);
+          }
+        }
+        // A later resize cannot reopen an already dismissed panel.
+        tester.view.physicalSize = const Size(1600, 1200);
+        await tester.pumpAndSettle();
+        check(finder.evaluate()).isEmpty();
+        check(
+          container.read(sessionPresentationProvider).panel,
+        ).equals(SessionPanel.none);
+        controller.closePanel();
+        await tester.pumpAndSettle();
+        check(finder.evaluate()).isEmpty();
+        await _unmountRoomScreen(tester);
+      });
     }
 
     for (final size in const [

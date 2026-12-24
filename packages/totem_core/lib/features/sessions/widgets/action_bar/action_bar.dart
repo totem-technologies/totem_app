@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
@@ -471,6 +472,7 @@ class PrejoinActionBar extends ConsumerWidget {
     required this.onCameraDeviceSelected,
     this.microphoneProblem,
     this.cameraProblem,
+    this.onOpenChat,
     super.key,
   });
 
@@ -480,6 +482,7 @@ class PrejoinActionBar extends ConsumerWidget {
   /// Why each preview device isn't working, for its badge.
   final DeviceProblem? microphoneProblem;
   final DeviceProblem? cameraProblem;
+  final VoidCallback? onOpenChat;
   final bool isMicOn;
   final AsyncCallback onToggleMic;
   final bool isSpeakerOn;
@@ -493,6 +496,12 @@ class PrejoinActionBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
+    final directUnread = accountSlug == null
+        ? 0
+        : ref.watch(inboxUnreadProvider(accountSlug)).totalUnreadCount;
     final cameraDevices = ref.watch(cameraDevicesProvider);
     final permissions = ref.watch(mediaPermissionControllerProvider);
     final platform = ref.watch(platformInfoProvider);
@@ -520,6 +529,8 @@ class PrejoinActionBar extends ConsumerWidget {
         cameraProblem,
         platform,
       ),
+      onOpenChat: onOpenChat,
+      hasUnreadMessages: directUnread > 0,
     );
   }
 }
@@ -542,6 +553,8 @@ class PrejoinActionBarView extends StatelessWidget {
     required this.onCameraFacingChanged,
     required this.onCameraDeviceSelected,
     required this.cameraNeedsAttention,
+    this.onOpenChat,
+    this.hasUnreadMessages = false,
     super.key,
   });
 
@@ -560,6 +573,8 @@ class PrejoinActionBarView extends StatelessWidget {
   final ValueChanged<CameraFacing> onCameraFacingChanged;
   final ValueChanged<MediaDeviceInfo> onCameraDeviceSelected;
   final bool cameraNeedsAttention;
+  final VoidCallback? onOpenChat;
+  final bool hasUnreadMessages;
 
   @override
   Widget build(BuildContext context) {
@@ -598,6 +613,31 @@ class PrejoinActionBarView extends StatelessWidget {
         //       : (v) => onToggleSpeaker(),
         // ),
         cameraButton,
+        if (onOpenChat != null)
+          ActionBarTooltip(
+            message: 'Direct messages',
+            child: ActionBarButton(
+              semanticsLabel: hasUnreadMessages
+                  ? 'Direct messages, unread'
+                  : 'Direct messages',
+              onPressed: onOpenChat,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const TotemIcon(TotemIcons.chat),
+                  if (hasUnreadMessages)
+                    Container(
+                      height: 4,
+                      width: 4,
+                      decoration: const BoxDecoration(
+                        color: AppTheme.green,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

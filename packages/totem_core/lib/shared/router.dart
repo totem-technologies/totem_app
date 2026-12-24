@@ -64,6 +64,12 @@ class RouteNames {
   ];
 }
 
+class ThreadRouteExtra {
+  const ThreadRouteExtra(this.sessionSlug);
+
+  final String sessionSlug;
+}
+
 enum HomeRoutes {
   home(RouteNames.home),
   spaces(RouteNames.spaces),
@@ -119,6 +125,16 @@ abstract class TotemRouter {
   void clearActiveSessionNotificationHandlerForSession(
     String sessionSlug,
     AsyncValueGetter<bool> handler,
+  ) {}
+
+  void setActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
+  ) {}
+
+  void clearActiveSessionChatHandlerForSession(
+    String sessionSlug,
+    VoidCallback handler,
   ) {}
 
   /// Runs [onExit] when the page is being unloaded, such as when the user

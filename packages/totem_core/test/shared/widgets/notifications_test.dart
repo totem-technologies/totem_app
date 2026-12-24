@@ -176,6 +176,75 @@ void main() {
   });
 
   group('NotificationController.showTimed', () {
+    notificationTest(
+      'notification only intercepts taps on its visible content',
+      (tester) async {
+        var underlyingTapCount = 0;
+        var notificationTapCount = 0;
+        final hostKey = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: TextButton(
+                      onPressed: () => underlyingTapCount++,
+                      child: const Text('Session recipient'),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    bottom: 0,
+                    right: 0,
+                    width: 80,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => underlyingTapCount++,
+                    ),
+                  ),
+                  SizedBox.expand(key: hostKey),
+                ],
+              ),
+            ),
+          ),
+        );
+        final controller = createController(tester);
+        controller.showTimed(
+          hostKey.currentContext!,
+          icon: TotemIcons.chat,
+          title: 'Notice',
+          message: 'Notification content',
+          onTap: () => notificationTapCount++,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+
+        await tester.tap(find.text('Session recipient'));
+        await tester.pump();
+        check(underlyingTapCount).equals(1);
+
+        final noticeRect = tester.getRect(find.text('Notice'));
+        await tester.tapAt(Offset(790, noticeRect.center.dy));
+        await tester.pump();
+        check(underlyingTapCount).equals(2);
+
+        final noticeText = tester.widget<RichText>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is RichText && widget.text.toPlainText() == 'Notice',
+          ),
+        );
+        check(noticeText.text.style?.decoration).equals(TextDecoration.none);
+
+        await tester.tap(find.text('Notice'));
+        await tester.pump();
+        check(notificationTapCount).equals(1);
+      },
+    );
+
     notificationTest('showTimed eventually auto dismisses', (tester) async {
       final context = await pumpHost(tester);
       final controller = createController(tester);

@@ -11,6 +11,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/permissions/media_permission_controller.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -26,6 +27,7 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
+
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
@@ -33,6 +35,7 @@ import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/grounding_marquee.dart';
 import 'package:totem_core/features/sessions/widgets/session_declined_view.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
+import 'package:totem_core/features/sessions/widgets/session_panels.dart';
 import 'package:totem_core/features/sessions/widgets/transition_card.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -103,6 +106,7 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   bool _leavingWaiting = false;
   bool _wakeLockEnabled = false;
   bool _wakeLockRequested = false;
+
   bool _signingUpForOffer = false;
   String? _signedUpOfferSlug;
   final _notificationController = NotificationController();
@@ -349,6 +353,18 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     unawaited(mediaController.releaseForTerminalOutcome());
   }
 
+  Widget _withDirectInbox(Widget child, {SessionDetailSchema? session}) {
+    final keeperSlug = session?.space.author.slug.value;
+    final accountSlug = ref.read(authControllerProvider).user?.slug.value;
+    return SessionPanels(
+      sessionSlug: widget.sessionSlug,
+      directInboxOnly: true,
+      directInboxKeeperSlug: keeperSlug,
+      directInboxIsKeeper: keeperSlug != null && keeperSlug == accountSlug,
+      child: child,
+    );
+  }
+
   Widget _buildEligibilityLoading() {
     const media = PreJoinMediaState(
       preferences: PreJoinMediaPreferences(isCameraOn: false, isMicOn: false),
@@ -386,13 +402,23 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
   }
 
   Widget _buildErrorScreen(Object? error, {SessionDetailSchema? session}) {
+    final VoidCallback? onOpenChat =
+        ref.watch(authControllerProvider).user == null
+        ? null
+        : _openDirectInbox;
     return RoomBackground(
       child: SessionErrorScreen(
         error: error,
         session: session,
         onRetry: _onRetry,
+        onOpenChat: onOpenChat,
       ),
     );
+  }
+
+  void _openDirectInbox() {
+    if (ref.read(authControllerProvider).user == null) return;
+    openSessionDirectInbox(ref, widget.sessionSlug);
   }
 
   /// The preview's [kind], for the shared turn-on and recovery flow.
@@ -434,6 +460,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
     SessionDetailSchema session, {
     required bool early,
     required String? participantName,
+    VoidCallback? onOpenDirectInbox,
+    bool useProvidedDirectInbox = false,
   }) {
     final mediaController = ref.read(
       preJoinMediaControllerProvider(widget.sessionSlug).notifier,
@@ -497,6 +525,11 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       onCameraDeviceSelected: mediaController.selectCameraDevice,
       previewKey: _previewKey,
       controlsKey: _controlsKey,
+      onOpenChat: useProvidedDirectInbox
+          ? onOpenDirectInbox
+          : ref.read(authControllerProvider).user == null
+          ? null
+          : _openDirectInbox,
       notice: readiness == JoinReadiness.microphoneNeeded
           ? MediaRecoveryBanner(control: _control(MediaKind.microphone))
           : null,
@@ -529,17 +562,22 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       if (isTerminalSessionJoinError(sessionData.error)) {
         _releaseTerminalPreviewMedia();
       }
-      return _buildErrorScreen(sessionData.error);
+      return _withDirectInbox(
+        _buildErrorScreen(sessionData.error, session: sessionData.value),
+        session: sessionData.value,
+      );
     }
 
     final loadingData = sessionData.isLoading && !sessionData.isRefreshing;
-    if (loadingData) return _buildEligibilityLoading();
+    if (loadingData) return _withDirectInbox(_buildEligibilityLoading());
 
     final session = sessionData.value;
     if (session?.ended ?? false) return _buildEndedScreen(session!);
 
     final flow = ref.watch(preJoinFlowControllerProvider(widget.sessionSlug));
-    if (session == null) return _buildEligibilityLoading();
+    if (session == null) return _withDirectInbox(_buildEligibilityLoading());
+    final hasStartedJoin =
+        flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     _scheduleJoinWindow(session);
     final keeperIdentity = session.space.author.slug.value;
     final user = ref.watch(authControllerProvider).user;
@@ -570,10 +608,8 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       early: early,
       participantName: participantName,
     );
-    final hasStartedJoin =
-        flow.phase != PreJoinFlowPhase.idle && flow.sessionOptions != null;
     if (!hasStartedJoin || loadingData) {
-      return preJoinView;
+      return _withDirectInbox(preJoinView, session: session);
     }
 
     return ProviderScope(
@@ -584,6 +620,17 @@ class _PreJoinScreenState extends ConsumerState<PreJoinScreen>
       child: VideoSessionScreen(
         sessionSlug: widget.sessionSlug,
         loadingScreen: preJoinView,
+        loadingScreenBuilder: (onOpenDirectInbox) => _buildPreJoinView(
+          media,
+          flow,
+          session,
+          early: early,
+          participantName: participantName,
+          onOpenDirectInbox: ref.read(authControllerProvider).user == null
+              ? null
+              : onOpenDirectInbox,
+          useProvidedDirectInbox: true,
+        ),
         showAdmissionOrientation:
             flow.admissionStatus == AdmissionStatus.approved,
         admissionReady: flow.phase == PreJoinFlowPhase.joined,

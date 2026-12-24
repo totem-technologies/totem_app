@@ -46,7 +46,7 @@ class ThreadScreenArgs extends StoryArgs<ThreadScreen> {
   ThreadScreenArgs({
     Arg<Key?>? key,
     Arg<String>? conversationId,
-    required Arg<Conversation> conversation,
+    required Arg<ConversationSummarySchema> conversation,
     Arg<bool>? showBackButton,
     Arg<bool>? showHeaderDivider,
   }) : this.keyArg = $initArg('key', key, null),
@@ -70,7 +70,7 @@ class ThreadScreenArgs extends StoryArgs<ThreadScreen> {
   ThreadScreenArgs.fixed({
     Key? key,
     String conversationId = '',
-    required Conversation conversation,
+    required ConversationSummarySchema conversation,
     bool showBackButton = true,
     bool showHeaderDivider = false,
   }) : this.keyArg = $initArg('key', key == null ? null : Arg.fixed(key), null),
@@ -99,7 +99,7 @@ class ThreadScreenArgs extends StoryArgs<ThreadScreen> {
 
   final Arg<String> conversationIdArg;
 
-  final Arg<Conversation> conversationArg;
+  final Arg<ConversationSummarySchema> conversationArg;
 
   final Arg<bool> showBackButtonArg;
 
@@ -109,7 +109,7 @@ class ThreadScreenArgs extends StoryArgs<ThreadScreen> {
 
   String get conversationId => conversationIdArg.value;
 
-  Conversation get conversation => conversationArg.value;
+  ConversationSummarySchema get conversation => conversationArg.value;
 
   bool get showBackButton => showBackButtonArg.value;
 

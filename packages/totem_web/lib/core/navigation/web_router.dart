@@ -7,9 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
+
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_web/core/navigation/browser_environment.dart';
@@ -68,11 +71,14 @@ class WebTotemRouter extends TotemRouter {
                     orElse: () {},
                   );
                 });
-                return child!;
+                return SentryDisplayWidget(
+                  child: ProviderScope(
+                    key: ValueKey(slug),
+                    overrides: [sessionScopeProvider.overrideWith((_) => null)],
+                    child: PreJoinScreen(sessionSlug: slug),
+                  ),
+                );
               },
-              child: SentryDisplayWidget(
-                child: PreJoinScreen(sessionSlug: slug),
-              ),
             );
           },
         ),

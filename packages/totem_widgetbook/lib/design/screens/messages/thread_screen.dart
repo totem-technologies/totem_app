@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
@@ -26,7 +26,7 @@ class ThreadScreen extends ConsumerWidget {
   });
 
   final String conversationId;
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
 
   /// Split layout: the list stays visible on the left, so no back arrow.
   final bool showBackButton;
@@ -72,7 +72,7 @@ class ThreadScreen extends ConsumerWidget {
 class _MessageList extends StatelessWidget {
   const _MessageList({required this.messages});
 
-  final List<Message> messages;
+  final List<MessageSchema> messages;
 
   @override
   Widget build(BuildContext context) {
@@ -88,9 +88,9 @@ class _MessageList extends StatelessWidget {
         return Padding(
           padding: const EdgeInsetsDirectional.only(bottom: 19),
           child: MessageBubble(
-            text: msg.text,
+            text: msg.text ?? 'This message is unavailable.',
             timestamp: DateFormat.jm().format(msg.sentAt),
-            isOwn: msg.isOwn,
+            isOwn: msg.senderId == 'me',
           ),
         );
       },
@@ -105,7 +105,7 @@ class _ThreadHeader extends StatelessWidget {
     required this.showDivider,
   });
 
-  final Conversation conversation;
+  final ConversationSummarySchema conversation;
   final bool showBackButton;
   final bool showDivider;
 
@@ -149,7 +149,7 @@ class _ThreadHeader extends StatelessWidget {
               const SizedBox(width: 15),
               Expanded(
                 child: Text(
-                  peer.name.value ?? 'Unknown',
+                  peer.name,
                   style: const TextStyle(
                     color: AppTheme.textHeading,
                     fontSize: 17,

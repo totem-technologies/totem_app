@@ -17,17 +17,45 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
 
+class _FixedInboxNotifier extends InboxUnread {
+  @override
+  InboxState build(String accountSlug) =>
+      const InboxState(totalUnreadCount: 12, page: 1);
+}
+
+class _FakeMessagesRepository implements MessagesRepository {
+  _FakeMessagesRepository({this.totalUnreadCount = 0});
+
+  final int totalUnreadCount;
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async => ConversationPageSchema(
+    count: 0,
+    items: const [],
+    totalUnreadCount: totalUnreadCount,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 UserSchema _testUser({String? slug, String? name}) => UserSchema(
   slug: slug == null ? const Omittable.absent() : Omittable(slug),
   name: name == null ? const Omittable.absent() : Omittable(name),
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
+  isMessagingKeeper: false,
   isStaff: false,
   email: 'test@example.com',
   dateCreated: DateTime.utc(2024),
@@ -38,10 +66,14 @@ class _FakeMobileAuthController extends MobileAuthController {
 
   AuthState _currentState;
   final _authChanges = StreamController<AuthState>.broadcast();
+  bool _disposed = false;
 
   @override
   AuthState build() {
-    ref.onDispose(_authChanges.close);
+    ref.onDispose(() {
+      _disposed = true;
+      _authChanges.close();
+    });
     return _currentState;
   }
 
@@ -64,7 +96,9 @@ class _FakeMobileAuthController extends MobileAuthController {
   UserSchema? get user => _currentState.user;
 
   void emit(AuthState nextState) {
+    if (_disposed) return;
     _currentState = nextState;
+    state = nextState;
     _authChanges.add(nextState);
   }
 
@@ -164,6 +198,7 @@ Future<GoRouter> _pumpRouter(
   List<Override> extraOverrides = const [],
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
+  int totalUnreadCount = 0,
 }) async {
   final authController = _FakeMobileAuthController(authState);
   onAuthController?.call(authController);
@@ -180,6 +215,9 @@ Future<GoRouter> _pumpRouter(
         ),
         spacesSummaryProvider.overrideWith(
           (ref) async => throw StateError('not part of this routing test'),
+        ),
+        messagesRepositoryProvider.overrideWithValue(
+          _FakeMessagesRepository(totalUnreadCount: totalUnreadCount),
         ),
         ...extraOverrides,
         if (sessionData != null)
@@ -202,7 +240,10 @@ Future<GoRouter> _pumpRouter(
 
   final testRouter = router!;
   addTearDown(() async {
+    authController.emit(AuthState.unauthenticated());
+    await tester.pump();
     await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
     testRouter.dispose();
     routerOwner.dispose();
     await tester.pumpAndSettle();
@@ -848,6 +889,116 @@ void main() {
     });
   });
 
+  group('message notification routing', () {
+    testWidgets('opens inbox outside an active call', (tester) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+      );
+
+      (TotemRouter.instance as AppTotemRouter).handleMessageNotification();
+      await tester.pump();
+
+      check(router.state.uri.path).equals(RouteNames.messages);
+    });
+
+    testWidgets('opens the active session chat panel without navigating', (
+      tester,
+    ) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+      );
+      final owner = TotemRouter.instance as AppTotemRouter;
+      var chatOpened = false;
+      Future<bool> handler() async => true;
+      void openChat() => chatOpened = true;
+      owner.setActiveSessionNotificationHandlerForSession('active', handler);
+      owner.setActiveSessionChatHandlerForSession('active', openChat);
+
+      owner.handleMessageNotification();
+      await tester.pump();
+      check(chatOpened).isTrue();
+      check(router.state.uri.path).equals(RouteNames.home);
+
+      owner.clearActiveSessionChatHandlerForSession('active', openChat);
+      owner.clearActiveSessionNotificationHandlerForSession('active', handler);
+    });
+  });
+
+  testWidgets('production message tap outside a session opens the inbox', (
+    tester,
+  ) async {
+    final previousConfig = AppConfig.instance;
+    addTearDown(() => AppConfig.instance = previousConfig);
+    AppConfig.instance = AppConfig.parse(
+      'ENVIRONMENT=production\n'
+      'API_URL=https://example.com\n'
+      'LIVEKIT_URL=wss://example.com',
+    );
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+    );
+    final owner = TotemRouter.instance as AppTotemRouter;
+    owner.handleMessageNotification();
+    await tester.pump();
+
+    check(router.state.uri.path).equals(RouteNames.messages);
+    check(find.text('Messages').evaluate()).isNotEmpty;
+  });
+
+  testWidgets('production inbox is available from navigation and route', (
+    tester,
+  ) async {
+    final previousConfig = AppConfig.instance;
+    addTearDown(() => AppConfig.instance = previousConfig);
+    AppConfig.instance = AppConfig.parse(
+      'ENVIRONMENT=production\n'
+      'API_URL=https://example.com\n'
+      'LIVEKIT_URL=wss://example.com',
+    );
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+    );
+
+    router.go(RouteNames.messages);
+    await tester.pump();
+
+    check(router.state.uri.path).equals(RouteNames.messages);
+    check(find.text('Messages').evaluate()).isNotEmpty;
+  });
+
+  testWidgets(
+    'cold-start message notification preserves authentication redirect',
+    (tester) async {
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.unauthenticated(),
+        hasSeenWelcome: true,
+        afterRouterCreation: (owner) => owner.handleMessageNotification(),
+      );
+
+      check(router.state.uri.path).equals(RouteNames.login);
+      check(
+        router.state.uri.queryParameters['next'],
+      ).equals(RouteNames.messages);
+    },
+  );
+
   testWidgets('notification routing preserves authentication redirects', (
     tester,
   ) async {
@@ -871,6 +1022,25 @@ void main() {
     check(
       router.state.uri.queryParameters['next'],
     ).equals(RouteNames.spaceSession('garden', 'gathering'));
+  });
+
+  testWidgets('Messages navigation shows the server unread total', (
+    tester,
+  ) async {
+    await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      totalUnreadCount: 12,
+      extraOverrides: [
+        inboxUnreadProvider('user').overrideWith(_FixedInboxNotifier.new),
+      ],
+    );
+    await tester.pump();
+    await tester.pump();
+    check(find.text('12').evaluate().isNotEmpty).isTrue();
   });
 
   testWidgets(

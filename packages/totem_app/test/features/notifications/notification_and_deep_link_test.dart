@@ -224,7 +224,7 @@ void main() {
   );
 
   test(
-    'foreground notification without a session payload is displayed',
+    'message notification hides message contents from local presentation',
     () async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -257,14 +257,86 @@ void main() {
       );
       await service.initialize();
 
-      await service.showNotification(title: 'title', body: 'body');
+      await service.showNotification(
+        title: 'private sender and subject',
+        body: 'private message text',
+        isMessageReceived: true,
+      );
 
       check(showCalls).length.equals(1);
-      check(showCalls.single['title']).equals('title');
-      check(showCalls.single['body']).equals('body');
-      check(showCalls.single['payload']).equals('');
+      check(showCalls.single['title']).equals('New message');
+      check(showCalls.single['body']).equals('You have a new message');
+      check(
+        showCalls.single['payload'],
+      ).equals('{"payload":{"type":"message_received"}}');
     },
   );
+
+  test('foreground message receipts refresh without delivering a tap', () {
+    final service = NotificationsService.forTesting(
+      permissionReader: () async => AuthorizationStatus.denied,
+      errorReporter: (_, _, message) => fail(message),
+    );
+    var refreshes = 0;
+    var interactions = 0;
+    service.attachMessageReceivedHandler(() => refreshes++);
+    service.attachMessageNotificationHandler(() => interactions++);
+    final message = RemoteMessage(
+      messageId: 'message-1',
+      data: {
+        'payload': {'type': 'message_received'},
+      },
+    );
+
+    service.handleFirebaseMessageForTesting(message);
+    check(refreshes).equals(1);
+    check(interactions).equals(0);
+
+    service.handleFirebaseMessageForTesting(message, isInteraction: true);
+    check(refreshes).equals(1);
+    check(interactions).equals(1);
+  });
+
+  test(
+    'cold-start message taps queue until an interaction handler attaches',
+    () {
+      final service = NotificationsService.forTesting(
+        permissionReader: () async => AuthorizationStatus.denied,
+        errorReporter: (_, _, message) => fail(message),
+      );
+      final message = RemoteMessage(
+        messageId: 'message-2',
+        data: {
+          'payload': {'type': 'message_received'},
+        },
+      );
+
+      service.handleFirebaseMessageForTesting(message, isInteraction: true);
+      var interactions = 0;
+      service.attachMessageNotificationHandler(() => interactions++);
+
+      check(interactions).equals(1);
+    },
+  );
+
+  test('generic cold-start message taps are coalesced', () {
+    final service = NotificationsService.forTesting(
+      permissionReader: () async => AuthorizationStatus.denied,
+      errorReporter: (_, _, message) => fail(message),
+    );
+    final message = RemoteMessage(
+      data: {
+        'payload': {'type': 'message_received'},
+      },
+    );
+
+    service.handleFirebaseMessageForTesting(message, isInteraction: true);
+    service.handleFirebaseMessageForTesting(message, isInteraction: true);
+    var interactions = 0;
+    service.attachMessageNotificationHandler(() => interactions++);
+
+    check(interactions).equals(1);
+  });
 
   test('unexpected local presentation errors are reported', () async {
     final messenger =

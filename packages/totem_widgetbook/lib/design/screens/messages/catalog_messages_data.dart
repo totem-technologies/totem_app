@@ -1,53 +1,72 @@
 // Sample conversations for the Messages tab stories, copied from the
 // app's stub messages repository with fixed message ids.
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
-import 'package:totem_core/features/messages/models/message.dart';
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 export 'package:totem_core/features/messages/repositories/messages_repository.dart'
     show messagesRepositoryProvider;
+
+class CatalogInboxNotifier extends InboxUnread {
+  CatalogInboxNotifier(this.empty);
+
+  final bool empty;
+
+  @override
+  InboxState build(String accountSlug) => InboxState(
+    items: catalogInbox(empty: empty),
+    count: empty ? 0 : catalogInbox(empty: empty).length,
+    page: 1,
+  );
+}
 
 /// The conversation the thread and split view stories open (Vanessa).
 const catalogConversationId = 'conv_1';
 
 PublicUserSchema _peer(String name, String slug) => PublicUserSchema(
   profileAvatarType: ProfileAvatarTypeEnum.td,
-  dateCreated: DateTime.utc(2026, 1, 1),
+  dateCreated: DateTime.utc(2026),
   name: Omittable(name),
   slug: Omittable(slug),
   profileAvatarSeed: '$slug-seed',
 );
 
-Message _message(
+MessageSchema _message(
   String id,
   String conversationId,
   String text, {
   required Duration ago,
   required bool isOwn,
-}) => Message(
+}) => MessageSchema(
   id: id,
   conversationId: conversationId,
   senderId: isOwn ? 'me' : conversationId,
   text: text,
   sentAt: DateTime.now().subtract(ago),
-  isOwn: isOwn,
+  clientMessageId: id,
 );
 
-Conversation _conversation(String id) {
+ConversationSummarySchema _conversation(String id) {
   final (peer, messages, unread) = catalogConversations[id]!;
-  return Conversation(
+  return ConversationSummarySchema(
     id: id,
-    peer: peer,
-    lastMessage: messages.first,
-    unreadCount: unread,
-    updatedAt: messages.first.sentAt,
+    peer: PeerSchema(
+      name: peer.name.value ?? 'Unknown',
+      slug: peer.slug.value ?? id,
+      profileAvatarSeed: peer.profileAvatarSeed,
+      profileImage: null,
+    ),
+    lastMessage: null,
+    latestActivityAt: messages.first.sentAt,
+    historyUpdatedAt: messages.first.sentAt,
+    isUnread: unread > 0,
+    canSend: true,
   );
 }
 
 /// The stub repository's conversations, with fixed ids so the thread story
 /// can open one.
-final catalogConversations = <String, (PublicUserSchema, List<Message>, int)>{
+final catalogConversations = <String, (PublicUserSchema, List<MessageSchema>, int)>{
   'conv_1': (
     _peer('Vanessa', 'vanessa'),
     [
@@ -157,28 +176,100 @@ class CatalogMessagesRepository implements MessagesRepository {
   final bool empty;
 
   @override
-  Future<List<Conversation>> getConversations() async {
-    if (empty) return const [];
-    return [for (final id in catalogConversations.keys) _conversation(id)];
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    final items = empty
+        ? <ConversationSummarySchema>[]
+        : [for (final id in catalogConversations.keys) _conversation(id)];
+    return ConversationPageSchema(
+      count: items.length,
+      items: items,
+      totalUnreadCount: items.where((item) => item.isUnread).length,
+    );
   }
 
   /// Each thread fits on one page, so there are no older messages.
   @override
-  Future<List<Message>> getMessages(
+  Future<MessagePageSchema> getMessagePage(
     String conversationId, {
-    String? beforeId,
-  }) async => beforeId == null
-      ? catalogConversations[conversationId]?.$2 ?? const []
-      : const [];
+    int page = 1,
+    int perPage = 50,
+  }) async => MessagePageSchema(
+    count: catalogConversations[conversationId]?.$2.length ?? 0,
+    items: page == 1
+        ? catalogConversations[conversationId]?.$2 ?? const []
+        : const [],
+  );
 
   @override
-  Future<Message> sendMessage(String conversationId, String text) async =>
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async {
+    if (empty || !catalogConversations.containsKey(conversationId)) {
+      throw StateError('Conversation not found: $conversationId');
+    }
+    return _conversation(conversationId);
+  }
+
+  @override
+  Future<ConversationSummarySchema> openConversation(String recipientSlug) =>
+      throw UnimplementedError();
+
+  @override
+  Future<PagedRecipientSchema> getRecipients({
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<PagedSessionParticipantSchema> getSessionParticipants(
+    String sessionSlug, {
+    String? search,
+    int limit = 50,
+    int offset = 0,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<BulkMessageResponseSchema> sendBulkMessage(
+    String sessionSlug,
+    String text,
+    Map<String, String> clientMessageIds,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<MessageSchema> sendMessage(
+    String conversationId,
+    String text, {
+    String? clientMessageId,
+    String? sessionSlug,
+  }) async =>
       _message('sent', conversationId, text, ago: Duration.zero, isOwn: true);
+
+  @override
+  Future<MessageSchema> editMessage(
+    String conversationId,
+    String messageId,
+    String text,
+  ) => throw UnimplementedError();
+
+  @override
+  Future<MessageSchema> deleteMessage(
+    String conversationId,
+    String messageId,
+  ) => throw UnimplementedError();
 
   @override
   Future<void> markAsRead(String conversationId) async {}
 }
 
+/// Catalog inbox data using the same summary contract as the server.
+List<ConversationSummarySchema> catalogInbox({required bool empty}) => empty
+    ? const []
+    : [for (final id in catalogConversations.keys) _conversation(id)];
+
 /// The [catalogConversationId] conversation as the inbox lists it.
-Conversation get catalogOpenConversation =>
+ConversationSummarySchema get catalogOpenConversation =>
     _conversation(catalogConversationId);
