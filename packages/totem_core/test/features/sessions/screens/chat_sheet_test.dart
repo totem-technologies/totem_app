@@ -454,7 +454,6 @@ void main() {
         conversations: [conversation],
         messagesRepository: repository,
       );
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Direct'));
       await tester.pumpAndSettle();
       check(find.byIcon(Icons.circle).evaluate()).isNotEmpty();
@@ -561,7 +560,6 @@ void main() {
         conversations: conversations,
         messagesRepository: repository,
       );
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Direct').first);
       await tester.pumpAndSettle();
 

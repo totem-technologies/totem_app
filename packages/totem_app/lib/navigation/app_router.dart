@@ -897,7 +897,13 @@ class AppTotemRouter extends TotemRouter {
           name: RouteNames.session(':slug'),
           builder: (context, state) {
             final slug = state.pathParameters['slug'] ?? '';
-            return SentryDisplayWidget(child: PreJoinScreen(sessionSlug: slug));
+            return SentryDisplayWidget(
+              child: ProviderScope(
+                key: ValueKey(slug),
+                overrides: [sessionScopeProvider.overrideWith((_) => null)],
+                child: PreJoinScreen(sessionSlug: slug),
+              ),
+            );
           },
         ),
       ],

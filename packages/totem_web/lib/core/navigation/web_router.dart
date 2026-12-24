@@ -12,6 +12,7 @@ import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
 
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_web/core/navigation/browser_environment.dart';
@@ -71,7 +72,11 @@ class WebTotemRouter extends TotemRouter {
                   );
                 });
                 return SentryDisplayWidget(
-                  child: PreJoinScreen(sessionSlug: slug),
+                  child: ProviderScope(
+                    key: ValueKey(slug),
+                    overrides: [sessionScopeProvider.overrideWith((_) => null)],
+                    child: PreJoinScreen(sessionSlug: slug),
+                  ),
                 );
               },
             );

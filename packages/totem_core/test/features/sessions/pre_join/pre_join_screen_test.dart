@@ -30,6 +30,7 @@ import 'package:totem_core/features/sessions/pre_join/pre_join_preview_card.dart
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_view.dart';
+import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/room_screen.dart';
@@ -204,15 +205,20 @@ const _sessionState = SessionRoomState(
 );
 
 class _WaitingAdmissionFlowController extends PreJoinFlowController {
-  _WaitingAdmissionFlowController(this.keeperAvailability);
+  _WaitingAdmissionFlowController(
+    this.keeperAvailability, {
+    this.sessionOptions,
+  });
 
   final AdmissionKeeperAvailability keeperAvailability;
+  final SessionOptions? sessionOptions;
 
   @override
   PreJoinFlowState build(String sessionSlug) => PreJoinFlowState(
     phase: PreJoinFlowPhase.pending,
     admissionStatus: AdmissionStatus.pending,
     keeperAvailability: keeperAvailability,
+    sessionOptions: sessionOptions,
   );
 }
 
@@ -274,6 +280,18 @@ class _TerminalAdmissionFlowController extends PreJoinFlowController {
   @override
   PreJoinFlowState build(String sessionSlug) =>
       PreJoinFlowState(admissionStatus: status, error: error);
+}
+
+class _ConnectingSessionController extends SessionController {
+  @override
+  SessionRoomState build(SessionOptions options) => SessionRoomState(
+    connection: const ConnectionState(
+      phase: SessionPhase.connecting,
+      state: RoomConnectionState.connecting,
+    ),
+    participants: _sessionState.participants,
+    turn: _sessionState.turn,
+  );
 }
 
 class _SuccessfulSessionController extends SessionController {
@@ -406,6 +424,7 @@ void main() {
     bool initiallyOffline = false,
     bool earlyParticipant = false,
     bool waitingForAdmission = false,
+    bool waitingInSessionScope = false,
     AdmissionKeeperAvailability keeperAvailability =
         AdmissionKeeperAvailability.checking,
     AdmissionStatus? terminalAdmissionStatus,
@@ -479,7 +498,10 @@ void main() {
           ),
           if (waitingForAdmission)
             preJoinFlowControllerProvider(_slug).overrideWith(
-              () => _WaitingAdmissionFlowController(keeperAvailability),
+              () => _WaitingAdmissionFlowController(
+                keeperAvailability,
+                sessionOptions: waitingInSessionScope ? _options : null,
+              ),
             ),
           if (terminalAdmissionStatus != null)
             preJoinFlowControllerProvider(_slug).overrideWith(
@@ -491,6 +513,12 @@ void main() {
           if (flowController != null)
             preJoinFlowControllerProvider(_slug).overrideWith(flowController),
 
+          if (waitingInSessionScope) ...[
+            sessionControllerProvider(
+              _options,
+            ).overrideWith(_ConnectingSessionController.new),
+            sessionMessagesProvider.overrideWith((ref) => const []),
+          ],
           if (successfulJoin)
             sessionControllerProvider(
               _options,
@@ -507,13 +535,24 @@ void main() {
         ],
         child: SentryDisplayWidget(
           child: MaterialApp(
-            home: PreJoinScreen(sessionSlug: _slug, now: now ?? DateTime.now),
+            home: ProviderScope(
+              key: const ValueKey(_slug),
+              overrides: [sessionScopeProvider.overrideWith((_) => null)],
+              child: PreJoinScreen(
+                sessionSlug: _slug,
+                now: now ?? DateTime.now,
+              ),
+            ),
           ),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
   }
 
   for (final isKeeper in [false, true]) {
@@ -558,12 +597,18 @@ void main() {
     check(find.byType(SessionChatPanel).evaluate()).isEmpty();
   });
 
-  testWidgets('Direct inbox remains available while waiting for admission', (
-    tester,
-  ) async {
-    await pumpScreen(tester, waitingForAdmission: true);
+  testWidgets('Direct inbox opens while waiting for admission', (tester) async {
+    await pumpScreen(
+      tester,
+      waitingForAdmission: true,
+      messagesRepository: _KeeperMessagesRepository(),
+    );
 
-    check(find.bySemanticsLabel('Direct messages').evaluate()).length.equals(1);
+    await tester.tap(find.bySemanticsLabel('Direct messages'));
+    await tester.pump();
+    await tester.pump();
+
+    check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
   });
 
   for (final (label, cause, note) in <(String, Object?, String)>[
@@ -908,8 +953,8 @@ void main() {
       tester,
       earlyParticipant: true,
       waitingForAdmission: true,
+      waitingInSessionScope: true,
       trackFactory: factory,
-      messagesRepository: _KeeperMessagesRepository(),
       getSessionToken: () {
         tokenRequests++;
         return Future.syncValue(
@@ -925,16 +970,9 @@ void main() {
     check(
       find.bySemanticsLabel(RegExp('Your video preview, camera on')).evaluate(),
     ).isNotEmpty();
-    check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
+    check(find.byType(VideoSessionScreen).evaluate()).isNotEmpty();
     check(tester.widgetList(find.text('Leave waiting room'))).length.equals(1);
     check(tester.widgetList(find.byType(ActionButton))).isEmpty();
-
-    await tester.tap(find.bySemanticsLabel('Direct messages'));
-    await tester.pump();
-    await tester.pump();
-
-    check(find.byType(SessionChatPanel).evaluate()).length.equals(1);
-    check(find.text('Direct messages').evaluate()).length.equals(1);
   });
 
   const reassurance =

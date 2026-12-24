@@ -308,7 +308,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:
-        return widget.loadingScreen;
+        return _loadingScreen;
       case RoomScreen.disconnected:
         if (isInternetDisconnect || isTechnicalDisconnect) {
           return SessionErrorScreen(

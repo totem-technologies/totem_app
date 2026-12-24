@@ -128,11 +128,18 @@ class ThreadNotifier extends _$ThreadNotifier {
     _changedDuringRefresh.clear();
     try {
       final loadMore = _loadMoreFuture;
-      if (loadMore != null) await loadMore;
-      if (state.isLoading) await future;
+      if (loadMore != null) {
+        await loadMore;
+        if (!_isCurrent(build) || _revoked) return null;
+      }
+      if (state.isLoading) {
+        await future;
+        if (!_isCurrent(build) || _revoked) return null;
+      }
       if (!_isCurrent(build) || _revoked) return null;
       for (var attempt = 0; attempt < 3; attempt++) {
         final outcome = await _refreshAttempt(build);
+        if (!_isCurrent(build) || _revoked) return null;
         if (!outcome.retry) return outcome.summary;
         if (attempt == 2) {
           throw StateError('Conversation history changed during refresh');
@@ -176,6 +183,9 @@ class ThreadNotifier extends _$ThreadNotifier {
             perPage: _perPage,
           ),
         );
+        if (!_isCurrent(build) || _revoked) {
+          return (retry: false, summary: null);
+        }
       }
       bool crossedBoundary(Iterable<MessageSchema> items) =>
           oldestLoadedAt == null ||
@@ -195,6 +205,9 @@ class ThreadNotifier extends _$ThreadNotifier {
           page: pages.length + 1,
           perPage: _perPage,
         );
+        if (!_isCurrent(build) || _revoked) {
+          return (retry: false, summary: null);
+        }
         if (result.items.isEmpty ||
             result.items.every((message) => loadedIds.contains(message.id))) {
           break;
@@ -280,6 +293,10 @@ class ThreadNotifier extends _$ThreadNotifier {
         return true;
       }
       final pending = _pendingMessages[clientMessageId];
+      if (pending?.permanentFailure == true) {
+        _pendingMessages.remove(clientMessageId);
+        state = AsyncData([...?state.value]);
+      }
       return pending != null && !pending.permanentFailure;
     }
   }
@@ -334,18 +351,9 @@ class ThreadNotifier extends _$ThreadNotifier {
       _upsertMessage(message);
       _preserveLocalMessage(message);
     } catch (error) {
-      if (_isCurrent(build)) {
-        if (_isAuthenticationFailure(error)) {
-          _revoke();
-        } else {
-          await _handleMutationError(error, build);
-          if (!_isCurrent(build) || _revoked) rethrow;
-          _markFailed(
-            clientMessageId,
-            permanent: _isPermanentSendFailure(error),
-          );
-        }
-      }
+      await _handleMutationError(error, build);
+      if (!_isCurrent(build) || _revoked) rethrow;
+      _markFailed(clientMessageId, permanent: _isPermanentSendFailure(error));
       rethrow;
     }
   }
@@ -373,13 +381,9 @@ class ThreadNotifier extends _$ThreadNotifier {
     } else {
       final pending = _pendingMessages[clientMessageId];
       if (pending != null) {
-        if (permanent) {
-          _pendingMessages.remove(clientMessageId);
-        } else {
-          _pendingMessages[clientMessageId] = pending.markFailed(
-            permanent: false,
-          );
-        }
+        _pendingMessages[clientMessageId] = pending.markFailed(
+          permanent: permanent,
+        );
       }
     }
     state = AsyncData([...messages]);
@@ -402,7 +406,7 @@ class ThreadNotifier extends _$ThreadNotifier {
               item.clientMessageId == message.clientMessageId),
     );
     if (index != -1) return;
-    state = AsyncData([message, ...messages]);
+    state = AsyncData(_orderMessages([message, ...messages]));
   }
 
   List<MessageSchema> _orderMessages(Iterable<MessageSchema> messages) {
@@ -428,8 +432,7 @@ class ThreadNotifier extends _$ThreadNotifier {
         (_isOwn(message) ? indicesByClientId[message.clientMessageId] : null);
 
     void add(MessageSchema candidate) {
-      final index = indexOf(candidate);
-      if (index != null) return;
+      if (indexOf(candidate) != null) return;
       final indexToAdd = merged.length;
       merged.add(candidate);
       indicesById[candidate.id] = indexToAdd;
@@ -456,7 +459,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     for (final message in current) {
       if (preferCurrentKeys.contains(message.id) ||
           preferCurrentKeys.contains(message.clientMessageId)) {
-        if (indexOf(message) == null) add(message);
+        add(message);
       }
     }
     return _orderMessages(merged);
@@ -475,45 +478,37 @@ class ThreadNotifier extends _$ThreadNotifier {
     }
   }
 
-  Future<void> edit(String messageId, String text) {
-    final build = _buildFuture;
-    return _serializeMessageMutation(messageId, () async {
-      if (!_isCurrent(build) || _revoked) return;
-      try {
-        final MessageSchema updated = await ref
-            .read(messagesRepositoryProvider)
-            .editMessage(conversationId, messageId, text);
-        if (!_isCurrent(build) || _revoked) return;
-        _preserveLocalMessage(updated);
-        state = AsyncData<List<MessageSchema>>([
-          ..._orderMessages([
-            for (final message in state.value ?? <MessageSchema>[])
-              if (message.id == updated.id) updated else message,
-          ]),
-        ]);
-      } catch (error) {
-        await _handleMutationError(error, build);
-        rethrow;
-      }
-    });
-  }
+  Future<void> edit(String messageId, String text) => _mutateMessage(
+    messageId,
+    () => ref
+        .read(messagesRepositoryProvider)
+        .editMessage(conversationId, messageId, text),
+  );
 
-  Future<void> delete(String messageId) {
+  Future<void> delete(String messageId) => _mutateMessage(
+    messageId,
+    () => ref
+        .read(messagesRepositoryProvider)
+        .deleteMessage(conversationId, messageId),
+  );
+
+  Future<void> _mutateMessage(
+    String messageId,
+    Future<MessageSchema> Function() mutation,
+  ) {
     final build = _buildFuture;
     return _serializeMessageMutation(messageId, () async {
       if (!_isCurrent(build) || _revoked) return;
       try {
-        final MessageSchema deleted = await ref
-            .read(messagesRepositoryProvider)
-            .deleteMessage(conversationId, messageId);
+        final message = await mutation();
         if (!_isCurrent(build) || _revoked) return;
-        _preserveLocalMessage(deleted);
-        state = AsyncData<List<MessageSchema>>([
-          ..._orderMessages([
-            for (final message in state.value ?? <MessageSchema>[])
-              if (message.id == deleted.id) deleted else message,
+        _preserveLocalMessage(message);
+        state = AsyncData(
+          _orderMessages([
+            for (final item in state.value ?? <MessageSchema>[])
+              if (item.id == message.id) message else item,
           ]),
-        ]);
+        );
       } catch (error) {
         await _handleMutationError(error, build);
         rethrow;
@@ -525,28 +520,33 @@ class ThreadNotifier extends _$ThreadNotifier {
     Object error,
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
-    if (!ref.mounted || !_isCurrent(build)) return;
+    if (!_isCurrent(build)) return;
+    if (_isAuthenticationFailure(error)) {
+      _revoke();
+      return;
+    }
     if (!_isMutationPermissionError(error)) return;
 
     try {
       final conversation = await ref
           .read(messagesRepositoryProvider)
           .getConversation(conversationId);
-      if (!ref.mounted || !_isCurrent(build) || _revoked) return;
+      if (!_isCurrent(build) || _revoked) return;
       _updateCanSend(conversation.canSend);
       _historyUpdatedAt = null;
       final activeRefresh = _refreshFuture;
       if (activeRefresh != null) await activeRefresh;
-      if (_isCurrent(build) && !_revoked) await refresh();
+      if (!_isCurrent(build) || _revoked) return;
+      await refresh();
     } catch (error) {
       if (_isCurrent(build) && _isRevocation(error)) {
         _revoke();
         return;
       }
     }
-    if (_revoked) return;
+    if (!_isCurrent(build) || _revoked) return;
     final account = ref.read(authControllerProvider).user?.slug.value;
-    if (account == null || !ref.mounted) return;
+    if (account == null) return;
     try {
       await ref
           .read(inboxUnreadProvider(account).notifier)
@@ -643,12 +643,9 @@ class ThreadNotifier extends _$ThreadNotifier {
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
   ) async {
     await refresh;
+    if (!_isCurrent(build) || _revoked) return;
     final current = state.value;
-    if (!_isCurrent(build) ||
-        _revoked ||
-        !_hasMore ||
-        current == null ||
-        current.isEmpty) {
+    if (!_hasMore || current == null || current.isEmpty) {
       return;
     }
     await _loadMore(build, current);

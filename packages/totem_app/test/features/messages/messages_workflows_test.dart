@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:checks/checks.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,7 @@ class _FakeMessagesRepository implements MessagesRepository {
 
   bool failReads;
   bool failNextSend = false;
+  int? failNextSendStatus;
   final sent = <String>[];
   final inboxPages = <int>[];
   Completer<ConversationPageSchema>? pendingInboxPage;
@@ -77,6 +79,10 @@ class _FakeMessagesRepository implements MessagesRepository {
     String? sessionSlug,
   }) async {
     sent.add(text);
+    if (failNextSendStatus case final status?) {
+      failNextSendStatus = null;
+      throw AppDataException('send failed', code: 'HTTP_ERROR_$status');
+    }
     if (failNextSend) {
       failNextSend = false;
       throw StateError('send failed');
@@ -245,7 +251,7 @@ void main() {
   );
 
   test(
-    'failed optimistic send remains retryable without entering persisted state',
+    'failed sends can retry while permanent initial failures are discarded',
     () async {
       final repository = _FakeMessagesRepository()..failNextSend = true;
       final container = ProviderContainer(
@@ -258,9 +264,9 @@ void main() {
 
       final provider = threadProvider('conversation');
       await container.read(provider.future);
-      check(await container.read(provider.notifier).send('Retry me')).isTrue();
       final notifier = container.read(provider.notifier);
-      check(notifier.pendingMessages.single.text).equals('Retry me');
+      check(await notifier.send('Retry me')).isTrue();
+      final id = notifier.pendingMessages.single.clientMessageId;
       check(notifier.pendingMessages.single.failed).isTrue();
       check(
         container
@@ -270,7 +276,7 @@ void main() {
             .toList(),
       ).deepEquals(['Earlier message']);
 
-      await notifier.retry(notifier.pendingMessages.single.clientMessageId);
+      await notifier.retry(id);
       check(notifier.pendingMessages).isEmpty();
       check(
         container
@@ -279,6 +285,34 @@ void main() {
             .map((message) => message.text)
             .toList(),
       ).deepEquals(['Retry me', 'Earlier message']);
+
+      repository.failNextSendStatus = 422;
+      check(await notifier.send('Keep this draft')).isFalse();
+      check(notifier.pendingMessages).isEmpty();
+
+      repository.failNextSend = true;
+      check(await notifier.send('Retry permanently')).isTrue();
+      final permanentId = notifier.pendingMessages.single.clientMessageId;
+      repository.failNextSendStatus = 422;
+      var retryFailed = false;
+      try {
+        await notifier.retry(permanentId);
+      } on AppDataException {
+        retryFailed = true;
+      }
+      check(retryFailed).isTrue();
+      check(notifier.pendingMessages.single.permanentFailure).isTrue();
+      await notifier.retry(permanentId);
+      check(repository.sent).deepEquals([
+        'Retry me',
+        'Retry me',
+        'Keep this draft',
+        'Retry permanently',
+        'Retry permanently',
+      ]);
+      check(
+        notifier.pendingMessages.single.clientMessageId,
+      ).equals(permanentId);
     },
   );
 
