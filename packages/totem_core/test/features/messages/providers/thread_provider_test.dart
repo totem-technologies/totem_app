@@ -236,6 +236,28 @@ void main() {
     },
   );
 
+  test('failed refresh keeps the loaded message history', () async {
+    final repository = _MessagesRepository();
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => _SwitchingAuthController(_user()),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = threadProvider('conversation');
+    await container.read(provider.future);
+    repository.conversationError = Exception('refresh failed');
+    try {
+      await container.read(provider.notifier).refresh();
+    } on Exception {
+      // A failed refresh must not discard the already-loaded history.
+    }
+    check(container.read(provider).value?.single.text).equals('original');
+  });
+
   test('acknowledgeRead rejects completion from a previous account', () async {
     final markGate = Completer<void>();
     final markStarted = Completer<void>();

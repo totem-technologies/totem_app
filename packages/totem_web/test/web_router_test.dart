@@ -454,7 +454,11 @@ void main() {
         check(find.text('Everyone').evaluate()).isEmpty();
         check(router.state.uri.path).equals('/$slug');
 
-        await tester.tap(find.text('Back to conversations'));
+        await tester.tap(
+          find.byKey(const ValueKey('session-chat-recipient-selector')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Direct').last);
         await tester.pumpAndSettle();
         check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
         check(find.text('Morgan Keeper').evaluate()).isNotEmpty();

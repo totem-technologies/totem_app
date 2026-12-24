@@ -1115,7 +1115,7 @@ class SessionController extends _$SessionController {
       case TransportPacketReceived():
         break;
       case TransportMessagingChanged():
-        ref.read(messageSyncProvider.notifier).refresh();
+        ref.read(messageSyncProvider.notifier).refreshFromSessionEvent();
       case TransportParticipantChanged(:final participant, :final present):
         if (present) {
           _onParticipantConnected(participant);

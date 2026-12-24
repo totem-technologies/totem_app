@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 
 import 'package:totem_core/core/api/api_client/api_client.dart';
 
@@ -59,6 +61,9 @@ class ThreadNotifier extends _$ThreadNotifier {
   late Future<(MessagePageSchema, ConversationSummarySchema)> _buildFuture;
   DateTime? _historyUpdatedAt;
   bool? _canSend;
+  String? _loadedAccountSlug;
+
+  String? get loadedAccountSlug => _loadedAccountSlug;
 
   bool get isRevoked => _revoked;
   bool? get canSend => _canSend;
@@ -66,8 +71,19 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   @override
   Future<List<MessageSchema>> build(String conversationId) {
-    state = const AsyncLoading();
-    ref.watch(authControllerProvider);
+    // Keep auth status in the selection so initial, logout, and authenticated
+    // states remain distinct even when no user slug is available.
+    final (authStatus, accountSlug) = ref.watch(
+      authControllerProvider.select(
+        (auth) => (auth.status, auth.user?.slug.value),
+      ),
+    );
+    if (authStatus != AuthStatus.authenticated) {
+      _revoked = true;
+      _canSend = false;
+      _pendingMessages.clear();
+      return Future.syncValue(const []);
+    }
     final repository = ref.watch(messagesRepositoryProvider);
     final initialLoad = Future.sync(() async {
       final conversation = await repository.getConversation(conversationId);
@@ -84,15 +100,17 @@ class ThreadNotifier extends _$ThreadNotifier {
     _changedDuringRefresh.clear();
     _revoked = false;
     _pendingMessages.clear();
-    return _loadInitial(initialLoad);
+    return _loadInitial(initialLoad, accountSlug);
   }
 
   Future<List<MessageSchema>> _loadInitial(
     Future<(MessagePageSchema, ConversationSummarySchema)> initialLoad,
+    String? accountSlug,
   ) async {
     try {
       final (page, conversation) = await initialLoad;
       if (!_isCurrent(initialLoad)) return page.items;
+      _loadedAccountSlug = accountSlug;
       _historyUpdatedAt = conversation.historyUpdatedAt;
       _canSend = conversation.canSend;
       _loadedCount = page.items.length;

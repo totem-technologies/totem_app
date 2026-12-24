@@ -20,6 +20,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   bool? _foreground;
   bool _refreshRequested = false;
   bool _notificationRequested = false;
+  bool _sessionEventRequested = false;
   bool _observing = false;
   bool _sessionActive = false;
   String? _accountSlug;
@@ -41,6 +42,7 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
       if (_accountSlug == nextAccount) return;
       _accountSlug = nextAccount;
       _visibleConversationId = null;
+      _sessionEventRequested = false;
       _cancelTimer();
       _retryAttempt = 0;
       if (_foreground == true && nextAccount != null) refresh();
@@ -80,7 +82,8 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   void setSessionActive(bool active) {
     if (!ref.mounted || _sessionActive == active) return;
     _sessionActive = active;
-    _cancelTimer();
+    _cancelTimer(preserveNotificationRetry: true);
+    if (!active) _sessionEventRequested = false;
     if (active) {
       refresh();
     } else if (_foreground == true && _accountSlug != null) {
@@ -106,7 +109,9 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
           _refreshRequested &&
           _timer == null &&
           _retryAttempt < _maxRetries &&
-          (_foreground == true || _notificationRequested)) {
+          (_foreground == true ||
+              _notificationRequested ||
+              _sessionEventRequested)) {
         return refresh();
       }
       if (ref.mounted && _foreground == true && _accountSlug != null) {
@@ -119,6 +124,11 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
 
   Future<void> refreshFromNotification() {
     _notificationRequested = true;
+    return refresh();
+  }
+
+  Future<void> refreshFromSessionEvent() {
+    _sessionEventRequested = true;
     return refresh();
   }
 
@@ -135,31 +145,53 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
   Future<void> _drain() async {
     while (_refreshRequested &&
         ref.mounted &&
-        (_foreground == true || _notificationRequested)) {
+        (_foreground == true ||
+            _notificationRequested ||
+            _sessionEventRequested)) {
       _refreshRequested = false;
-      final allowBackground = _notificationRequested;
+      final allowNotification = _notificationRequested;
+      final allowSessionEvent = _sessionEventRequested;
+      final allowBackground = allowNotification || allowSessionEvent;
       _notificationRequested = false;
+      _sessionEventRequested = false;
       final account = _accountSlug;
       if (account == null) continue;
       try {
         ref.read(inboxUnreadProvider(account));
         await ref.read(inboxUnreadProvider(account).notifier).refresh();
-        if (!_isRequestCurrent(account, allowBackground: allowBackground)) {
+        if (!_isRequestCurrent(
+          account,
+          allowNotification: allowNotification,
+          allowSessionEvent: allowSessionEvent,
+        )) {
+          if (_discardEndedSessionRefresh(allowSessionEvent)) break;
           continue;
         }
         if (ref.read(inboxUnreadProvider(account)).error != null) {
           throw StateError('Inbox refresh failed');
         }
         final conversationId = _visibleConversationId;
-        if (!_isRequestCurrent(account, allowBackground: allowBackground) ||
-            conversationId == null) {
+        if (!_isRequestCurrent(
+          account,
+          allowNotification: allowNotification,
+          allowSessionEvent: allowSessionEvent,
+        )) {
+          if (_discardEndedSessionRefresh(allowSessionEvent)) break;
+          continue;
+        }
+        if (conversationId == null) {
           _resetRetryBackoff();
           continue;
         }
         final thread = ref.read(threadProvider(conversationId).notifier);
         final conversation = await thread.refresh();
-        if (!_isRequestCurrent(account, allowBackground: allowBackground) ||
+        if (!_isRequestCurrent(
+              account,
+              allowNotification: allowNotification,
+              allowSessionEvent: allowSessionEvent,
+            ) ||
             _visibleConversationId != conversationId) {
+          if (_discardEndedSessionRefresh(allowSessionEvent)) break;
           continue;
         }
         if (conversation == null) continue;
@@ -178,15 +210,31 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
         }
         _resetRetryBackoff();
       } catch (_) {
-        _scheduleRetry();
+        if (_isRequestCurrent(
+          account,
+          allowNotification: allowNotification,
+          allowSessionEvent: allowSessionEvent,
+        )) {
+          if (allowSessionEvent) _sessionEventRequested = true;
+          if (allowNotification) _notificationRequested = true;
+          _scheduleRetry(allowBackground: allowBackground);
+        }
         break;
       }
     }
   }
 
-  void _scheduleRetry() {
+  bool _discardEndedSessionRefresh(bool allowSessionEvent) {
+    if (!allowSessionEvent || _sessionActive || _notificationRequested) {
+      return false;
+    }
+    _refreshRequested = false;
+    return true;
+  }
+
+  void _scheduleRetry({bool allowBackground = false}) {
     if (!ref.mounted ||
-        !_foreground! ||
+        (!_foreground! && !allowBackground) ||
         _accountSlug == null ||
         _timer != null ||
         _retryAttempt >= _maxRetries) {
@@ -205,13 +253,19 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     _retryAttempt = 0;
   }
 
-  bool _isCurrent(String account) =>
-      _isRequestCurrent(account, allowBackground: false);
+  bool _isCurrent(String account) => _isRequestCurrent(account);
 
-  bool _isRequestCurrent(String account, {required bool allowBackground}) {
+  bool _isRequestCurrent(
+    String account, {
+    bool allowNotification = false,
+    bool allowSessionEvent = false,
+  }) {
     if (!ref.mounted ||
         _accountSlug != account ||
-        (_foreground != true && !allowBackground)) {
+        (allowSessionEvent && !_sessionActive && !allowNotification) ||
+        (_foreground != true &&
+            !allowNotification &&
+            !(allowSessionEvent && _sessionActive))) {
       return false;
     }
     return ref.read(authControllerProvider).user?.slug.value == account;
@@ -231,7 +285,8 @@ class MessageSync extends _$MessageSync with WidgetsBindingObserver {
     });
   }
 
-  void _cancelTimer() {
+  void _cancelTimer({bool preserveNotificationRetry = false}) {
+    if (preserveNotificationRetry && _notificationRequested) return;
     _timer?.cancel();
     _timer = null;
   }

@@ -367,6 +367,161 @@ void main() {
     });
   });
 
+  test('session events sync while hidden and defer read acknowledgment', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..conversationUnread = true;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true)
+        ..didChangeAppLifecycleState(AppLifecycleState.paused)
+        ..setVisibleConversation('conversation');
+      async.flushMicrotasks();
+      final requestsBeforeEvent = repository.inboxRequests;
+
+      notifier.refreshFromSessionEvent();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(requestsBeforeEvent + 1);
+      check(repository.threadRequests).isGreaterThan(0);
+      check(repository.readAcknowledgements).equals(0);
+
+      notifier.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      async.flushMicrotasks();
+      check(repository.readAcknowledgements).equals(1);
+      subscription.close();
+      container.dispose();
+    });
+  });
+
+  test('session-event permission is consumed when no thread is visible', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true)
+        ..didChangeAppLifecycleState(AppLifecycleState.paused)
+        ..refreshFromSessionEvent();
+
+      async.flushMicrotasks();
+      final inboxRequestsAfterEvent = repository.inboxRequests;
+      check(inboxRequestsAfterEvent).equals(1);
+
+      notifier.refresh();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(inboxRequestsAfterEvent);
+
+      subscription.close();
+      container.dispose();
+    });
+  });
+
+  test('hidden session-event refreshes keep bounded retries', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..failInboxRequests = 100;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true)
+        ..didChangeAppLifecycleState(AppLifecycleState.paused)
+        ..refreshFromSessionEvent();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(1);
+      async
+        ..elapse(const Duration(minutes: 2))
+        ..flushMicrotasks();
+      check(repository.inboxRequests).equals(6);
+
+      subscription.close();
+      container.dispose();
+    });
+  });
+
+  test('session exit cancels a hidden session-event retry', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..failInboxRequests = 1;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true);
+      async.flushMicrotasks();
+      notifier.didChangeAppLifecycleState(AppLifecycleState.paused);
+      repository.failInboxRequests = 1;
+
+      notifier.refreshFromSessionEvent();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(2);
+      notifier.setSessionActive(false);
+      async
+        ..elapse(const Duration(minutes: 2))
+        ..flushMicrotasks();
+      check(repository.inboxRequests).equals(2);
+
+      subscription.close();
+      container.dispose();
+    });
+  });
+
+  test('session exit preserves a pending hidden notification retry', () {
+    fakeAsync((async) {
+      final repository = _MessagesRepository()..failInboxRequests = 1;
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      final subscription = container.listen(messageSyncProvider, (_, _) {});
+      final notifier = container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true);
+      async.flushMicrotasks();
+      notifier.didChangeAppLifecycleState(AppLifecycleState.paused);
+      repository.failInboxRequests = 1;
+
+      notifier.refreshFromNotification();
+      async.flushMicrotasks();
+      check(repository.inboxRequests).equals(2);
+      notifier.setSessionActive(false);
+      async
+        ..elapse(const Duration(seconds: 1))
+        ..flushMicrotasks();
+      check(repository.inboxRequests).equals(3);
+
+      subscription.close();
+      container.dispose();
+    });
+  });
+
   test('backgrounding cancels a pending retry until foreground resumes', () {
     fakeAsync((async) {
       final repository = _MessagesRepository()..failInboxRequests = 1;
@@ -587,9 +742,11 @@ void main() {
       addTearDown(container.dispose);
       final subscription = container.listen(messageSyncProvider, (_, _) {});
       addTearDown(subscription.close);
-      final notifier = container.read(messageSyncProvider.notifier);
-      final refresh = (notifier..setVisibleConversation('conversation'))
-          .refresh();
+      final notifier = container.read(messageSyncProvider.notifier)
+        ..setSessionActive(true)
+        ..didChangeAppLifecycleState(AppLifecycleState.paused)
+        ..setVisibleConversation('conversation');
+      final refresh = notifier.refreshFromSessionEvent();
 
       await repository.firstRequestStarted.future;
       (container.read(authControllerProvider.notifier)
@@ -600,6 +757,7 @@ void main() {
       );
       await refresh;
 
+      check(repository.inboxRequests).equals(1);
       check(repository.threadRequests).equals(0);
       check(repository.readAcknowledgements).equals(0);
     },

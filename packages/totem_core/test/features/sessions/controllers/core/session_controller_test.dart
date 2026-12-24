@@ -424,7 +424,7 @@ void main() {
           );
           container
               .read(messageSyncProvider.notifier)
-              .didChangeAppLifecycleState(AppLifecycleState.resumed);
+              .didChangeAppLifecycleState(AppLifecycleState.paused);
           controller = container.read(
             sessionControllerProvider(options).notifier,
           );
@@ -443,6 +443,16 @@ void main() {
             check(
               controller.state.connectionState,
             ).equals(RoomConnectionState.connected);
+            final beforeHiddenHint = messagesRepository.inboxRequests;
+            transport.emit(const TransportMessagingChanged());
+            await container.pump();
+            check(
+              messagesRepository.inboxRequests,
+            ).equals(beforeHiddenHint + 1);
+            container
+                .read(messageSyncProvider.notifier)
+                .didChangeAppLifecycleState(AppLifecycleState.resumed);
+            await container.pump();
             check(await controller.join()).equals(SessionJoinResult.success);
             check(factory.created).length.equals(1);
             check(transport.connectCalls).equals(1);

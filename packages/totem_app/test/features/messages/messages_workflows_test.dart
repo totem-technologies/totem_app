@@ -33,6 +33,9 @@ class _FakeMessagesRepository implements MessagesRepository {
   String inboxAccount = 'Keeper';
   int conversationRequests = 0;
   Completer<ConversationSummarySchema>? pendingConversation;
+  Completer<MessageSchema>? pendingSend;
+  DateTime historyUpdatedAt = DateTime(2024);
+  List<MessageSchema>? messagePageItems;
 
   final peer = PeerSchema(
     name: 'Keeper',
@@ -68,7 +71,8 @@ class _FakeMessagesRepository implements MessagesRepository {
     int perPage = 50,
   }) async {
     if (failReads) throw StateError('thread unavailable');
-    return MessagePageSchema(count: 1, items: [message('Earlier message')]);
+    final items = messagePageItems ?? [message('Earlier message')];
+    return MessagePageSchema(count: items.length, items: items);
   }
 
   @override
@@ -79,6 +83,11 @@ class _FakeMessagesRepository implements MessagesRepository {
     String? sessionSlug,
   }) async {
     sent.add(text);
+    final pending = pendingSend;
+    if (pending != null) {
+      pendingSend = null;
+      return pending.future;
+    }
     if (failNextSendStatus case final status?) {
       failNextSendStatus = null;
       throw AppDataException('send failed', code: 'HTTP_ERROR_$status');
@@ -128,7 +137,7 @@ class _FakeMessagesRepository implements MessagesRepository {
         ),
         lastMessage: null,
         latestActivityAt: DateTime(2024),
-        historyUpdatedAt: DateTime(2024),
+        historyUpdatedAt: historyUpdatedAt,
         isUnread: false,
         canSend: true,
       );
@@ -202,6 +211,12 @@ final class _SignedInAuthController extends AuthController {
     state = slug == null
         ? AuthState.unauthenticated()
         : AuthState.authenticated(user: testUserSchema(slug: slug));
+  }
+
+  void updateProfile() {
+    state = AuthState.authenticated(
+      user: testUserSchema(slug: user?.slug.value, name: 'Updated profile'),
+    );
   }
 
   @override
@@ -535,7 +550,40 @@ void main() {
       await tester.pump();
     });
     await tester.pump();
+    await container.read(threadProvider('conversation').future);
+    await tester.pump();
     check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+
+    final pendingSend = Completer<MessageSchema>();
+    repository.pendingSend = pendingSend;
+    await tester.enterText(find.byType(TextField), 'Send through the UI');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('message-input-send')));
+    await tester.pump();
+    check(repository.sent).deepEquals(['Send through the UI']);
+    check(tester.widgetList(find.text('Sending…'))).isNotEmpty();
+    auth.updateProfile();
+    await tester.pump();
+    check(tester.widgetList(find.text('Sending…'))).isNotEmpty();
+    pendingSend.complete(
+      repository.message('Send through the UI', isOwn: true),
+    );
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
+
+    repository
+      ..historyUpdatedAt = DateTime(2025)
+      ..messagePageItems = [
+        repository.message('Updated history'),
+        repository.message('Earlier message'),
+        repository.message('Send through the UI', isOwn: true),
+      ];
+    await container.read(threadProvider('conversation').notifier).refresh();
+    await tester.pump();
+    check(tester.widgetList(find.text('Updated history'))).isNotEmpty();
+    check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
+
     await tester.enterText(find.byType(TextField), 'unsent draft');
 
     final sameAccountRefresh = Completer<ConversationSummarySchema>();
@@ -561,6 +609,7 @@ void main() {
     await tester.pump();
 
     check(tester.widgetList(find.text('Keeper'))).length.equals(0);
+    check(tester.widgetList(find.text('Earlier message'))).length.equals(0);
     check(
       tester.widgetList(find.byType(CircularProgressIndicator)),
     ).isNotEmpty();
@@ -612,6 +661,8 @@ void main() {
     check(
       tester.widgetList(find.text('Could not load conversation.')),
     ).isNotEmpty();
+    check(tester.widgetList(find.text('Earlier message'))).length.equals(0);
+    check(tester.widgetList(find.text('New keeper'))).length.equals(0);
   });
 
   testWidgets('messages screen gives a recoverable error state', (

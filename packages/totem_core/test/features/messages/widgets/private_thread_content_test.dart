@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:checks/checks.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -346,6 +347,19 @@ void main() {
 
     final history = find.text('Earlier message');
     await tester.ensureVisible(history);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(history));
+    await tester.pump();
+    final menuAnchor = find.ancestor(
+      of: find.byTooltip('Message actions').first,
+      matching: find.byType(MenuAnchor),
+    );
+    final menuStyle = tester.widget<MenuAnchor>(menuAnchor).style!;
+    check(
+      menuStyle.backgroundColor!.resolve({}),
+    ).equals(Colors.black.withValues(alpha: 0.8));
+    check(menuStyle.minimumSize!.resolve({})).equals(const Size(170, 0));
     await tester.tap(find.byTooltip('Message actions').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Edit message'));
@@ -371,5 +385,6 @@ void main() {
     await tester.pumpAndSettle();
     check(repository.deleted).deepEquals(['own-message']);
     check(find.text('Message deleted').evaluate().length).equals(1);
+    check(find.text('(edited)').evaluate().length).equals(0);
   });
 }
