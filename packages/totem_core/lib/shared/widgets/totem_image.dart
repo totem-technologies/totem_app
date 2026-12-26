@@ -7,6 +7,7 @@ class TotemImage extends StatelessWidget {
   const TotemImage({
     super.key,
     this.imageUrl,
+    this.image,
     this.loadingPlaceholder,
     this.errorWidget = const Image(
       image: AssetImage(
@@ -23,6 +24,10 @@ class TotemImage extends StatelessWidget {
 
   final String? imageUrl;
 
+  /// Optional pre-resolved image provider (for bundled assets or offline
+  /// previews). Takes precedence over [imageUrl] when provided.
+  final ImageProvider? image;
+
   final Widget? loadingPlaceholder;
 
   /// The widget used when an error occurs while loading the image.
@@ -38,6 +43,15 @@ class TotemImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (image != null) {
+      return Image(
+        image: image!,
+        fit: BoxFit.cover,
+        color: color,
+        colorBlendMode: colorBlendMode,
+        errorBuilder: (_, _, _) => errorWidget,
+      );
+    }
     if (imageUrl != null && imageUrl!.isNotEmpty) {
       return CachedNetworkImage(
         imageUrl: getFullUrl(imageUrl!),

@@ -1,5 +1,5 @@
-import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 class SpacesFilterBar extends StatelessWidget {
   const SpacesFilterBar({
@@ -16,8 +16,8 @@ class SpacesFilterBar extends StatelessWidget {
   /// Matches the list padding: 16 on phones, 24 on portrait tablets and
   /// 32 on landscape tablets.
   static double _startMargin(BuildContext context) {
-    if (ViewportResolver.getViewportKind(context).isSmall) return 16;
-    return MediaQuery.orientationOf(context) == Orientation.landscape ? 32 : 24;
+    if (!context.isTabletLayout) return 16;
+    return context.isTabletLandscape ? 32 : 24;
   }
 
   @override
@@ -59,7 +59,7 @@ class SpacesFilterBar extends StatelessWidget {
                   ...categories.map(
                     (category) => SpacesFilterChip(
                       label: category,
-                      isSelected: category == selectedCategory,
+                      isSelected: selectedCategory == category,
                       onTap: () => onCategorySelected(category),
                     ),
                   ),
@@ -69,7 +69,7 @@ class SpacesFilterBar extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: Container(
-                width: 28,
+                width: 16,
                 decoration: BoxDecoration(
                   borderRadius: const BorderRadius.only(
                     topRight: Radius.circular(50),
@@ -78,12 +78,8 @@ class SpacesFilterBar extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerEnd,
                     end: AlignmentDirectional.centerStart,
-                    stops: const [0, 0.2, 1],
-                    colors: [
-                      Colors.white,
-                      Colors.white,
-                      Colors.white.withValues(alpha: 0),
-                    ],
+                    stops: const [0.5, 1],
+                    colors: [Colors.white, Colors.white.withValues(alpha: 0)],
                   ),
                 ),
               ),

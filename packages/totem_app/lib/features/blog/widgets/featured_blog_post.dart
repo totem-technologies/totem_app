@@ -11,7 +11,7 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-import 'badge.dart';
+import 'package:totem_core/features/blog/widgets/blog_post_card_badge.dart';
 
 class FeaturedBlogPost extends StatelessWidget {
   const FeaturedBlogPost({

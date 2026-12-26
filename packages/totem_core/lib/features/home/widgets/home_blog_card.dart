@@ -1,32 +1,40 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/blog/widgets/blog_post_card_badge.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
-
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
-import '../../blog/widgets/badge.dart';
-
 /// Compact blog card for the home screen, matching the Figma Blogs section design.
 /// Shows header image with read-time badge, title, description, author/date, and Read More.
 class HomeBlogCard extends StatelessWidget {
-  const HomeBlogCard({required this.data, super.key});
+  const HomeBlogCard({required this.data, this.onTap, this.image, super.key});
 
   final BlogPostListSchema data;
+  final VoidCallback? onTap;
+  final ImageProvider? image;
 
   static const _borderRadius = 16.0;
-  static const _tabletCardHeight = 220.0;
+  static const _tabletMinCardHeight = 220.0;
   static const _tabletImageWidth = 300.0;
 
   @override
   Widget build(BuildContext context) {
     final slug = data.slug.value;
     if (slug == null || slug.isEmpty) return const SizedBox.shrink();
+
+    void handleTap() {
+      if (onTap != null) {
+        onTap!();
+      } else {
+        context.push(RouteNames.blogPost(slug));
+      }
+    }
 
     return Semantics(
       button: true,
@@ -47,17 +55,15 @@ class HomeBlogCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(_borderRadius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => context.push(RouteNames.blogPost(slug)),
+            onTap: handleTap,
             borderRadius: BorderRadius.circular(_borderRadius),
             child: Builder(
               builder: (context) {
-                final isTablet = !ViewportResolver.getViewportKind(
-                  context,
-                ).isSmall;
                 final details = Padding(
                   padding: const EdgeInsetsDirectional.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         data.title,
@@ -97,39 +103,41 @@ class HomeBlogCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 12),
-                          _ReadMoreButton(
-                            onPressed: () =>
-                                context.push(RouteNames.blogPost(slug)),
-                          ),
+                          _ReadMoreButton(onPressed: handleTap),
                         ],
                       ),
                     ],
                   ),
                 );
 
-                if (isTablet) {
-                  // Tablets: image beside the text, so the image does not
-                  // stretch across the full tablet width.
-                  return SizedBox(
-                    height: _tabletCardHeight,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(
-                          width: _tabletImageWidth,
-                          child: _BlogImage(
-                            imageUrl: data.headerImageUrl.value,
-                            readTime: data.readTimeOrDefault,
-                            height: _tabletCardHeight,
+                if (context.isTabletLayout) {
+                  // Tablets: image beside the text with a minimum height so
+                  // larger system text scales grow the card instead of
+                  // overflowing.
+                  return IntrinsicHeight(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: _tabletMinCardHeight,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            width: _tabletImageWidth,
+                            child: _BlogImage(
+                              imageUrl: data.headerImageUrl.value,
+                              image: image,
+                              readTime: data.readTimeOrDefault,
+                            ),
                           ),
-                        ),
-                        Expanded(
-                          child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: details,
+                          Expanded(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: details,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 }
@@ -140,6 +148,7 @@ class HomeBlogCard extends StatelessWidget {
                   children: [
                     _BlogImage(
                       imageUrl: data.headerImageUrl.value,
+                      image: image,
                       readTime: data.readTimeOrDefault,
                       height: 200,
                     ),
@@ -155,28 +164,29 @@ class HomeBlogCard extends StatelessWidget {
   }
 }
 
-/// Top image with optional "X min read" badge overlay (Figma: dark pill, top-left).
+/// Top or side image with optional "X min read" badge overlay.
 class _BlogImage extends StatelessWidget {
   const _BlogImage({
     required this.imageUrl,
     required this.readTime,
-    required this.height,
+    this.image,
+    this.height,
   });
 
   final String? imageUrl;
+  final ImageProvider? image;
   final int readTime;
-  final double height;
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          TotemImage(
+    final stack = Stack(
+      fit: height != null ? StackFit.expand : StackFit.loose,
+      children: [
+        Positioned.fill(
+          child: TotemImage(
             imageUrl: imageUrl,
+            image: image,
             loadingPlaceholder: ColoredBox(
               color: Colors.grey.shade200,
               child: const Center(child: CircularProgressIndicator.adaptive()),
@@ -192,18 +202,23 @@ class _BlogImage extends StatelessWidget {
               ),
             ),
           ),
-          PositionedDirectional(
-            top: 12,
-            start: 12,
-            child: BlogPostCardBadge(text: '$readTime min read'),
-          ),
-        ],
-      ),
+        ),
+        PositionedDirectional(
+          top: 12,
+          start: 12,
+          child: BlogPostCardBadge(text: '$readTime min read'),
+        ),
+      ],
     );
+
+    if (height != null) {
+      return SizedBox(height: height, width: double.infinity, child: stack);
+    }
+    return stack;
   }
 }
 
-/// Author avatar, name, and date (Figma: left side of bottom row).
+/// Author avatar, name, and date.
 class _AuthorRow extends StatelessWidget {
   const _AuthorRow({
     required this.authorName,
@@ -257,7 +272,7 @@ class _AuthorRow extends StatelessWidget {
   }
 }
 
-/// Pill-shaped "Read More" button (Figma: light purple bg, white text + chevron).
+/// Pill-shaped "Read More" button.
 class _ReadMoreButton extends StatelessWidget {
   const _ReadMoreButton({required this.onPressed});
 

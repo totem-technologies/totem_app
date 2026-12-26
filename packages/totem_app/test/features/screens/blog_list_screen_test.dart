@@ -5,7 +5,7 @@ import 'package:checks/checks.dart';
 import 'package:totem_app/features/blog/repositories/blog_repository.dart';
 import 'package:totem_app/features/blog/screens/blog_list_screen.dart';
 import 'package:totem_app/features/blog/widgets/featured_blog_post.dart';
-import 'package:totem_app/features/home/widgets/home_blog_card.dart';
+import 'package:totem_core/features/home/widgets/home_blog_card.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';

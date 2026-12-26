@@ -1,51 +1,59 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/core/models/upcoming_session_data.dart';
 import 'package:totem_core/shared/date.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
-
 import 'package:totem_core/shared/widgets/session_metadata.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
-/// A card widget displaying the user's next session with vertical layout.
+/// A card widget displaying the user's next session.
 class NextSessionCard extends StatelessWidget {
-  const NextSessionCard({required this.session, super.key, this.onTap});
+  NextSessionCard({
+    required SessionDetailSchema session,
+    super.key,
+    this.onTap,
+    this.image,
+  }) : data = UpcomingSessionData.fromSessionDetail(session);
 
-  final SessionDetailSchema session;
+  const NextSessionCard.fromData({
+    required this.data,
+    super.key,
+    this.onTap,
+    this.image,
+  });
+
+  final UpcomingSessionData data;
   final VoidCallback? onTap;
+  final ImageProvider? image;
 
   static const double _borderRadius = 20;
   static const double _imageAspectRatio = 16 / 9;
 
-  /// Tablet cards keep the image at a fixed height instead of 16:9 of the
-  /// full width, so the card and the sessions below it fit on screen.
-  static const double _tabletImageHeight = 280;
-  static const double _tabletLandscapeHeight = 280;
+  /// Shared tablet height: caps the hero image on portrait tablets and acts as
+  /// the minimum card height on landscape tablets so the sessions list below
+  /// remains visible while larger text scales can still expand the card.
+  static const double _tabletHeight = 280;
   static const int _tabletLandscapeImageFlex = 45;
   static const int _tabletLandscapeDetailsFlex = 55;
 
   @override
   Widget build(BuildContext context) {
-    final formattedDate = formatShortDate(session.start);
-    final formattedTime = formatTimeOnly(session.start);
-    final formattedTimePeriod = formatTimePeriod(session.start);
+    final formattedDate = formatShortDate(data.start);
+    final formattedTime = formatTimeOnly(data.start);
+    final formattedTimePeriod = formatTimePeriod(data.start);
 
     final semanticLabel = [
-      session.title,
+      data.sessionTitle,
       formattedDate,
       '$formattedTime $formattedTimePeriod',
-      if (session.attending) 'Attending' else '${session.seatsLeft} seats left',
-      'with ${session.space.author.name.value ?? ''}',
+      if (data.attending) 'Attending' else '${data.seatsLeft} seats left',
+      'with ${data.author.name.value ?? ''}',
     ].join(', ');
-
-    final viewportKind = ViewportResolver.getViewportKind(context);
-    final isTablet = !viewportKind.isSmall;
-    final isLandscape =
-        MediaQuery.orientationOf(context) == Orientation.landscape;
 
     final details = Padding(
       padding: const EdgeInsetsDirectional.all(16),
@@ -69,36 +77,45 @@ class NextSessionCard extends StatelessWidget {
     );
 
     final Widget content;
-    if (isTablet && isLandscape) {
-      // Wide tablets: image beside the details.
-      content = SizedBox(
-        height: _tabletLandscapeHeight,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              flex: _tabletLandscapeImageFlex,
-              child: TotemImage(imageUrl: session.space.imageLink),
-            ),
-            Expanded(
-              flex: _tabletLandscapeDetailsFlex,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: details,
+    if (context.isTabletLandscape) {
+      // Wide tablets: image beside the details. Uses a minimum height so
+      // larger system text scales expand cleanly instead of overflowing.
+      content = IntrinsicHeight(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _tabletHeight),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: _tabletLandscapeImageFlex,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: TotemImage(imageUrl: data.imageUrl, image: image),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+              Expanded(
+                flex: _tabletLandscapeDetailsFlex,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: details,
+                ),
+              ),
+            ],
+          ),
         ),
       );
-    } else if (isTablet) {
+    } else if (context.isTabletLayout) {
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: _tabletImageHeight,
+            height: _tabletHeight,
             width: double.infinity,
-            child: TotemImage(imageUrl: session.space.imageLink),
+            child: TotemImage(imageUrl: data.imageUrl, image: image),
           ),
           details,
         ],
@@ -110,7 +127,7 @@ class NextSessionCard extends StatelessWidget {
         children: [
           AspectRatio(
             aspectRatio: _imageAspectRatio,
-            child: TotemImage(imageUrl: session.space.imageLink),
+            child: TotemImage(imageUrl: data.imageUrl, image: image),
           ),
           details,
         ],
@@ -183,7 +200,7 @@ class NextSessionCard extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 24),
-        if (session.attending)
+        if (data.attending)
           const Flexible(
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -208,7 +225,7 @@ class NextSessionCard extends StatelessWidget {
         else
           Flexible(
             child: SessionSeatsMetadata(
-              seatsLeft: session.seatsLeft,
+              seatsLeft: data.seatsLeft,
               iconSize: iconSize,
               iconSpacing: spacing,
               labelSpacing: spacing,
@@ -223,7 +240,7 @@ class NextSessionCard extends StatelessWidget {
 
   Widget _buildSpaceTitle() {
     return Text(
-      session.space.title,
+      data.spaceTitle,
       style: TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w500,
@@ -236,7 +253,7 @@ class NextSessionCard extends StatelessWidget {
 
   Widget _buildSessionTitle() {
     return Text(
-      session.title,
+      data.sessionTitle,
       style: const TextStyle(
         fontSize: 20,
         fontWeight: FontWeight.w700,
@@ -251,11 +268,7 @@ class NextSessionCard extends StatelessWidget {
   Widget _buildAuthorRow() {
     return Row(
       children: [
-        UserAvatar.fromUserSchema(
-          session.space.author,
-          radius: 16,
-          borderWidth: 0,
-        ),
+        UserAvatar.fromUserSchema(data.author, radius: 16, borderWidth: 0),
         const SizedBox(width: 8),
         const Text(
           'with',
@@ -268,7 +281,7 @@ class NextSessionCard extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            session.space.author.name.value ?? '',
+            data.author.name.value ?? '',
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
@@ -283,6 +296,6 @@ class NextSessionCard extends StatelessWidget {
   }
 
   void _navigateToSession(BuildContext context) {
-    context.push(RouteNames.spaceSession(session.space.slug, session.slug));
+    context.push(RouteNames.spaceSession(data.spaceSlug, data.sessionSlug));
   }
 }

@@ -1,23 +1,18 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
-import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/models/upcoming_session_data.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/features/home/screens/home_view.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/utils.dart';
 import 'package:totem_core/shared/widgets/empty_indicator.dart';
 import 'package:totem_core/shared/widgets/error_screen.dart';
 import 'package:totem_core/shared/widgets/upcoming_session_card.dart';
-import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 import '../../blog/repositories/blog_repository.dart';
-import '../widgets/home_blog_card.dart';
-import '../widgets/next_session_card.dart';
-import '../widgets/welcome_card.dart';
 import 'home_loading_screen.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -25,12 +20,19 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
     final summary = ref.watch(spacesSummaryProvider);
     ref.sentryReportFullyDisplayed(spacesSummaryProvider);
 
     final circleCount = ref.watch(
       authControllerProvider.select((auth) => auth.user?.circleCount ?? 0),
+    );
+    final blogPost = ref.watch(
+      listBlogPostsProvider.select(
+        (blogAsync) => blogAsync.maybeWhen(
+          data: (page) => page.items.firstOrNull,
+          orElse: () => null,
+        ),
+      ),
     );
 
     return Scaffold(
@@ -50,148 +52,31 @@ class HomeScreen extends ConsumerWidget {
               );
             }
 
+            final upcomingSessions = UpcomingSessionData.fromSummary(
+              summary,
+              limit: 10,
+            );
+
             return RefreshIndicator.adaptive(
               onRefresh: () => ref.refresh(spacesSummaryProvider.future),
-              child: CustomScrollView(
-                slivers: [
-                  if (isNewUser) ...[
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsetsDirectional.only(
-                          start: 16,
-                          end: 16,
-                          top: 16,
-                          bottom: 16,
-                        ),
-                        child: WelcomeCard(),
-                      ),
-                    ),
-                  ] else if (nextSession != null) ...[
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(
-                          start: 20,
-                          end: 20,
-                          top: 16,
-                          bottom: 16,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Semantics(
-                              header: true,
-                              child: Text(
-                                'Your next session',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const _ViewAllButton(filterMySessions: true),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.symmetric(
-                          horizontal: 16,
-                        ),
-                        child: NextSessionCard(session: nextSession),
-                      ),
-                    ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 16)),
-                  ],
-                  if (summary.explore.isNotEmpty) ...[
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(
-                          start: 20,
-                          end: 20,
-                          top: 8,
-                          bottom: 16,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Semantics(
-                              header: true,
-                              child: Text(
-                                'Upcoming Sessions',
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const _ViewAllButton(),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Builder(
-                      builder: (context) {
-                        final isTablet = !ViewportResolver.getViewportKind(
-                          context,
-                        ).isSmall;
-                        final sessionLimit = isTablet ? 10 : 5;
-                        final upcomingSessions =
-                            UpcomingSessionData.fromSummary(
-                              summary,
-                              limit: sessionLimit,
-                            );
-
-                        if (isTablet) {
-                          return SliverPadding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 16,
-                              end: 16,
-                              bottom: 16,
-                            ),
-                            sliver: SliverGrid(
-                              gridDelegate:
-                                  const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 420,
-                                    mainAxisSpacing: 20,
-                                    crossAxisSpacing: 16,
-                                    mainAxisExtent: 140,
-                                  ),
-                              delegate: SliverChildBuilderDelegate((
-                                context,
-                                index,
-                              ) {
-                                final sessionData = upcomingSessions[index];
-                                return UpcomingSessionCard(data: sessionData);
-                              }, childCount: upcomingSessions.length),
-                            ),
-                          );
-                        }
-
-                        return SliverPadding(
-                          padding: const EdgeInsetsDirectional.only(
-                            start: 16,
-                            end: 16,
-                            bottom: 16,
-                          ),
-                          sliver: SliverList.separated(
-                            itemCount: upcomingSessions.length,
-                            itemBuilder: (context, index) {
-                              final sessionData = upcomingSessions[index];
-                              return UpcomingSessionCard(data: sessionData);
-                            },
-                            separatorBuilder: (context, index) =>
-                                const SizedBox(height: 20),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                  // Blog section at bottom (Figma: "Blogs" header + single card + View All)
-                  const _BlogSection(),
-                  const SliverSafeArea(
-                    top: false,
-                    sliver: SliverToBoxAdapter(),
-                  ),
-                ],
+              child: HomeView(
+                isNewUser: isNewUser,
+                nextSession: nextSession != null
+                    ? UpcomingSessionData.fromSessionDetail(nextSession)
+                    : null,
+                upcomingSessions: upcomingSessions,
+                blogPost: blogPost,
+                upcomingCardBuilder: (_, data) =>
+                    UpcomingSessionCard(data: data),
+                onViewAllMySessions: () {
+                  ref.read(mySessionsFilterProvider.notifier).mySessionFilter =
+                      true;
+                  TotemRouter.instance.toHome(HomeRoutes.spaces);
+                },
+                onViewAllUpcoming: () =>
+                    TotemRouter.instance.toHome(HomeRoutes.spaces),
+                onViewAllBlogs: () =>
+                    TotemRouter.instance.toHome(HomeRoutes.blog),
               ),
             );
           },
@@ -205,102 +90,6 @@ class HomeScreen extends ConsumerWidget {
           },
         ),
       ),
-    );
-  }
-}
-
-class _ViewAllButton extends ConsumerWidget {
-  const _ViewAllButton({this.filterMySessions = false, this.destination});
-
-  /// When true, sets "My Sessions" filter before navigating to Spaces.
-  final bool filterMySessions;
-
-  /// When set, navigates to this tab instead of Spaces (e.g. HomeRoutes.blog).
-  final HomeRoutes? destination;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final route = destination ?? HomeRoutes.spaces;
-
-    return TextButton(
-      onPressed: () {
-        if (route == HomeRoutes.spaces && filterMySessions) {
-          ref.read(mySessionsFilterProvider.notifier).mySessionFilter = true;
-        }
-        TotemRouter.instance.toHome(route);
-      },
-      style: TextButton.styleFrom(
-        padding: EdgeInsetsDirectional.zero,
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            'View All',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: AppTheme.gray,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          const Icon(Icons.chevron_right, size: 18, color: AppTheme.gray),
-        ],
-      ),
-    );
-  }
-}
-
-/// Renders the Blogs section slivers when blog posts are available.
-class _BlogSection extends ConsumerWidget {
-  const _BlogSection();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final blogAsync = ref.watch(listBlogPostsProvider);
-    final items = blogAsync.maybeWhen(
-      data: (page) => page.items,
-      orElse: () => <BlogPostListSchema>[],
-    );
-    if (items.isEmpty) return const SliverToBoxAdapter();
-
-    return SliverMainAxisGroup(
-      slivers: [
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: 20,
-              end: 20,
-              top: 24,
-              bottom: 16,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    'Blogs',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const _ViewAllButton(destination: HomeRoutes.blog),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsetsDirectional.symmetric(horizontal: 16),
-            child: HomeBlogCard(data: items.first),
-          ),
-        ),
-        const SliverToBoxAdapter(child: SizedBox(height: 16)),
-      ],
     );
   }
 }

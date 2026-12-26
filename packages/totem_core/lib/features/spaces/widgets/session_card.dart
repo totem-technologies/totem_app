@@ -1,19 +1,20 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/models/upcoming_session_data.dart';
 import 'package:totem_core/shared/date.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
-
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 class SessionCard extends StatelessWidget {
-  const SessionCard({required this.data, super.key});
+  const SessionCard({required this.data, this.onTap, this.image, super.key});
 
   final UpcomingSessionData data;
+  final VoidCallback? onTap;
+  final ImageProvider? image;
 
   static const _borderRadius = 16.0;
 
@@ -38,13 +39,17 @@ class SessionCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(_borderRadius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: () => _navigateToSession(context),
+            onTap: onTap ?? () => _navigateToSession(context),
             borderRadius: BorderRadius.circular(_borderRadius),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _SessionImage(imageUrl: data.imageUrl, height: 160),
+                _SessionImage(
+                  imageUrl: data.imageUrl,
+                  image: image,
+                  height: 160,
+                ),
                 Padding(
                   padding: const EdgeInsetsDirectional.all(12),
                   child: Column(
@@ -78,9 +83,14 @@ class SessionCard extends StatelessWidget {
 }
 
 class _SessionImage extends StatelessWidget {
-  const _SessionImage({required this.imageUrl, required this.height});
+  const _SessionImage({
+    required this.imageUrl,
+    required this.height,
+    this.image,
+  });
 
   final String? imageUrl;
+  final ImageProvider? image;
   final double height;
 
   @override
@@ -89,7 +99,7 @@ class _SessionImage extends StatelessWidget {
       width: double.infinity,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: height),
-        child: TotemImage(imageUrl: imageUrl),
+        child: TotemImage(imageUrl: imageUrl, image: image),
       ),
     );
   }
@@ -129,14 +139,28 @@ class _SessionMetadata extends StatelessWidget {
       children: [
         TotemIcon(TotemIcons.clockCircle, size: 14, color: _iconColor),
         const SizedBox(width: 4),
-        Text('$formattedTime $formattedPeriod', style: _textStyle),
+        Flexible(
+          child: Text(
+            '$formattedTime $formattedPeriod',
+            style: _textStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         const SizedBox(width: 16),
         if (isAttending)
           TotemIcon(TotemIcons.checkmark, size: 14, color: _iconColor)
         else
           TotemIcon(TotemIcons.seats, size: 14, color: _iconColor),
         const SizedBox(width: 4),
-        Text(_availabilityText, style: _textStyle),
+        Flexible(
+          child: Text(
+            _availabilityText,
+            style: _textStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ],
     );
   }

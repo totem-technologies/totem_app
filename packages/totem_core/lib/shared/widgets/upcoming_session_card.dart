@@ -9,85 +9,48 @@ import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/date.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/totem_icons.dart';
-
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 import 'package:totem_core/shared/widgets/session_metadata.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
-/// A card widget displaying an upcoming session with its details.
-class UpcomingSessionCard extends ConsumerStatefulWidget {
-  const UpcomingSessionCard({required this.data, super.key, this.onTap});
-
-  factory UpcomingSessionCard.fromSessionDetail(
-    SessionDetailSchema session, {
-    Key? key,
-    VoidCallback? onTap,
-  }) {
-    return UpcomingSessionCard(
-      key: key,
-      data: UpcomingSessionData.fromSessionDetail(session),
-      onTap: onTap,
-    );
-  }
-
-  factory UpcomingSessionCard.fromSpaceAndSession(
-    MobileSpaceDetailSchema space,
-    NextSessionSchema session, {
-    Key? key,
-    VoidCallback? onTap,
-  }) {
-    return UpcomingSessionCard(
-      key: key,
-      data: UpcomingSessionData.fromSpaceAndSession(space, session),
-      onTap: onTap,
-    );
-  }
+/// Pure presentational view for an upcoming session card.
+class UpcomingSessionCardView extends StatelessWidget {
+  const UpcomingSessionCardView({
+    required this.data,
+    required this.isAttending,
+    this.isLoading = false,
+    this.onTap,
+    this.onAttendTap,
+    this.image,
+    super.key,
+  });
 
   final UpcomingSessionData data;
+  final bool isAttending;
+  final bool isLoading;
   final VoidCallback? onTap;
+  final VoidCallback? onAttendTap;
+  final ImageProvider? image;
 
   static const double _imageWidth = 130;
   static const double _borderRadius = 20;
   static const double _contentPadding = 10;
 
   @override
-  ConsumerState<UpcomingSessionCard> createState() =>
-      _UpcomingSessionCardState();
-}
-
-class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
-  final _notificationController = NotificationController();
-
-  bool? _optimisticAttending;
-  bool _loading = false;
-
-  bool get _isAttending => _optimisticAttending ?? widget.data.attending;
-
-  @override
-  void didUpdateWidget(UpcomingSessionCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.data.sessionSlug != widget.data.sessionSlug ||
-        oldWidget.data.attending != widget.data.attending) {
-      _optimisticAttending = null;
-      _loading = false;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final formattedDate = formatShortDate(widget.data.start);
-    final formattedTime = formatTimeOnly(widget.data.start);
-    final formattedTimePeriod = formatTimePeriod(widget.data.start);
+    final formattedDate = formatShortDate(data.start);
+    final formattedTime = formatTimeOnly(data.start);
+    final formattedTimePeriod = formatTimePeriod(data.start);
 
     final semanticLabel = [
-      widget.data.sessionTitle,
+      data.sessionTitle,
       formattedDate,
       '$formattedTime $formattedTimePeriod',
-      '${widget.data.seatsLeft} seats left',
-      'with ${widget.data.author.name.value ?? ''}',
-      if (_isAttending) 'Attending' else 'Not attending',
+      '${data.seatsLeft} seats left',
+      'with ${data.author.name.value ?? ''}',
+      if (isAttending) 'Attending' else 'Not attending',
     ].join(', ');
 
     return Semantics(
@@ -96,35 +59,26 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(
-            UpcomingSessionCard._borderRadius,
-          ),
+          borderRadius: BorderRadius.circular(_borderRadius),
           boxShadow: AppTheme.cardShadow,
         ),
         child: Material(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(
-            UpcomingSessionCard._borderRadius,
-          ),
+          borderRadius: BorderRadius.circular(_borderRadius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
-            onTap: widget.onTap ?? () => _navigateToSession(context),
+            onTap: onTap,
             child: IntrinsicHeight(
               child: Row(
                 children: [
-                  // Left: Session image with rounded left corners only
                   SizedBox(
-                    width: UpcomingSessionCard._imageWidth,
+                    width: _imageWidth,
                     height: double.infinity,
-                    child: TotemImage(imageUrl: widget.data.imageUrl),
+                    child: TotemImage(imageUrl: data.imageUrl, image: image),
                   ),
-
-                  // Right: Content area
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsetsDirectional.all(
-                        UpcomingSessionCard._contentPadding,
-                      ),
+                      padding: const EdgeInsetsDirectional.all(_contentPadding),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -136,7 +90,7 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
                           ),
                           _buildSpaceName(),
                           _buildSessionTitle(),
-                          _buildKeeperRow(context),
+                          _buildKeeperRow(),
                         ],
                       ),
                     ),
@@ -170,7 +124,6 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
             ellipsize: true,
           ),
         ),
-
         Flexible(
           child: SessionTimeMetadata(
             time: formattedTime,
@@ -180,7 +133,7 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
         ),
         Flexible(
           child: SessionSeatsMetadata(
-            seatsLeft: widget.data.seatsLeft,
+            seatsLeft: data.seatsLeft,
             ellipsize: true,
           ),
         ),
@@ -189,9 +142,9 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
   }
 
   Widget _buildSpaceName() {
-    final displayText = (widget.data.category?.isNotEmpty ?? false)
-        ? widget.data.category!
-        : widget.data.spaceTitle;
+    final displayText = (data.category?.isNotEmpty ?? false)
+        ? data.category!
+        : data.spaceTitle;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 20),
@@ -217,7 +170,7 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         child: Text(
-          widget.data.sessionTitle,
+          data.sessionTitle,
           style: const TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -231,42 +184,45 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
     );
   }
 
-  Widget _buildKeeperRow(BuildContext context) {
+  Widget _buildKeeperRow() {
     return Row(
       children: [
-        UserAvatar.fromUserSchema(
-          widget.data.author,
-          radius: 14.12,
-          borderWidth: 0,
-        ),
+        UserAvatar.fromUserSchema(data.author, radius: 14.12, borderWidth: 0),
         const SizedBox(width: 4),
-        const Text(
-          'with ',
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w400,
-            color: AppTheme.slate,
-          ),
-        ),
         Expanded(
-          child: Text(
-            widget.data.author.name.value ?? '',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.slate,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                const TextSpan(
+                  text: 'with ',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w400,
+                    color: AppTheme.slate,
+                  ),
+                ),
+                TextSpan(
+                  text: data.author.name.value ?? '',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.slate,
+                  ),
+                ),
+              ],
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        _buildAttendButton(context),
+        const SizedBox(width: 4),
+        Flexible(flex: 0, child: _buildAttendButton()),
       ],
     );
   }
 
-  Widget _buildAttendButton(BuildContext context) {
-    if (_isAttending) {
+  Widget _buildAttendButton() {
+    if (isAttending) {
       return DecoratedBox(
         decoration: BoxDecoration(
           color: AppTheme.mauve,
@@ -275,7 +231,7 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            onTap: () => _navigateToSession(context),
+            onTap: onTap,
             borderRadius: BorderRadius.circular(20),
             child: const Padding(
               padding: EdgeInsetsDirectional.symmetric(
@@ -316,14 +272,14 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: _loading ? null : _handleAttend,
+          onTap: isLoading ? null : onAttendTap,
           borderRadius: BorderRadius.circular(20),
           child: Padding(
             padding: const EdgeInsetsDirectional.symmetric(
               horizontal: 15,
               vertical: 5,
             ),
-            child: _loading
+            child: isLoading
                 ? const SizedBox(
                     width: 40,
                     child: LoadingIndicator(size: 16, color: AppTheme.mauve),
@@ -339,6 +295,80 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A card widget displaying an upcoming session with its details and RSVP flow.
+class UpcomingSessionCard extends ConsumerStatefulWidget {
+  const UpcomingSessionCard({
+    required this.data,
+    super.key,
+    this.onTap,
+    this.image,
+  });
+
+  factory UpcomingSessionCard.fromSessionDetail(
+    SessionDetailSchema session, {
+    Key? key,
+    VoidCallback? onTap,
+  }) {
+    return UpcomingSessionCard(
+      key: key,
+      data: UpcomingSessionData.fromSessionDetail(session),
+      onTap: onTap,
+    );
+  }
+
+  factory UpcomingSessionCard.fromSpaceAndSession(
+    MobileSpaceDetailSchema space,
+    NextSessionSchema session, {
+    Key? key,
+    VoidCallback? onTap,
+  }) {
+    return UpcomingSessionCard(
+      key: key,
+      data: UpcomingSessionData.fromSpaceAndSession(space, session),
+      onTap: onTap,
+    );
+  }
+
+  final UpcomingSessionData data;
+  final VoidCallback? onTap;
+  final ImageProvider? image;
+
+  @override
+  ConsumerState<UpcomingSessionCard> createState() =>
+      _UpcomingSessionCardState();
+}
+
+class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
+  final _notificationController = NotificationController();
+
+  bool? _optimisticAttending;
+  bool _loading = false;
+
+  bool get _isAttending => _optimisticAttending ?? widget.data.attending;
+
+  @override
+  void didUpdateWidget(UpcomingSessionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.data.sessionSlug != widget.data.sessionSlug ||
+        oldWidget.data.attending != widget.data.attending) {
+      _optimisticAttending = null;
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UpcomingSessionCardView(
+      data: widget.data,
+      isAttending: _isAttending,
+      isLoading: _loading,
+      image: widget.image,
+      onTap: widget.onTap ?? () => _navigateToSession(context),
+      onAttendTap: _handleAttend,
     );
   }
 

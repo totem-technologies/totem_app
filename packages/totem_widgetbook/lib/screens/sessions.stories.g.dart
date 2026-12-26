@@ -11,25 +11,20 @@ part of 'sessions.stories.dart';
 // StoryGenerator
 // **************************************************************************
 
-typedef _Component = Component<SessionsScreen, StoryArgs<SessionsScreen>>;
-typedef _Scenario = SessionsScreenScenario;
-typedef _Defaults = SessionsScreenDefaults;
-typedef _Story = SessionsScreenStory;
-typedef _Args = SessionsInputArgs;
-final SessionsScreenComponent =
-    Component<SessionsScreen, StoryArgs<SessionsScreen>>(
-      name: component.name ?? 'SessionsScreen',
+typedef _Component =
+    Component<SpacesDiscoveryView, StoryArgs<SpacesDiscoveryView>>;
+typedef _Scenario = SpacesDiscoveryViewScenario;
+typedef _Defaults = SpacesDiscoveryViewDefaults;
+typedef _Story = SpacesDiscoveryViewStory;
+typedef _Args = SessionsStoryInputArgs;
+final SpacesDiscoveryViewComponent =
+    Component<SpacesDiscoveryView, StoryArgs<SpacesDiscoveryView>>(
+      name: component.name ?? 'SpacesDiscoveryView',
       path: component.path ?? 'screens',
       docsBuilder: component.docsBuilder,
-      docComment:
-          r'''Figma "Sessions" (2315:8056): every upcoming Session, grouped by day.
+      docComment: r'''Pure data-in view for the Sessions discovery screen.
 
-The chip row narrows the list to one kind of Space. "My Sessions"
-narrows it to the ones the member is attending. When both leave
-nothing, an empty note offers to show everything again.
-
-Fills the viewport height. The list scrolls under a fixed bottom
-navigation bar.''',
+Rendered by both the production Sessions screen and Widgetbook stories.''',
       stories: [
         $Default..$generatedName = 'Default',
         $Filtered..$generatedName = 'Filtered',
@@ -37,40 +32,45 @@ navigation bar.''',
         $Empty..$generatedName = 'Empty',
       ],
     );
-typedef SessionsScreenScenario = Scenario<SessionsScreen, SessionsInputArgs>;
-typedef SessionsScreenDefaults = Defaults<SessionsScreen, SessionsInputArgs>;
+typedef SpacesDiscoveryViewScenario =
+    Scenario<SpacesDiscoveryView, SessionsStoryInputArgs>;
+typedef SpacesDiscoveryViewDefaults =
+    Defaults<SpacesDiscoveryView, SessionsStoryInputArgs>;
 
-class SessionsScreenStory extends Story<SessionsScreen, SessionsInputArgs> {
-  SessionsScreenStory({
+class SpacesDiscoveryViewStory
+    extends Story<SpacesDiscoveryView, SessionsStoryInputArgs> {
+  SpacesDiscoveryViewStory({
     super.name,
     super.designLink,
-    SetupBuilder<SessionsScreen, SessionsInputArgs>? setup,
+    SetupBuilder<SpacesDiscoveryView, SessionsStoryInputArgs>? setup,
     super.modes,
-    SessionsInputArgs? args,
-    StoryWidgetBuilder<SessionsScreen, SessionsInputArgs>? builder,
+    SessionsStoryInputArgs? args,
+    StoryWidgetBuilder<SpacesDiscoveryView, SessionsStoryInputArgs>? builder,
     super.scenarios,
     super.excludeFromTests,
   }) : super(
-         args: args ?? SessionsInputArgs(),
+         args: args ?? SessionsStoryInputArgs(),
          builder: builder ?? defaults.builder!,
          setup: setup ?? defaults.setup!,
        );
 }
 
-class SessionsInputArgs extends StoryArgs<SessionsScreen> {
-  SessionsInputArgs({Arg<SessionsFilter>? filter, Arg<bool>? mySessions})
-    : this.filterArg = $initArg(
-        'filter',
-        filter,
-        EnumArg<SessionsFilter>(
-          SessionsFilter.all,
-          values: SessionsFilter.values,
-        ),
-      )!,
-      this.mySessionsArg = $initArg('mySessions', mySessions, BoolArg(false))!;
+class SessionsStoryInputArgs extends StoryArgs<SpacesDiscoveryView> {
+  SessionsStoryInputArgs({
+    Arg<SessionsCategoryFilter>? filter,
+    Arg<bool>? mySessions,
+  }) : this.filterArg = $initArg(
+         'filter',
+         filter,
+         EnumArg<SessionsCategoryFilter>(
+           SessionsCategoryFilter.all,
+           values: SessionsCategoryFilter.values,
+         ),
+       )!,
+       this.mySessionsArg = $initArg('mySessions', mySessions, BoolArg(false))!;
 
-  SessionsInputArgs.fixed({
-    SessionsFilter filter = SessionsFilter.all,
+  SessionsStoryInputArgs.fixed({
+    SessionsCategoryFilter filter = SessionsCategoryFilter.all,
     bool mySessions = false,
   }) : this.filterArg = $initArg('filter', Arg.fixed(filter), null)!,
        this.mySessionsArg = $initArg(
@@ -79,11 +79,11 @@ class SessionsInputArgs extends StoryArgs<SessionsScreen> {
          null,
        )!;
 
-  final Arg<SessionsFilter> filterArg;
+  final Arg<SessionsCategoryFilter> filterArg;
 
   final Arg<bool> mySessionsArg;
 
-  SessionsFilter get filter => filterArg.value;
+  SessionsCategoryFilter get filter => filterArg.value;
 
   bool get mySessions => mySessionsArg.value;
 

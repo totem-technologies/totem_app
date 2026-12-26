@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/shared/widgets/space_card.dart';
-import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 class HomeLoadingScreen extends StatelessWidget {
   const HomeLoadingScreen({super.key});
@@ -30,10 +29,8 @@ class HomeLoadingScreen extends StatelessWidget {
         GridView.builder(
           padding: const EdgeInsetsDirectional.all(16),
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: ViewportResolver.getViewportKind(context).isSmall
-                ? 1
-                : 2,
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
             childAspectRatio: 16 / 21,
             crossAxisSpacing: 16,
             mainAxisSpacing: 16,

@@ -9,8 +9,23 @@ enum ViewportKind {
   /// Phone-sized: shortest side of 600dp or less, in either orientation.
   bool get isSmall => this == smallPortrait || this == smallLandscape;
 
+  /// Tablet or desktop: shortest side over 600dp.
+  bool get isTablet => !isSmall;
+
   bool get isLarge =>
       this == smallLandscape || this == mediumPlus || this == mediumSmall;
+}
+
+extension ViewportBuildContext on BuildContext {
+  ViewportKind get viewportKind => ViewportResolver.getViewportKind(this);
+
+  /// True on tablets and larger screens (shortest side > 600dp), false on
+  /// phones in both portrait and landscape.
+  bool get isTabletLayout => viewportKind.isTablet;
+
+  /// True on tablets and larger screens in landscape orientation.
+  bool get isTabletLandscape =>
+      isTabletLayout && MediaQuery.orientationOf(this) == Orientation.landscape;
 }
 
 typedef ViewportResolverBuilder =

@@ -43,7 +43,6 @@ import 'package:totem_widgetbook/screens/session_disconnected.stories.dart' as _
 import 'package:totem_widgetbook/screens/session_entry.stories.dart' as _totem_widgetbook_screens_session_entry_stories;
 import 'package:totem_widgetbook/screens/session_landscape.stories.dart' as _totem_widgetbook_screens_session_landscape_stories;
 import 'package:totem_widgetbook/screens/sessions.stories.dart' as _totem_widgetbook_screens_sessions_stories;
-import 'package:totem_widgetbook/screens/spaces_production.stories.dart' as _totem_widgetbook_screens_spaces_production_stories;
 
 final components = <_widgetbook.Component>[
   _totem_widgetbook_components_brand_totem_icon_stories.TotemIconComponent,
@@ -76,11 +75,10 @@ final components = <_widgetbook.Component>[
   _totem_widgetbook_components_sessions_session_waiting_queue_button_stories.SessionWaitingQueueButtonComponent,
   _totem_widgetbook_components_sessions_waiting_card_stories.JoinTransitionCardComponent,
   _totem_widgetbook_screens_auth_stories.AuthFlowComponent,
-  _totem_widgetbook_screens_home_stories.ProductionHomeScreenComponent,
+  _totem_widgetbook_screens_home_stories.HomeViewComponent,
   _totem_widgetbook_screens_session_details_stories.SessionDetailsPageComponent,
   _totem_widgetbook_screens_session_disconnected_stories.SessionDisconnectedViewComponent,
   _totem_widgetbook_screens_session_entry_stories.PreJoinViewComponent,
   _totem_widgetbook_screens_session_landscape_stories.SessionLandscapeComponent,
-  _totem_widgetbook_screens_sessions_stories.SessionsScreenComponent,
-  _totem_widgetbook_screens_spaces_production_stories.ProductionSpacesDiscoveryScreenComponent,
+  _totem_widgetbook_screens_sessions_stories.SpacesDiscoveryViewComponent,
 ];

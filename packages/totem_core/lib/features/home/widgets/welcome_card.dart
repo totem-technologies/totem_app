@@ -5,7 +5,9 @@ import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 /// A welcome card displayed to new users who haven't attended any sessions.
 class WelcomeCard extends StatelessWidget {
-  const WelcomeCard({super.key});
+  const WelcomeCard({this.onTap, super.key});
+
+  final VoidCallback? onTap;
 
   static const double _borderRadius = 20;
   static const double _aspectRatio = 1;
@@ -13,7 +15,7 @@ class WelcomeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isTablet = !ViewportResolver.getViewportKind(context).isSmall;
+    final isTablet = context.isTabletLayout;
 
     Widget card = AspectRatio(
       aspectRatio: _aspectRatio,
@@ -21,7 +23,7 @@ class WelcomeCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(_borderRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => TotemRouter.instance.toHome(HomeRoutes.spaces),
+          onTap: onTap ?? () => TotemRouter.instance.toHome(HomeRoutes.spaces),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -89,7 +91,6 @@ class WelcomeCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Main message text
           Text(
             'Welcome to Totem! Get started by signing up for your first session. '
             'Below are the next upcoming sessions, or use the Sessions tab to see everything.',

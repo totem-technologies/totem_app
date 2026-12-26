@@ -1,57 +1,44 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/features/home/screens/home_view.dart';
 import 'package:totem_widgetbook/design/screens/catalog_sessions_data.dart';
-import 'package:totem_widgetbook/design/screens/catalog_tab_shell.dart';
-import 'package:totem_widgetbook/design/screens/home/home_screen.dart';
 import 'package:totem_widgetbook/viewports.dart';
 import 'package:widgetbook/widgetbook.dart';
 
 part 'home.stories.g.dart';
 
-/// RouteNames.home, as the app renders it today. Catalog copy of the
-/// production Home screen, used as the tablet baseline.
+/// RouteNames.home rendered with the production [HomeView].
 const component = ComponentMeta(path: 'Screens/home');
 
-const meta = Meta(ProductionHomeScreen.new, argsType: ProductionHomeInput.new);
+const meta = Meta(HomeView.new, argsType: HomeStoryInput.new);
 
-class ProductionHomeInput {
-  const ProductionHomeInput({
-    this.newUser = false,
-    this.ongoingSession = true,
-    this.showBlog = true,
-  });
+class HomeStoryInput {
+  const HomeStoryInput({this.newUser = false, this.showBlog = true});
 
   /// New members see the welcome card instead of "Your next session".
   final bool newUser;
-
-  /// Shows the ongoing-session card above the bottom tab bar.
-  final bool ongoingSession;
 
   final bool showBlog;
 }
 
 final defaults = _Defaults(
-  setup: (context, child, args) => Story.defaultSetup(
-    context,
-    CatalogTabShell(
-      selectedTab: CatalogTab.home,
-      ongoingSessionTitle: args.ongoingSession
-          ? catalogOngoingSessionTitle
-          : null,
-      child: child,
-    ),
-    args,
-  ),
-  builder: (context, args) => ProductionHomeScreen(
-    newUser: args.newUser,
+  setup: (context, child, args) =>
+      Scaffold(body: SafeArea(bottom: false, child: child)),
+  builder: (context, args) => HomeView(
+    isNewUser: args.newUser,
     nextSession: args.newUser ? null : catalogNextSession(),
     upcomingSessions: catalogUpcomingSessions(),
     blogPost: args.showBlog ? catalogBlogPost : null,
+    imageResolver: catalogImageResolver,
+    onViewAllMySessions: () {},
+    onViewAllUpcoming: () {},
+    onViewAllBlogs: () {},
+    onWelcomeTap: () {},
+    onSessionTap: (_) {},
+    onBlogTap: () {},
   ),
 );
 
-List<_Scenario> _viewportScenarios({
-  required bool newUser,
-  required bool ongoingSession,
-}) => [
+List<_Scenario> _viewportScenarios({required bool newUser}) => [
   for (final viewport in [
     TotemViewports.phone,
     TotemViewports.phoneLandscape,
@@ -63,26 +50,22 @@ List<_Scenario> _viewportScenarios({
     _Scenario(
       name: viewport.name,
       modes: [ViewportMode(viewport)],
-      args: _Args.fixed(newUser: newUser, ongoingSession: ongoingSession),
+      args: _Args.fixed(newUser: newUser),
     ),
 ];
 
-/// A returning member with a next session, as in the tablet screenshots.
+/// A returning member with a next session across phone and tablet sizes.
 final $Returning = _Story(
   name: 'Returning user',
   modes: [ViewportMode(TotemViewports.phone)],
-  args: _Args(
-    newUser: BoolArg(false),
-    ongoingSession: BoolArg(true),
-    showBlog: BoolArg(true),
-  ),
-  scenarios: _viewportScenarios(newUser: false, ongoingSession: true),
+  args: _Args(newUser: BoolArg(false), showBlog: BoolArg(true)),
+  scenarios: _viewportScenarios(newUser: false),
 );
 
 /// A new member sees the welcome card.
 final $NewUser = _Story(
   name: 'New user',
   modes: [ViewportMode(TotemViewports.phone)],
-  args: _Args.fixed(newUser: true, ongoingSession: false),
-  scenarios: _viewportScenarios(newUser: true, ongoingSession: false),
+  args: _Args.fixed(newUser: true),
+  scenarios: _viewportScenarios(newUser: true),
 );

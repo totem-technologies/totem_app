@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/screens/spaces_discovery_screen.dart';
-import 'package:totem_app/features/spaces/widgets/session_card.dart';
+import 'package:totem_core/features/spaces/widgets/session_card.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';

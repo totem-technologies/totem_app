@@ -1,10 +1,9 @@
 import 'package:auto_size_text/auto_size_text.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/models/upcoming_session_data.dart';
-
-import 'session_card.dart';
+import 'package:totem_core/features/spaces/widgets/session_card.dart';
 
 class SessionDateGroup {
   const SessionDateGroup({required this.date, required this.sessions});
@@ -17,11 +16,15 @@ class SliverStickyDateGroup extends StatelessWidget {
   const SliverStickyDateGroup({
     required this.dateGroup,
     required this.today,
+    this.onSessionTap,
+    this.imageResolver,
     super.key,
   });
 
   final SessionDateGroup dateGroup;
   final DateTime today;
+  final ValueChanged<UpcomingSessionData>? onSessionTap;
+  final ImageProvider? Function(String? imageUrl)? imageResolver;
 
   static const double dateColumnWidth =
       DateIndicator._width + 16 + 12; // left pad + width + gap
@@ -54,8 +57,16 @@ class SliverStickyDateGroup extends StatelessWidget {
                   sliver: SliverList.separated(
                     itemCount: dateGroup.sessions.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 16),
-                    itemBuilder: (_, index) =>
-                        SessionCard(data: dateGroup.sessions[index]),
+                    itemBuilder: (_, index) {
+                      final session = dateGroup.sessions[index];
+                      return SessionCard(
+                        data: session,
+                        image: imageResolver?.call(session.imageUrl),
+                        onTap: onSessionTap != null
+                            ? () => onSessionTap!(session)
+                            : null,
+                      );
+                    },
                   ),
                 ),
               ),
