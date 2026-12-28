@@ -9,6 +9,7 @@ import 'package:totem_core/features/messages/providers/is_current_user_keeper_pr
 import '../../../auth/controllers/auth_controller_mock.dart';
 
 UserSchema _user({required bool isStaff}) => UserSchema(
+  isMessagingKeeper: false,
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
   email: 'user@test.com',

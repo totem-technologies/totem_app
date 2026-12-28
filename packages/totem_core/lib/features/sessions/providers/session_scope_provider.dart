@@ -7,13 +7,14 @@ import 'package:livekit_client/livekit_client.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_chat_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 
 part 'session_scope_provider.g.dart';
 
@@ -328,23 +329,6 @@ List<SessionChatMessage> sessionMessages(Ref ref) {
       : ref.watch(sessionChatMessagesProvider(session));
 }
 
-/// Messages visible in a single chat thread.
-@Riverpod(dependencies: [sessionMessages])
-List<SessionChatMessage> sessionThreadMessages(
-  Ref ref,
-  ({String? localIdentity, String? threadTarget}) thread,
-) {
-  return ref
-      .watch(sessionMessagesProvider)
-      .where(
-        (message) => message.belongsToThread(
-          localIdentity: thread.localIdentity,
-          threadTarget: thread.threadTarget,
-        ),
-      )
-      .toList(growable: false);
-}
-
 /// The room's right-hand side panel. All but [chat] are keeper-only.
 enum SessionPanel {
   none,
@@ -363,21 +347,50 @@ class SessionPresentationState {
   const SessionPresentationState({
     this.panel = SessionPanel.none,
     this.revision = 0,
+    this.directChatRequest = 0,
     this.busy = false,
+    this.everyoneUnread = false,
+    this.directChatMode = false,
+    this.rememberedConversationId,
+    this.rememberedAccountSlug,
   });
   final SessionPanel panel;
+  final bool everyoneUnread;
+  final bool directChatMode;
   final int revision;
+  final int directChatRequest;
+  final String? rememberedConversationId;
+  final String? rememberedAccountSlug;
 
   /// Whether [panel] is finishing work that must not be interrupted, such as
   /// a save. Escape and back leave a busy panel open.
   final bool busy;
 }
 
-@Riverpod(keepAlive: true, dependencies: [sessionScope])
+@Riverpod(
+  keepAlive: true,
+  dependencies: [sessionScope, sessionMessages, SessionDirectChat],
+)
 class SessionPresentation extends _$SessionPresentation {
   @override
   SessionPresentationState build() {
     ref.watch(sessionScopeProvider);
+    ref.listen(sessionMessagesProvider, (previous, next) {
+      if ((state.panel != SessionPanel.chat || state.directChatMode) &&
+          (previous?.length ?? 0) < next.length &&
+          next.skip(previous?.length ?? 0).any((message) => !message.sender)) {
+        state = SessionPresentationState(
+          panel: state.panel,
+          revision: state.revision,
+          directChatRequest: state.directChatRequest,
+          busy: state.busy,
+          everyoneUnread: true,
+          directChatMode: state.directChatMode,
+          rememberedConversationId: state.rememberedConversationId,
+          rememberedAccountSlug: state.rememberedAccountSlug,
+        );
+      }
+    });
     return const SessionPresentationState();
   }
 
@@ -386,6 +399,82 @@ class SessionPresentation extends _$SessionPresentation {
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision + 1,
+      directChatRequest: state.directChatRequest,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: panel != SessionPanel.chat && state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
+    );
+  }
+
+  void openDirectChat() {
+    state = SessionPresentationState(
+      panel: SessionPanel.chat,
+      revision: state.panel == SessionPanel.chat
+          ? state.revision
+          : state.revision + 1,
+      directChatRequest: state.directChatRequest + 1,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: true,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
+    );
+  }
+
+  void setDirectChatMode(bool direct) {
+    if (!direct) markEveryoneRead();
+    if (state.directChatMode == direct) return;
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: direct,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
+    );
+  }
+
+  void rememberDirectConversation(String accountSlug, String conversationId) {
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
+      rememberedConversationId: conversationId,
+      rememberedAccountSlug: accountSlug,
+    );
+  }
+
+  void clearRememberedDirectConversation() {
+    if (state.rememberedConversationId == null &&
+        state.rememberedAccountSlug == null) {
+      return;
+    }
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
+    );
+  }
+
+  void markEveryoneRead() {
+    if (!state.everyoneUnread) return;
+    state = SessionPresentationState(
+      panel: state.panel,
+      revision: state.revision,
+      directChatRequest: state.directChatRequest,
+      busy: state.busy,
+      directChatMode: state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 
@@ -395,7 +484,12 @@ class SessionPresentation extends _$SessionPresentation {
     state = SessionPresentationState(
       panel: panel,
       revision: state.revision,
+      directChatRequest: state.directChatRequest,
       busy: busy,
+      everyoneUnread: state.everyoneUnread,
+      directChatMode: state.directChatMode,
+      rememberedConversationId: state.rememberedConversationId,
+      rememberedAccountSlug: state.rememberedAccountSlug,
     );
   }
 
@@ -421,200 +515,6 @@ bool sessionPromptsSelected(Ref ref) => ref.watch(
 bool sessionAdmissionSelected(Ref ref) => ref.watch(
   sessionPresentationProvider.select((s) => s.panel == SessionPanel.admission),
 );
-
-String? sessionChatLocalIdentity({
-  required String? roomIdentity,
-  required String? userSlug,
-  required String? userEmail,
-}) {
-  if (roomIdentity != null && roomIdentity.isNotEmpty) return roomIdentity;
-  return userSlug ?? userEmail;
-}
-
-String? sessionChatKeeperIdentity({
-  required String? roomKeeper,
-  required String? spaceAuthor,
-}) {
-  if (roomKeeper != null && roomKeeper.isNotEmpty) return roomKeeper;
-  if (spaceAuthor != null && spaceAuthor.isNotEmpty) return spaceAuthor;
-  return null;
-}
-
-String? sessionChatTwoPersonPeer(
-  List<ParticipantInfo> participants,
-  String? localIdentity,
-  String? keeperIdentity,
-) {
-  if (participants.length != 2 ||
-      localIdentity == null ||
-      keeperIdentity == null ||
-      !participants.any(
-        (participant) => participant.identity == localIdentity,
-      ) ||
-      !participants.any(
-        (participant) => participant.identity == keeperIdentity,
-      )) {
-    return null;
-  }
-  return participants
-      .where((participant) => participant.identity != localIdentity)
-      .singleOrNull
-      ?.identity;
-}
-
-/// Current in-call thread. Null is the Everyone group thread.
-///
-/// Scoped alongside [SessionPresentation]; a thread target from a previous circle
-/// names a keeper who isn't in this one, and every send would be rejected.
-@Riverpod(
-  keepAlive: true,
-  dependencies: [
-    sessionScope,
-    sessionParticipants,
-    localParticipantIdentity,
-    keeperIdentity,
-    currentSessionEvent,
-    sessionMessages,
-  ],
-)
-class SessionChatThreadTarget extends _$SessionChatThreadTarget {
-  @override
-  String? build() {
-    ref.watch(sessionScopeProvider);
-    ref.listen(sessionParticipantsProvider, (_, _) => _scheduleReconcile());
-    ref.listen(
-      localParticipantIdentityProvider,
-      (_, _) => _scheduleReconcile(),
-    );
-    ref.listen(
-      authControllerProvider.select((auth) => auth.user),
-      (_, _) => _scheduleReconcile(),
-    );
-    ref.listen(keeperIdentityProvider, (_, _) => _scheduleReconcile());
-    ref.listen(
-      currentSessionEventProvider.select(
-        (event) => event?.space.author.slug.value,
-      ),
-      (_, _) => _scheduleReconcile(),
-    );
-    final peer = _peer();
-    _automaticTarget = peer;
-    _explicitEveryonePeer = null;
-    return peer;
-  }
-
-  String? _automaticTarget;
-  String? _explicitEveryonePeer;
-  bool _reconcileScheduled = false;
-
-  void _scheduleReconcile() {
-    // Coalesce dependent provider updates and reconcile against their latest values.
-    if (_reconcileScheduled) return;
-    _reconcileScheduled = true;
-    scheduleMicrotask(() {
-      _reconcileScheduled = false;
-      if (ref.mounted) _reconcile();
-    });
-  }
-
-  String? _peer() {
-    final user = ref.read(authControllerProvider).user;
-    final localIdentity = sessionChatLocalIdentity(
-      roomIdentity: ref.read(localParticipantIdentityProvider),
-      userSlug: user?.slug.value,
-      userEmail: user?.email,
-    );
-    return sessionChatTwoPersonPeer(
-      ref.read(sessionParticipantsProvider),
-      localIdentity,
-      sessionChatKeeperIdentity(
-        roomKeeper: ref.read(keeperIdentityProvider),
-        spaceAuthor: ref
-            .read(currentSessionEventProvider)
-            ?.space
-            .author
-            .slug
-            .value,
-      ),
-    );
-  }
-
-  void _reconcile() {
-    final peer = _peer();
-    if (peer != null &&
-        state != peer &&
-        !(state == null && _explicitEveryonePeer == peer)) {
-      _selectAutomatically(peer);
-    } else if (peer == null &&
-        _automaticTarget != null &&
-        state == _automaticTarget) {
-      target = null;
-    }
-  }
-
-  /// Null is the Everyone thread.
-  String? get target => state;
-
-  set target(String? identity) {
-    final peer = _peer();
-    if (peer != null &&
-        identity != peer &&
-        !(identity == null &&
-            ref
-                .read(sessionMessagesProvider)
-                .any((message) => message.isEveryoneThread))) {
-      _selectAutomatically(peer);
-      return;
-    }
-    _automaticTarget = null;
-    _explicitEveryonePeer = identity == null ? peer : null;
-    state = identity;
-  }
-
-  void _selectAutomatically(String identity) {
-    _explicitEveryonePeer = null;
-    _automaticTarget = identity;
-    state = identity;
-  }
-}
-
-/// Threads with messages the user has not viewed in a mounted chat panel.
-@Riverpod(keepAlive: true, dependencies: [sessionScope])
-class SessionChatUnreadThreads extends _$SessionChatUnreadThreads {
-  final _messages = <String?, Set<SessionChatMessage>>{};
-
-  @override
-  Set<String?> build() {
-    ref.watch(sessionScopeProvider);
-    _messages.clear();
-    return <String?>{};
-  }
-
-  /// Null means there are no unread threads; a non-null value can contain a
-  /// null thread for the Everyone thread.
-  ({String? thread})? get latestUnreadThread =>
-      state.isEmpty ? null : (thread: state.last);
-
-  void markUnread(String? thread, {SessionChatMessage? message}) {
-    if (message != null) (_messages[thread] ??= {}).add(message);
-    state = {...state}
-      ..remove(thread)
-      ..add(thread);
-  }
-
-  void removeMessage(String? thread, SessionChatMessage message) {
-    final messages = _messages[thread];
-    if (messages != null && messages.remove(message) && messages.isEmpty) {
-      markRead(thread);
-    }
-  }
-
-  void markRead(String? thread) {
-    _messages.remove(thread);
-    if (!state.contains(thread)) return;
-    state = {...state}..remove(thread);
-  }
-}
 
 /// Last chat message if available.
 @Riverpod(dependencies: [sessionMessages])

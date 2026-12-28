@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/features/messages/models/conversation.dart';
+import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
 import 'package:totem_widgetbook/design/screens/messages/catalog_messages_data.dart';
 import 'package:totem_widgetbook/design/screens/messages/thread_screen.dart';
 import 'package:totem_widgetbook/viewports.dart';

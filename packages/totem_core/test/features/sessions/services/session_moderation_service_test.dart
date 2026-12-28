@@ -211,7 +211,7 @@ void main() {
         ..receive(_removal(target: 'other'))
         ..receive(
           SessionTransportPacket(
-            topic: SessionCommunicationTopics.chat.topic,
+            topic: SessionCommunicationTopics.everyoneMessage.topic,
             bytes: _removal().bytes,
             sender: _keeper,
           ),

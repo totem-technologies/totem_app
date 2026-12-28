@@ -96,17 +96,14 @@ final class ReferralChoices {
 @immutable
 final class OnboardSchema {
   const OnboardSchema({
-    this.referralSource,
     this.yearBorn = const Omittable.absent(),
     this.hopes = const Omittable.absent(),
     this.referralOther = const Omittable.absent(),
+    this.referralSource,
   });
 
   factory OnboardSchema.fromJson(Map<String, dynamic> json) {
     return OnboardSchema(
-      referralSource: json['referral_source'] != null
-          ? ReferralChoices.fromJson(json['referral_source'] as String)
-          : null,
       yearBorn: json.containsKey('year_born')
           ? Omittable(
               json['year_born'] != null
@@ -120,10 +117,11 @@ final class OnboardSchema {
       referralOther: json.containsKey('referral_other')
           ? Omittable(json['referral_other'] as String?)
           : const Omittable.absent(),
+      referralSource: json['referral_source'] != null
+          ? ReferralChoices.fromJson(json['referral_source'] as String)
+          : null,
     );
   }
-
-  final ReferralChoices? referralSource;
 
   final Omittable<int?> yearBorn;
 
@@ -132,49 +130,51 @@ final class OnboardSchema {
   /// Please tell us more about how you found us
   final Omittable<String?> referralOther;
 
-  /// The value with the schema default applied when absent.
-  ReferralChoices get referralSourceOrDefault {
-    return referralSource ?? ReferralChoices.fromJson('default');
-  }
+  final ReferralChoices? referralSource;
 
   /// The value with the schema default applied when absent.
   String? get referralOtherOrDefault {
     return referralOther.valueOr('');
   }
 
+  /// The value with the schema default applied when absent.
+  ReferralChoices get referralSourceOrDefault {
+    return referralSource ?? ReferralChoices.fromJson('default');
+  }
+
   Map<String, dynamic> toJson() {
     return {
-      if (referralSource != null) 'referral_source': referralSource?.toJson(),
       if (yearBorn.isPresent) 'year_born': yearBorn.value,
       if (hopes.isPresent) 'hopes': hopes.value,
       if (referralOther.isPresent) 'referral_other': referralOther.value,
+      if (referralSource != null) 'referral_source': referralSource?.toJson(),
     };
   }
 
   static bool canParse(Map<String, dynamic> json) {
     return json.keys.any(
       (key) => const {
-        'referral_source',
         'year_born',
         'hopes',
         'referral_other',
+        'referral_source',
       }.contains(key),
     );
   }
 
   OnboardSchema copyWith({
-    ReferralChoices? Function()? referralSource,
     Omittable<int?>? yearBorn,
     Omittable<String?>? hopes,
     Omittable<String?>? referralOther,
+    ReferralChoices? Function()? referralSource,
   }) {
     return OnboardSchema(
-      referralSource: referralSource != null
-          ? referralSource()
-          : this.referralSource,
       yearBorn: yearBorn ?? this.yearBorn,
       hopes: hopes ?? this.hopes,
       referralOther: referralOther ?? this.referralOther,
+      referralSource: referralSource != null
+          ? referralSource()
+          : this.referralSource,
     );
   }
 
@@ -182,19 +182,19 @@ final class OnboardSchema {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is OnboardSchema &&
-            referralSource == other.referralSource &&
             yearBorn == other.yearBorn &&
             hopes == other.hopes &&
-            referralOther == other.referralOther;
+            referralOther == other.referralOther &&
+            referralSource == other.referralSource;
   }
 
   @override
   int get hashCode {
-    return Object.hash(referralSource, yearBorn, hopes, referralOther);
+    return Object.hash(yearBorn, hopes, referralOther, referralSource);
   }
 
   @override
   String toString() {
-    return 'OnboardSchema(referralSource: $referralSource, yearBorn: $yearBorn, hopes: $hopes, referralOther: $referralOther)';
+    return 'OnboardSchema(yearBorn: $yearBorn, hopes: $hopes, referralOther: $referralOther, referralSource: $referralSource)';
   }
 }

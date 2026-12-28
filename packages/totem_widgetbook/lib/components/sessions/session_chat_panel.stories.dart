@@ -18,13 +18,11 @@ const meta = Meta(SessionChatPanel.new, argsType: SessionChatPanelInput.new);
 const component = ComponentMeta(path: 'Components/Sessions');
 
 /// The panel reads the room from providers, so the args are who is looking,
-/// how the panel is presented, which thread is open, and the names that
-/// stress the header and the thread switch chip.
+/// how the panel is presented, and the names that stress the header.
 class SessionChatPanelInput {
   const SessionChatPanelInput({
     this.keeper = true,
     this.sheet = false,
-    this.privateThread = false,
     this.keeperName = 'Daisy Mccoy',
     this.participantName = 'Amara Okafor',
   });
@@ -35,8 +33,6 @@ class SessionChatPanelInput {
   /// Presents the panel as the phone bottom sheet.
   final bool sheet;
 
-  /// Opens the private thread between the keeper and [participantName].
-  final bool privateThread;
   final String keeperName;
 
   /// The participant who views the panel when [keeper] is off.
@@ -91,19 +87,6 @@ class _SignedOutAuthController extends AuthController {
   Future<void> checkExistingAuth() async {}
 }
 
-/// Opens the panel on a chosen thread; switching threads still works.
-class _InitialThreadTarget extends SessionChatThreadTarget {
-  _InitialThreadTarget(this.initial);
-
-  final String? initial;
-
-  @override
-  String? build() {
-    super.build();
-    return initial;
-  }
-}
-
 /// The keeper first, then the participant who views the panel when the
 /// keeper is off.
 List<ParticipantInfo> _participants(SessionChatPanelInputArgs args) => [
@@ -125,13 +108,11 @@ List<SessionChatMessage> _messages(
 }) {
   final start = DateTime.utc(2026, 11, 4, 18).millisecondsSinceEpoch;
   final keeperParticipant = participants[0];
-  final participant = participants[1];
   SessionChatMessage message(
     String id,
     String text,
     ParticipantInfo from, {
     required int minute,
-    String? to,
   }) => SessionChatMessage(
     id: id,
     message: text,
@@ -139,7 +120,6 @@ List<SessionChatMessage> _messages(
     sender: from.identity == localIdentity,
     senderIdentity: from.identity,
     participant: from,
-    recipientIdentity: to,
   );
 
   return [
@@ -155,20 +135,6 @@ List<SessionChatMessage> _messages(
       keeperParticipant,
       minute: 1,
     ),
-    message(
-      'private-1',
-      'Could I share a little later today?',
-      participant,
-      minute: 2,
-      to: keeperParticipant.identity,
-    ),
-    message(
-      'private-2',
-      'Of course. Let me know when you are ready.',
-      keeperParticipant,
-      minute: 3,
-      to: participant.identity,
-    ),
   ];
 }
 
@@ -181,12 +147,7 @@ final defaults = _Defaults(
       context,
       SessionPanelFrame(
         // A fresh room per arg combination; overrides are read once.
-        key: ValueKey((
-          args.keeper,
-          args.privateThread,
-          args.keeperName,
-          args.participantName,
-        )),
+        key: ValueKey((args.keeper, args.keeperName, args.participantName)),
         sheet: args.sheet,
         overrides: [
           catalogUserProfiles(),
@@ -198,12 +159,6 @@ final defaults = _Defaults(
           sessionMessagesProvider.overrideWithValue(
             _messages(participants, localIdentity: local),
           ),
-          if (args.privateThread)
-            sessionChatThreadTargetProvider.overrideWith(
-              () => _InitialThreadTarget(
-                args.keeper ? participants[1].identity : keeper,
-              ),
-            ),
         ],
         child: child,
       ),
@@ -228,10 +183,7 @@ final $Sheet = _Story(
 
 /// The phone sheet at the common and the narrowest widths, with large text
 /// and with names long enough to truncate.
-List<_Scenario> _phoneScenarios({
-  required bool keeper,
-  required bool privateThread,
-}) => [
+List<_Scenario> _phoneScenarios({required bool keeper}) => [
   _Scenario(name: 'Phone 390', modes: [ViewportMode(_phone)]),
   _Scenario(name: 'Phone 320', modes: [ViewportMode(_narrowPhone)]),
   _Scenario(
@@ -244,37 +196,16 @@ List<_Scenario> _phoneScenarios({
     args: _Args.fixed(
       keeper: keeper,
       sheet: true,
-      privateThread: privateThread,
       keeperName: _longName,
       participantName: _longName,
     ),
   ),
 ];
 
-/// A participant on Everyone, with the chip to message the keeper.
+/// A participant viewing the session chat.
 final $ParticipantEveryone = _Story(
   name: 'Participant, Everyone',
   modes: [ViewportMode(_phone)],
   args: _Args(keeper: BoolArg(false), sheet: BoolArg(true)),
-  scenarios: _phoneScenarios(keeper: false, privateThread: false),
-);
-
-/// A participant in the keeper thread, with the chip back to Everyone.
-final $ParticipantKeeperThread = _Story(
-  name: 'Participant, Keeper thread',
-  modes: [ViewportMode(_phone)],
-  args: _Args(
-    keeper: BoolArg(false),
-    sheet: BoolArg(true),
-    privateThread: BoolArg(true),
-  ),
-  scenarios: _phoneScenarios(keeper: false, privateThread: true),
-);
-
-/// The keeper in a private thread with a participant.
-final $KeeperPrivateThread = _Story(
-  name: 'Keeper, private thread',
-  modes: [ViewportMode(_phone)],
-  args: _Args(sheet: BoolArg(true), privateThread: BoolArg(true)),
-  scenarios: _phoneScenarios(keeper: true, privateThread: true),
+  scenarios: _phoneScenarios(keeper: false),
 );

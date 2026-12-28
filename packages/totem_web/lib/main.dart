@@ -6,6 +6,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/services/api_service.dart';
 
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared_main.dart';
@@ -111,6 +112,8 @@ class _TotemWebAppState extends ConsumerState<TotemWebApp> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(messageSyncProvider);
+
     return MaterialApp.router(
       routerConfig: _router,
       title: 'Totem',

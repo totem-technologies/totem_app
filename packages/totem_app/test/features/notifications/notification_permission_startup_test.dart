@@ -38,6 +38,7 @@ class _SignedInAuthController extends MobileAuthController {
       name: const Omittable('User'),
       profileAvatarType: ProfileAvatarTypeEnum.td,
       circleCount: 0,
+      isMessagingKeeper: false,
       isStaff: false,
       email: 'user@example.com',
       dateCreated: DateTime.utc(2024),

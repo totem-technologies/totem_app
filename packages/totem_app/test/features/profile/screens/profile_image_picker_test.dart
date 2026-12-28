@@ -74,6 +74,7 @@ void main() {
       name: Omittable('User'),
       profileAvatarType: ProfileAvatarTypeEnum.td,
       circleCount: 0,
+      isMessagingKeeper: false,
       email: 'user@example.com',
       dateCreated: DateTime.utc(2024),
     );

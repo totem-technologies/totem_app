@@ -204,6 +204,7 @@ void main() {
       (tester) async {
         final authState = AuthState.authenticated(
           user: UserSchema(
+            isMessagingKeeper: false,
             email: 'user@example.com',
             name: const Omittable('Normal User'),
             profileAvatarType: ProfileAvatarTypeEnum.td,

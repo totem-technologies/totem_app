@@ -387,19 +387,16 @@ class NotificationController {
       builder: (context) => PositionedDirectional(
         start: 0,
         end: 0,
-        child: Material(
-          color: Colors.transparent,
-          child: AnimatedNotification(
-            key: request.key,
-            animationDuration: animationDuration,
-            duration: duration,
-            onDismissed: () {
-              request
-                .._removeEntry()
-                ..close();
-            },
-            notification: Builder(builder: builder),
-          ),
+        child: AnimatedNotification(
+          key: request.key,
+          animationDuration: animationDuration,
+          duration: duration,
+          onDismissed: () {
+            request
+              .._removeEntry()
+              ..close();
+          },
+          notification: Builder(builder: builder),
         ),
       ),
     );
@@ -458,18 +455,12 @@ class NotificationController {
           TextDirection.ltr,
         );
       },
-      builder: (context) {
-        final banner = NotificationBanner(
-          icon: icon,
-          title: title,
-          message: message,
-        );
-        if (onTap == null) return banner;
-        return Semantics(
-          button: true,
-          child: GestureDetector(onTap: onTap, child: banner),
-        );
-      },
+      builder: (context) => NotificationBanner(
+        icon: icon,
+        title: title,
+        message: message,
+        onTap: onTap,
+      ),
     );
   }
 
@@ -561,6 +552,7 @@ class NotificationBanner extends StatelessWidget {
     required this.title,
     required this.message,
     this.iconBackgroundColor,
+    this.onTap,
     super.key,
   });
 
@@ -568,6 +560,7 @@ class NotificationBanner extends StatelessWidget {
   final String title;
   final String message;
   final Color? iconBackgroundColor;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -580,67 +573,75 @@ class NotificationBanner extends StatelessWidget {
             alignment: isLargeScreen
                 ? AlignmentDirectional.topStart
                 : Alignment.center,
-            child: Container(
-              constraints: BoxConstraints(maxWidth: isLargeScreen ? 400 : 600),
-              margin: EdgeInsetsDirectional.only(
-                top: 20,
-                start: 15,
-                end: isLargeScreen ? 0 : 15,
-              ),
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: 15,
-                vertical: 12,
-              ),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF5F1EC),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.black.withValues(alpha: 0.1)),
-                boxShadow: kElevationToShadow[2],
-              ),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Container(
-                    height: 24 + 8,
-                    width: 24 + 8,
-                    padding: const EdgeInsetsDirectional.all(8),
-                    decoration: BoxDecoration(
-                      color: iconBackgroundColor ?? AppTheme.mauve,
-                      shape: BoxShape.circle,
-                    ),
-                    child: TotemIcon(icon, color: Colors.white, size: 24),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AutoSizeText(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF333333),
-                          ),
-                          maxLines: 1,
-                        ),
-                        AutoSizeText(
-                          message,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                          maxLines: 2,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            child: _buildContent(isLargeScreen),
           );
         },
       ),
+    );
+  }
+
+  Widget _buildContent(bool isLargeScreen) {
+    final content = Container(
+      constraints: BoxConstraints(maxWidth: isLargeScreen ? 400 : 600),
+      margin: EdgeInsetsDirectional.only(
+        top: 20,
+        start: 15,
+        end: isLargeScreen ? 0 : 15,
+      ),
+      padding: const EdgeInsetsDirectional.symmetric(
+        horizontal: 15,
+        vertical: 12,
+      ),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF5F1EC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.1)),
+        boxShadow: kElevationToShadow[2],
+      ),
+      child: Row(
+        spacing: 8,
+        children: [
+          Container(
+            height: 24 + 8,
+            width: 24 + 8,
+            padding: const EdgeInsetsDirectional.all(8),
+            decoration: BoxDecoration(
+              color: iconBackgroundColor ?? AppTheme.mauve,
+              shape: BoxShape.circle,
+            ),
+            child: TotemIcon(icon, color: Colors.white, size: 24),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AutoSizeText(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF333333),
+                  ),
+                  maxLines: 1,
+                ),
+                AutoSizeText(
+                  message,
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                  maxLines: 2,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final materialContent = Material(color: Colors.transparent, child: content);
+    if (onTap == null) return materialContent;
+    return Semantics(
+      button: true,
+      child: GestureDetector(onTap: onTap, child: materialContent),
     );
   }
 }

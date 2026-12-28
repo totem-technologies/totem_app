@@ -24,9 +24,8 @@ class SessionMessagingController extends _$SessionMessagingController {
     admission: session.admission.handleTransportEvent,
   ).handle(TransportPacketReceived(packet));
 
-  Future<bool> sendMessage(String text, {String? recipientIdentity}) async =>
-      await session.chat.send(text, recipientIdentity: recipientIdentity) ==
-      ChatSendOutcome.sent;
+  Future<bool> sendMessage(String text) async =>
+      await session.chat.send(text) == ChatSendOutcome.sent;
   Future<void> sendReaction(String emoji) => session.reactions.send(emoji);
   Future<void> sendAdmissionJoined(AdmissionRequest request) =>
       session.admission.sendAdmissionJoined(request);

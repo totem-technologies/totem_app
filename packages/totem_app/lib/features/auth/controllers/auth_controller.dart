@@ -10,6 +10,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/consts.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/cache_service.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
@@ -118,8 +119,10 @@ class MobileAuthController extends AuthController {
   @override
   Future<void> logout() async {
     if (!isAuthenticated || _endingSession) return;
+    final account = state.user?.slug.value;
     _endingSession = true;
     _sessionGeneration++;
+    _setState(AuthState.unauthenticated());
     _messagingService.beginEndingSession();
 
     try {
@@ -127,7 +130,7 @@ class MobileAuthController extends AuthController {
       final refreshToken = await _secureStorage.read(
         key: AppConsts.refreshTokenKey,
       );
-      await _clearTokens();
+      await _clearTokens(account: account);
       if (refreshToken != null) {
         _authRepository.logout(refreshToken);
       }
@@ -140,13 +143,14 @@ class MobileAuthController extends AuthController {
         message: 'Logout failed',
       );
       _setState(AuthState.unauthenticated());
-      await _clearTokens();
+      await _clearTokens(account: account);
     }
   }
 
   @override
   Future<void> deleteAccount() async {
     if (!isAuthenticated || _endingSession) return;
+    final account = state.user?.slug.value;
 
     _endingSession = true;
     _sessionGeneration++;
@@ -165,7 +169,7 @@ class MobileAuthController extends AuthController {
       );
       _setState(AuthState.unauthenticated());
     } finally {
-      await _clearTokens();
+      await _clearTokens(account: account);
       await _clearAllLocalStorage();
     }
   }
@@ -196,6 +200,7 @@ class MobileAuthController extends AuthController {
     if (_isCheckingExistingAuth) return;
     _isCheckingExistingAuth = true;
     final generation = _sessionGeneration;
+    UserSchema? cachedUser;
     _setState(AuthState.loading());
 
     try {
@@ -212,7 +217,7 @@ class MobileAuthController extends AuthController {
         return;
       }
 
-      final cachedUser = await ref.read(localStorageServiceProvider).getUser();
+      cachedUser = await ref.read(localStorageServiceProvider).getUser();
       if (_disposed || generation != _sessionGeneration) return;
       if (cachedUser != null) {
         logger.i('🔑 Using cached user (Optimistic).');
@@ -231,15 +236,24 @@ class MobileAuthController extends AuthController {
       }
     } catch (error, stackTrace) {
       if (_disposed || generation != _sessionGeneration) return;
+      if (cachedUser != null &&
+          error is AppNetworkException &&
+          (error.code == 'NO_CONNECTION' ||
+              error.code == 'TIMEOUT' ||
+              error.code == 'NETWORK_ERROR')) {
+        logger.w('🔑 Session validation failed due to a network error.');
+        return;
+      }
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
         message: 'Check existing auth failed',
       );
       _endingSession = true;
+      _setState(AuthState.unauthenticated());
       _messagingService.beginEndingSession();
       await _messagingService.unregister();
-      await _clearTokens();
+      await _clearTokens(account: cachedUser?.slug.value);
       _setState(AuthState.unauthenticated());
     } finally {
       _isCheckingExistingAuth = false;
@@ -307,13 +321,16 @@ class MobileAuthController extends AuthController {
   }
 
   /// Deletes the user tokens and related user data from local storage.
-  Future<void> _clearTokens() async {
+  Future<void> _clearTokens({String? account}) async {
     try {
       logger.i('🔑 Clearing stored tokens and user data');
       await _secureStorage.delete(key: AppConsts.accessTokenKey);
       await _secureStorage.delete(key: AppConsts.refreshTokenKey);
       await ref.read(localStorageServiceProvider).clearUser();
       await ref.read(cacheServiceProvider).clearCache();
+      if (account != null) {
+        await ref.read(messageCacheProvider).clearAccount(account);
+      }
       // Note: We intentionally don't clear welcome onboarding flag here
       // so returning users don't see welcome screens again unless they
       // reinstall the app.

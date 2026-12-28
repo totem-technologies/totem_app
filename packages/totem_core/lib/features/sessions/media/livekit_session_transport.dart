@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/sessions/media/livekit_local_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_room_media.dart';
 import 'package:totem_core/features/sessions/media/livekit_support.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
+import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 class LiveKitSessionTransportFactory implements SessionTransportFactory {
@@ -94,10 +97,22 @@ class LiveKitSessionTransport implements SessionTransport {
       )
       ..on<sdk.DataReceivedEvent>((event) {
         if (_disposed) return;
+        // LiveKit marks Server API data with no participant or identity.
+        // Hidden participants share this marker, so room policy must exclude them.
+        if (event.topic == SessionCommunicationTopics.messagingChanged.topic &&
+            event.participant == null &&
+            event.participantIdentity.isEmpty &&
+            _isMessagingChanged(event.data)) {
+          _emit(const TransportMessagingChanged());
+          return;
+        }
         final packet = SessionTransportPacket(
           bytes: event.data,
           topic: event.topic ?? '',
           sender: event.participant?.toInfo(),
+          senderIdentity: event.participantIdentity.isEmpty
+              ? null
+              : event.participantIdentity,
         );
         _emit(TransportPacketReceived(packet));
       })
@@ -161,6 +176,17 @@ class LiveKitSessionTransport implements SessionTransport {
   ]);
   void _emit(SessionTransportEvent event) {
     if (!_disposed) _events.add(event);
+  }
+
+  bool _isMessagingChanged(List<int> bytes) {
+    try {
+      final payload = jsonDecode(utf8.decode(bytes));
+      return payload is Map<String, dynamic> &&
+          payload['type'] is String &&
+          MessagingChangedPayload.fromJson(payload).type == 'messaging_changed';
+    } on FormatException {
+      return false;
+    }
   }
 
   void _connection(

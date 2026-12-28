@@ -1,54 +1,42 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 void main() {
-  test('panel replacement and stale dismissal are atomic', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final controller = container.read(sessionPresentationProvider.notifier);
-    for (final panel in SessionPanel.values.where(
-      (panel) => panel != SessionPanel.none,
-    )) {
-      controller.openPanel(panel);
-      final selected = container.read(sessionPresentationProvider);
-      controller.openPanel(panel);
-      check(
-        container.read(sessionPresentationProvider).revision,
-      ).equals(selected.revision);
-      controller.closePanel(expectedRevision: selected.revision - 1);
-      check(container.read(sessionPresentationProvider).panel).equals(panel);
-      controller.togglePanel(panel);
-      check(
-        container.read(sessionPresentationProvider).panel,
-      ).equals(SessionPanel.none);
-    }
-  });
-  test('a replacement entry has fresh panels and unread threads', () {
-    final root = ProviderContainer();
-    addTearDown(root.dispose);
-    ProviderContainer entry() => ProviderContainer(
-      parent: root,
-      overrides: [sessionScopeProvider.overrideWithValue(null)],
+  testWidgets('direct chat intent resets when entering another session', (
+    tester,
+  ) async {
+    Widget sessionRoute(String slug) => ProviderScope(
+      key: ValueKey(slug),
+      overrides: [sessionScopeProvider.overrideWith((_) => null)],
+      child: Consumer(
+        builder: (context, ref, _) =>
+            Text(ref.watch(sessionPresentationProvider).panel.name),
+      ),
     );
-    final first = entry();
-    first
-        .read(sessionPresentationProvider.notifier)
-        .openPanel(SessionPanel.chat);
-    first.read(sessionChatUnreadThreadsProvider.notifier).markUnread(null);
-    final second = entry();
-    addTearDown(second.dispose);
-    check(
-      second.read(sessionPresentationProvider).panel,
-    ).equals(SessionPanel.none);
-    check(second.read(sessionChatUnreadThreadsProvider)).isEmpty();
-    first.dispose();
-    second
-        .read(sessionPresentationProvider.notifier)
-        .openPanel(SessionPanel.prompts);
-    check(
-      second.read(sessionPresentationProvider).panel,
-    ).equals(SessionPanel.prompts);
+
+    await tester.pumpWidget(
+      ProviderScope(child: MaterialApp(home: sessionRoute('first'))),
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.text('none')),
+    );
+    final before = container.read(sessionPresentationProvider);
+    container.read(sessionPresentationProvider.notifier).openDirectChat();
+    final after = container.read(sessionPresentationProvider);
+    await tester.pump();
+
+    check(after.panel).equals(SessionPanel.chat);
+    check(after.directChatRequest).equals(before.directChatRequest + 1);
+    check(find.text('chat').evaluate()).isNotEmpty();
+
+    await tester.pumpWidget(
+      ProviderScope(child: MaterialApp(home: sessionRoute('second'))),
+    );
+    check(find.text('none').evaluate()).isNotEmpty();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 1));
   });
 }

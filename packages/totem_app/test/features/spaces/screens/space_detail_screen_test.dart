@@ -8,6 +8,7 @@ import 'package:totem_app/features/spaces/screens/space_detail_screen.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/assets.dart';
@@ -18,14 +19,21 @@ import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
 
 import '../../../../../totem_core/test/setup.dart';
+import '../../auth/controllers/auth_test_support.dart';
 
 Finder _totemIcon(String icon) => find.byWidgetPredicate(
   (widget) => widget is TotemIcon && widget.icon == icon,
 );
 
 final class _FakeAuthController extends AuthController {
+  _FakeAuthController({this.testUser});
+
+  final UserSchema? testUser;
+
   @override
-  AuthState build() => const AuthState(status: AuthStatus.unauthenticated);
+  AuthState build() => testUser == null
+      ? const AuthState(status: AuthStatus.unauthenticated)
+      : AuthState.authenticated(user: testUser!);
 
   @override
   Future<void> checkExistingAuth() async {}
@@ -43,7 +51,7 @@ final class _FakeAuthController extends AuthController {
   Stream<AuthState> get authStateChanges => const Stream.empty();
 
   @override
-  UserSchema? get user => null;
+  UserSchema? get user => testUser;
 }
 
 MobileSpaceDetailSchema _space(
@@ -60,6 +68,7 @@ MobileSpaceDetailSchema _space(
     author: PublicUserSchema(
       profileAvatarType: ProfileAvatarTypeEnum.td,
       name: Omittable('Test Keeper'),
+      slug: Omittable('test-keeper'),
       dateCreated: DateTime.utc(2026),
     ),
     category: null,
@@ -78,6 +87,7 @@ SessionDetailSchema _session({
   DateTime? start,
   bool joinable = false,
   bool ended = false,
+  bool canMessageKeeper = false,
   MeetingProviderEnum meetingProvider = MeetingProviderEnum.livekit,
 }) {
   return SessionDetailSchema(
@@ -101,6 +111,7 @@ SessionDetailSchema _session({
     subscribed: true,
     userTimezone: 'UTC',
     meetingProvider: meetingProvider,
+    canMessageKeeper: canMessageKeeper,
   );
 }
 
@@ -213,6 +224,84 @@ void main() {
     );
     return router;
   }
+
+  testWidgets('shows Message Keeper only when the server allows it', (
+    tester,
+  ) async {
+    setupAppConfig(environment: Environment.production);
+    addTearDown(() => setupAppConfig());
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+
+    final space = _space('keeper-message-space', 'Keeper Message Space');
+    final session = _session(
+      slug: 'keeper-message-session',
+      title: 'Keeper Message Session',
+      space: space,
+      attending: true,
+      canMessageKeeper: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_FakeAuthController.new),
+          spaceProvider(space.slug).overrideWith((_) async => space),
+          sessionProvider(session.slug).overrideWith((_) async => session),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: SpaceDetailScreen(slug: space.slug, sessionSlug: session.slug),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    check(find.text('Message Keeper').evaluate()).length.equals(1);
+  });
+
+  testWidgets('does not offer the keeper a conversation with themselves', (
+    tester,
+  ) async {
+    final space = _space('keeper-message-space', 'Keeper Message Space');
+    final session = _session(
+      slug: 'keeper-message-session',
+      title: 'Keeper Message Session',
+      space: space,
+      attending: true,
+      canMessageKeeper: true,
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => _FakeAuthController(
+              testUser: testUserSchema(slug: 'test-keeper'),
+            ),
+          ),
+          spaceProvider(space.slug).overrideWith((_) async => space),
+          sessionProvider(session.slug).overrideWith((_) async => session),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: SpaceDetailScreen(slug: space.slug, sessionSlug: session.slug),
+        ),
+      ),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.binding.imageCache.clearLiveImages();
+      tester.binding.imageCache.clear();
+    });
+    await tester.pumpAndSettle();
+
+    check(find.text('Message Keeper').evaluate()).isEmpty();
+  });
 
   testWidgets(
     'rejoin continues through the join action for an eligible session',

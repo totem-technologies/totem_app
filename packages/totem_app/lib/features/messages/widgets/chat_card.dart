@@ -10,7 +10,7 @@ class ChatCard extends StatelessWidget {
     required this.lastMessage,
     required this.timestamp,
     required this.avatarSeed,
-    this.unreadCount = 0,
+    this.isUnread = false,
     this.isOwnLastMessage = false,
     this.onTap,
   });
@@ -19,7 +19,7 @@ class ChatCard extends StatelessWidget {
   final String lastMessage;
   final DateTime timestamp;
   final String? avatarSeed;
-  final int unreadCount;
+  final bool isUnread;
   final bool isOwnLastMessage;
   final VoidCallback? onTap;
 
@@ -62,7 +62,7 @@ class ChatCard extends StatelessWidget {
                       Text(
                         timestampLabel,
                         style: TextStyle(
-                          color: unreadCount > 0
+                          color: isUnread
                               ? AppTheme.messagePurple
                               : AppTheme.textMuted,
                           fontSize: 11,
@@ -80,7 +80,7 @@ class ChatCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            color: unreadCount > 0
+                            color: isUnread
                                 ? AppTheme.textHeading
                                 : isOwnLastMessage
                                 ? AppTheme.textMuted
@@ -90,23 +90,14 @@ class ChatCard extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (unreadCount > 0) ...[
+                      if (isUnread) ...[
                         const SizedBox(width: 8),
                         Container(
-                          width: 20,
-                          height: 20,
-                          alignment: Alignment.center,
+                          width: 8,
+                          height: 8,
                           decoration: const BoxDecoration(
                             color: AppTheme.messagePurple,
                             shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '$unreadCount',
-                            style: const TextStyle(
-                              color: AppTheme.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                            ),
                           ),
                         ),
                       ],

@@ -18,7 +18,7 @@ class _FakeCache extends CacheService {
   _FakeCache({this.spaces, this.subscribed}) : super(SecureStorage());
 
   List<MobileSpaceDetailSchema>? spaces;
-  List<SpaceSchema>? subscribed;
+  List<SpaceSchema2>? subscribed;
   int savedSpaces = 0;
   int savedSubscribed = 0;
 
@@ -26,7 +26,7 @@ class _FakeCache extends CacheService {
   Future<List<MobileSpaceDetailSchema>?> getSpaces() async => spaces;
 
   @override
-  Future<List<SpaceSchema>?> getSubscribedSpaces() async => subscribed;
+  Future<List<SpaceSchema2>?> getSubscribedSpaces() async => subscribed;
 
   @override
   Future<void> saveSpaces(List<MobileSpaceDetailSchema> value) async {
@@ -34,7 +34,7 @@ class _FakeCache extends CacheService {
   }
 
   @override
-  Future<void> saveSubscribedSpaces(List<SpaceSchema> value) async {
+  Future<void> saveSubscribedSpaces(List<SpaceSchema2> value) async {
     savedSubscribed++;
   }
 }

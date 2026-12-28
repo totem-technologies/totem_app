@@ -66,7 +66,7 @@ final class SessionActionFeedbackProvider
 }
 
 String _$sessionActionFeedbackHash() =>
-    r'935a4e49c824030a591ad403306900a7d5306dbc';
+    r'd34800f88b09dc455296b8df871dfb87a76f722d';
 
 /// Room-level channel for failed manual actions.
 ///

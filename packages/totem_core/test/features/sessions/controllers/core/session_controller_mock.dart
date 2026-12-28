@@ -91,11 +91,11 @@ class FakeSessionController implements SessionController {
   @override
   SessionChatService get chat => _chat ??= (() {
     final value = SessionChatService(
-      sessionSlug: state.roomState.sessionSlug,
       transport: () => transport,
       keeperIdentity: () => state.roomState.keeper,
       isKeeper: isCurrentUserKeeper,
       isChatOpen: () => state.roomState.status != RoomStatus.ended,
+      sendEveryoneMessage: (_) async {},
     );
     addTearDown(value.dispose);
     return value;

@@ -12,8 +12,11 @@ import 'package:totem_app/firebase_options.dart';
 import 'package:totem_app/navigation/app_router.dart';
 import 'package:totem_app/widgets/update_alert.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
+
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/permissions/notification_permissions.dart';
 import 'package:totem_core/shared/assets.dart';
 import 'package:totem_core/shared/router.dart';
@@ -58,6 +61,8 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
   late final GoRouter _router;
   late final AppTotemRouter _appRouter;
   late final NotificationInteractionHandler _notificationHandler;
+  late final MessageReceivedHandler _messageReceivedHandler;
+  late final MessageNotificationHandler _messageNotificationHandler;
   bool _imagesPrecached = false;
 
   @override
@@ -67,8 +72,19 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
     _appRouter = TotemRouter.instance as AppTotemRouter;
     _router = _appRouter.createRouter(ref);
     _notificationHandler = _appRouter.handleSessionNotification;
+    _messageReceivedHandler = _refreshMessages;
+    _messageNotificationHandler = () {
+      _refreshMessages();
+      _appRouter.handleMessageNotification();
+    };
     NotificationsService.instance.attachInteractionHandler(
       _notificationHandler,
+    );
+    NotificationsService.instance.attachMessageReceivedHandler(
+      _messageReceivedHandler,
+    );
+    NotificationsService.instance.attachMessageNotificationHandler(
+      _messageNotificationHandler,
     );
     final notifications = ref.read(notificationsProvider);
     unawaited(
@@ -77,6 +93,10 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
           .request()
           .whenComplete(notifications.refreshPermissionStatus),
     );
+  }
+
+  void _refreshMessages() {
+    unawaited(ref.read(messageSyncProvider.notifier).refreshFromNotification());
   }
 
   @override
@@ -103,6 +123,12 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
     NotificationsService.instance.detachInteractionHandler(
       _notificationHandler,
     );
+    NotificationsService.instance.detachMessageReceivedHandler(
+      _messageReceivedHandler,
+    );
+    NotificationsService.instance.detachMessageNotificationHandler(
+      _messageNotificationHandler,
+    );
     _appRouter.dispose();
     _router.dispose();
     super.dispose();
@@ -110,6 +136,7 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(messageSyncProvider);
     ref.listen(authControllerProvider, (previous, next) {
       _router.refresh();
     });

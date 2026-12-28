@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' as sdk;
 import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/media/livekit_session_transport.dart';
+import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 import '../livekit_mocks.dart';
 
@@ -92,6 +93,95 @@ void main() {
       } finally {
         await subscription.cancel();
         await transport.dispose();
+      }
+    },
+  );
+
+  test(
+    'messaging change notifications require LiveKit server-origin markers',
+    () async {
+      final participant = MockLocalParticipant('local');
+      when(participant.unpublishAllTracks).thenAnswer((_) async {});
+      final room = _Room(participant);
+      final transport = LiveKitSessionTransport(
+        room: room,
+        cameraOptions: const sdk.CameraCaptureOptions(),
+      );
+      final events = <SessionTransportEvent>[];
+      final subscription = transport.events.listen(events.add);
+      try {
+        final remote = MockRemoteParticipant('keeper', 'Keeper');
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: remote,
+            participantIdentity: 'keeper',
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: SessionCommunicationTopics.messagingChanged.topic,
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            participantIdentity: 'keeper',
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: SessionCommunicationTopics.messagingChanged.topic,
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            data: '{}'.codeUnits,
+            topic: SessionCommunicationTopics.messagingChanged.topic,
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            data: '{"type":42}'.codeUnits,
+            topic: SessionCommunicationTopics.messagingChanged.topic,
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).isEmpty();
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: null,
+            data: '{"type":"messaging_changed"}'.codeUnits,
+            topic: SessionCommunicationTopics.messagingChanged.topic,
+          ),
+        );
+        await Future<void>.value();
+        check(events.whereType<TransportMessagingChanged>()).length.equals(1);
+
+        room.transportEvents.emit(
+          sdk.DataReceivedEvent(
+            participant: remote,
+            participantIdentity: 'keeper',
+            data: [1],
+            topic: 'everyone',
+          ),
+        );
+        await Future<void>.value();
+        final packet = events
+            .whereType<TransportPacketReceived>()
+            .singleWhere((event) => event.packet.topic == 'everyone')
+            .packet;
+        check(packet.senderIdentity).equals('keeper');
+        check(packet.sender?.identity).equals('keeper');
+      } finally {
+        await subscription.cancel();
+        await transport.dispose();
+        await room.transportEvents.dispose();
       }
     },
   );

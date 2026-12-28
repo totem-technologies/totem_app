@@ -1,9 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
+
 import 'package:totem_core/core/config/theme.dart';
-import 'package:totem_core/features/sessions/controllers/features/session_messaging_controller.dart'
-    show SessionChatMessage;
+import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/sessions/providers/session_direct_chat_provider.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/shared/totem_icons.dart';
@@ -18,35 +19,12 @@ class ActionBarChatButton extends ConsumerStatefulWidget {
 }
 
 class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
+  static const _maxSeenMessageIds = 256;
+
   final _notificationController = NotificationController();
-  NotificationRequest? _notification;
-  SessionChatMessage? _announcedMessage;
-
-  String _notificationTitle(SessionChatMessage message) {
-    final participant = message.participant;
-    final keeperIdentity = ref
-        .read(currentSessionStateProvider)
-        ?.roomState
-        .keeper;
-    final isFromKeeper =
-        message.isEveryoneThread ||
-        (keeperIdentity != null &&
-            keeperIdentity.isNotEmpty &&
-            participant?.identity == keeperIdentity);
-    if (isFromKeeper) return 'New message from Keeper';
-
-    final name = participant?.name;
-    return 'New message from ${name != null && name.isNotEmpty ? name : 'someone'}';
-  }
-
-  String? _localIdentity() {
-    final user = ref.read(authControllerProvider).user;
-    return sessionChatLocalIdentity(
-      roomIdentity: ref.read(localParticipantIdentityProvider),
-      userSlug: user?.slug.value,
-      userEmail: user?.email,
-    );
-  }
+  final _seenMessageIds = <String>{};
+  String? _notificationAccountSlug;
+  bool _inboxInitialized = false;
 
   @override
   void dispose() {
@@ -54,65 +32,151 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
     super.dispose();
   }
 
-  void _toggleChat({required bool fromUnread, String? thread}) {
-    if (!mounted) return;
-    _notification?.dismissActive();
+  void _showNotification({
+    required String title,
+    required String message,
+    required VoidCallback onTap,
+  }) {
+    _notificationController.showTimed(
+      context,
+      icon: TotemIcons.chat,
+      title: title,
+      message: message,
+      onTap: onTap,
+    );
+  }
 
-    if (fromUnread) {
-      ref.read(sessionChatThreadTargetProvider.notifier).target = thread;
+  void _rememberMessage(String messageKey) {
+    _seenMessageIds.add(messageKey);
+    if (_seenMessageIds.length > _maxSeenMessageIds) {
+      _seenMessageIds.remove(_seenMessageIds.first);
     }
+  }
 
-    final chat = ref.read(sessionPresentationProvider.notifier);
-    if (fromUnread || !ref.read(sessionChatSelectedProvider)) {
-      chat.openPanel(SessionPanel.chat);
-    } else {
-      chat.closePanel(expectedPanel: SessionPanel.chat);
-    }
+  void _resetDirectMessageState() {
+    _inboxInitialized = false;
+    _seenMessageIds.removeWhere(
+      (messageKey) => messageKey.startsWith('direct:'),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _notificationController.dismissAll(immediate: true);
+    });
+  }
+
+  bool _shouldNotify(
+    String messageKey, {
+    required bool incoming,
+    required bool visible,
+  }) {
+    if (_seenMessageIds.contains(messageKey)) return false;
+    _rememberMessage(messageKey);
+    return incoming && !visible;
   }
 
   @override
   Widget build(BuildContext context) {
+    final sessionSlug = ref.watch(sessionScopeProvider)?.sessionSlug ?? '';
+    final directChatProvider = sessionDirectChatProvider(sessionSlug);
     final isChatOpen = ref.watch(sessionChatSelectedProvider);
-    final visibleThread = ref.watch(sessionChatThreadTargetProvider);
-    final hasUnreadThreads = ref.watch(
-      sessionChatUnreadThreadsProvider.select((threads) => threads.isNotEmpty),
+    final everyoneUnread = ref.watch(
+      sessionPresentationProvider.select((state) => state.everyoneUnread),
     );
-
+    final accountSlug = ref.watch(
+      authControllerProvider.select((auth) => auth.user?.slug.value),
+    );
+    if (_notificationAccountSlug != accountSlug) {
+      _notificationAccountSlug = accountSlug;
+      _resetDirectMessageState();
+    }
+    final directUnread = accountSlug == null
+        ? 0
+        : ref.watch(inboxUnreadProvider(accountSlug)).totalUnreadCount;
     ref.listen(sessionMessagesProvider, (previous, next) {
-      if (!mounted) return;
-      final local = _localIdentity();
-      final unread = ref.read(sessionChatUnreadThreadsProvider.notifier);
-      if (previous != null) {
-        final remaining = next.toSet();
-        for (final message in previous) {
-          if (remaining.contains(message)) continue;
-          unread.removeMessage(message.threadTargetFor(local), message);
-          if (identical(_announcedMessage, message)) {
-            _notification?.dismissActive();
-            _announcedMessage = null;
-          }
-        }
+      final nextKeys = {
+        for (final message in next)
+          'everyone:${message.senderIdentity}:${message.id}': message,
+      };
+      if (previous == null) {
+        nextKeys.keys.forEach(_rememberMessage);
+        return;
       }
-      if (next.isEmpty) return;
-      final message = next.last;
-      if (message.sender || (previous?.contains(message) ?? false)) return;
-      final thread = message.threadTargetFor(local);
-      // Only the thread on screen is already "read"; anything else still
-      // needs to be announced even while the panel is open.
-      if (isChatOpen && thread == visibleThread) return;
-      _notification?.dismissActive();
-      _announcedMessage = message;
-      _notification = _notificationController.showTimed(
-        context,
-        icon: TotemIcons.chat,
-        title: _notificationTitle(message),
-        message: message.message,
-        onTap: () {
-          _toggleChat(thread: thread, fromUnread: true);
-        },
-      );
-      unread.markUnread(thread, message: message);
+      final previousKeys = {
+        for (final message in previous)
+          'everyone:${message.senderIdentity}:${message.id}',
+      };
+      final currentPresentation = ref.read(sessionPresentationProvider);
+      final chatOpen = ref.read(sessionChatSelectedProvider);
+      for (final entry in nextKeys.entries) {
+        if (previousKeys.contains(entry.key)) continue;
+        final message = entry.value;
+        final visible = chatOpen && !currentPresentation.directChatMode;
+        if (!_shouldNotify(
+          entry.key,
+          incoming: !message.sender,
+          visible: visible,
+        )) {
+          continue;
+        }
+        _showNotification(
+          title: 'New message from Keeper',
+          message: message.message,
+          onTap: () {
+            ref.read(sessionPresentationProvider.notifier)
+              ..setDirectChatMode(false)
+              ..markEveryoneRead()
+              ..openPanel(SessionPanel.chat);
+          },
+        );
+      }
     });
+
+    if (accountSlug != null) {
+      ref.listen(inboxUnreadProvider(accountSlug), (previous, next) {
+        if (!_inboxInitialized) {
+          if (next.loading || next.loadingMore) return;
+          _inboxInitialized = true;
+          for (final item in next.items) {
+            final message = item.lastMessage;
+            if (message != null) {
+              _rememberMessage('direct:${item.id}:${message.id}');
+            }
+          }
+          return;
+        }
+        for (final item in next.items) {
+          final message = item.lastMessage;
+          if (message == null || !item.isUnread) continue;
+          final currentPresentation = ref.read(sessionPresentationProvider);
+          final visible =
+              ref.read(sessionChatSelectedProvider) &&
+              currentPresentation.directChatMode &&
+              ref.read(directChatProvider).conversationId == item.id;
+          final localSlug = ref.read(authControllerProvider).user?.slug.value;
+          if (!_shouldNotify(
+            'direct:${item.id}:${message.id}',
+            incoming: message.senderId != localSlug,
+            visible: visible,
+          )) {
+            continue;
+          }
+          _showNotification(
+            title: 'New direct message from ${item.peer.name}',
+            message: message.text ?? '',
+            onTap: () {
+              if (ref.read(authControllerProvider).user?.slug.value !=
+                  accountSlug) {
+                return;
+              }
+              ref.read(directChatProvider.notifier).selectConversation(item.id);
+              ref
+                  .read(sessionPresentationProvider.notifier)
+                  .rememberDirectConversation(accountSlug, item.id);
+              ref.read(sessionPresentationProvider.notifier).openDirectChat();
+            },
+          );
+        }
+      });
+    }
 
     return ActionBarTooltip(
       message: '${isChatOpen ? 'Close' : 'Open'} chat (C)',
@@ -120,19 +184,22 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
         semanticsLabel: 'Chat',
         role: ActionBarButtonRole.sheet(open: isChatOpen),
         onPressed: () {
-          final latestUnread = ref
-              .read(sessionChatUnreadThreadsProvider.notifier)
-              .latestUnreadThread;
-          _toggleChat(
-            thread: latestUnread?.thread,
-            fromUnread: latestUnread != null,
-          );
+          final presentation = ref.read(sessionPresentationProvider.notifier);
+          if (isChatOpen) {
+            presentation.closePanel(expectedPanel: SessionPanel.chat);
+          } else if (directUnread > 0) {
+            presentation.openDirectChat();
+          } else {
+            presentation
+              ..markEveryoneRead()
+              ..openPanel(SessionPanel.chat);
+          }
         },
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             const TotemIcon(TotemIcons.chat),
-            if (hasUnreadThreads)
+            if (everyoneUnread || directUnread > 0)
               Container(
                 height: 4,
                 width: 4,

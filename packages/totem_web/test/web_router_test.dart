@@ -3,25 +3,28 @@ library;
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
-import 'package:checks/checks.dart';
 import 'package:go_router/go_router.dart';
+import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
-import 'package:totem_core/core/api/api_client/models/profile_avatar_type_enum.dart';
-import 'package:totem_core/core/api/api_client/models/user_schema.dart';
+import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
-import 'package:totem_core/features/sessions/repositories/session_repository.dart';
+
+import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+import 'package:totem_core/features/messages/widgets/private_thread_content.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_media_controller.dart';
+
 import 'package:totem_core/features/sessions/pre_join/pre_join_screen.dart';
 import 'package:totem_core/features/sessions/pre_join/pre_join_state.dart';
+import 'package:totem_core/features/sessions/repositories/session_repository.dart';
 import 'package:totem_core/shared/router.dart';
-import 'package:totem_web/core/navigation/web_router.dart';
 import 'package:totem_web/core/navigation/browser_environment.dart';
+import 'package:totem_web/core/navigation/web_router.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -75,6 +78,53 @@ class _FakeUrlLauncher extends UrlLauncherPlatform {
   }
 }
 
+class _FakeMessagesRepository extends MessagesRepository {
+  final inboxRequests = <int>[];
+
+  static final _conversation = ConversationSummarySchema(
+    id: 'keeper-conversation',
+    peer: const PeerSchema(
+      name: 'Morgan Keeper',
+      slug: 'keeper',
+      profileAvatarSeed: null,
+      profileImage: null,
+    ),
+    lastMessage: null,
+    latestActivityAt: null,
+    historyUpdatedAt: DateTime(2024),
+    isUnread: false,
+    canSend: true,
+  );
+
+  @override
+  Future<ConversationPageSchema> getInbox({
+    int page = 1,
+    int perPage = 50,
+  }) async {
+    inboxRequests.add(page);
+    return ConversationPageSchema(
+      count: 1,
+      items: [_conversation.copyWith(isUnread: true)],
+      totalUnreadCount: 1,
+    );
+  }
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async => _conversation;
+
+  @override
+  Future<MessagePageSchema> getMessagePage(
+    String conversationId, {
+    int page = 1,
+    int perPage = 50,
+  }) async => const MessagePageSchema(count: 0, items: []);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakePreJoinMediaController extends PreJoinMediaController {
   @override
   PreJoinMediaState build(String sessionSlug) => const PreJoinMediaState(
@@ -86,9 +136,15 @@ class _FakePreJoinMediaController extends PreJoinMediaController {
 
 /// A minimal [AuthController] fake used in web router tests.
 class _FakeAuthController extends AuthController {
-  _FakeAuthController(this.fakeState);
+  _FakeAuthController(this._fakeState);
 
-  final AuthState fakeState;
+  void update(AuthState next) {
+    _fakeState = next;
+    state = next;
+    _controller.add(next);
+  }
+
+  AuthState _fakeState;
   final StreamController<AuthState> _controller =
       StreamController<AuthState>.broadcast();
 
@@ -97,8 +153,8 @@ class _FakeAuthController extends AuthController {
     ref.onDispose(() async {
       await _controller.close();
     });
-    _controller.add(fakeState);
-    return fakeState;
+    _controller.add(_fakeState);
+    return _fakeState;
   }
 
   @override
@@ -111,20 +167,63 @@ class _FakeAuthController extends AuthController {
   Future<void> deleteAccount() async {}
 
   @override
-  bool get isAuthenticated => fakeState.status == AuthStatus.authenticated;
+  bool get isAuthenticated => _fakeState.status == AuthStatus.authenticated;
 
   @override
   Future<void> logout() async {}
 
   @override
-  UserSchema? get user => fakeState.user;
+  UserSchema? get user => _fakeState.user;
 }
 
 final _fakeUser = UserSchema(
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
+  isMessagingKeeper: false,
   email: 'test@totem.org',
   dateCreated: DateTime(2024),
+  slug: const Omittable('test-user'),
+);
+
+SessionDetailSchema _sessionDetail() => SessionDetailSchema(
+  slug: 'test-session',
+  title: 'Test session',
+  space: MobileSpaceDetailSchema(
+    slug: 'space',
+    title: 'Space',
+    imageLink: null,
+    shortDescription: 'Test',
+    content: '',
+    author: PublicUserSchema(
+      profileAvatarType: ProfileAvatarTypeEnum.td,
+      dateCreated: DateTime(2024),
+      slug: const Omittable('keeper'),
+      name: const Omittable('Morgan Keeper'),
+    ),
+    category: null,
+    subscribers: 0,
+    recurring: null,
+    price: 0,
+    nextEvents: const [],
+  ),
+  content: 'Session details',
+  seatsLeft: 4,
+  duration: 60,
+  start: DateTime(2024),
+  attending: true,
+  open: true,
+  started: true,
+  cancelled: false,
+  joinable: true,
+  ended: false,
+  rsvpUrl: '',
+  joinUrl: null,
+  subscribeUrl: '',
+  calLink: '',
+  subscribed: false,
+  userTimezone: null,
+  meetingProvider: MeetingProviderEnum.livekit,
+  canMessageKeeper: true,
 );
 
 List<dynamic> _sessionRouteOverrides(String slug) => [
@@ -140,6 +239,7 @@ Future<GoRouter> _pumpTestRouter(
   WidgetTester tester, {
   required AuthState authState,
   List<dynamic> overrides = const [],
+  void Function(_FakeAuthController)? captureAuthController,
 }) async {
   GoRouter? router;
   final routerOwner = WebTotemRouter(browser: _FakeBrowserEnvironment());
@@ -147,9 +247,11 @@ Future<GoRouter> _pumpTestRouter(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        authControllerProvider.overrideWith(
-          () => _FakeAuthController(authState),
-        ),
+        authControllerProvider.overrideWith(() {
+          final controller = _FakeAuthController(authState);
+          captureAuthController?.call(controller);
+          return controller;
+        }),
         ...overrides,
       ],
       child: Consumer(
@@ -297,6 +399,67 @@ void main() {
 
         check(router.state.uri.path).equals('/$slug');
         check(router.state.pathParameters['slug']).equals(slug);
+      },
+      experimentalLeakTesting: LeakTesting.settings.withIgnored(
+        classes: <String>['TextPainter'],
+      ),
+    );
+
+    testWidgets(
+      'pre-join chat is account-gated and stays on the session route',
+      (tester) async {
+        const slug = 'test-session';
+        final messages = _FakeMessagesRepository();
+
+        late _FakeAuthController authController;
+        final router = await _pumpTestRouter(
+          tester,
+          authState: AuthState.unauthenticated(),
+          captureAuthController: (controller) => authController = controller,
+          overrides: [
+            sessionTokenProvider(
+              slug,
+            ).overrideWith((_) async => throw Exception('recoverable')),
+            sessionProvider(slug).overrideWith((_) async => _sessionDetail()),
+            preJoinMediaControllerProvider(
+              slug,
+            ).overrideWith(_FakePreJoinMediaController.new),
+            messagesRepositoryProvider.overrideWithValue(messages),
+          ],
+        );
+        router.go('/$slug');
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        check(find.text('Direct messages').evaluate()).isEmpty();
+        check(messages.inboxRequests).isEmpty();
+
+        authController.update(AuthState.authenticated(user: _fakeUser));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        final directMessages = find.bySemanticsLabel('Direct messages');
+        check(directMessages.evaluate()).length.equals(1);
+        await tester.tap(directMessages);
+        await tester.pumpAndSettle();
+
+        check(messages.inboxRequests.isNotEmpty).isTrue();
+        check(router.state.uri.path).equals('/$slug');
+
+        await tester.tap(
+          find.byKey(const ValueKey('session-chat-recipient-selector')),
+        );
+        await tester.pumpAndSettle();
+        check(find.text('Find people').evaluate()).isNotEmpty();
+        check(find.text('Find a recipient').evaluate()).isEmpty();
+        check(find.text('Back to conversations').evaluate()).isEmpty();
+        check(router.state.uri.path).equals('/$slug');
+
+        authController.update(AuthState.unauthenticated());
+        await tester.pumpAndSettle();
+        check(find.bySemanticsLabel('Direct messages').evaluate()).isEmpty();
+        check(find.byType(PrivateThreadContent).evaluate()).isEmpty();
+        check(router.state.uri.path).equals('/$slug');
       },
       experimentalLeakTesting: LeakTesting.settings.withIgnored(
         classes: <String>['TextPainter'],

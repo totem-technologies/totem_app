@@ -20,6 +20,7 @@ class VideoSessionScreen extends ConsumerStatefulWidget {
   const VideoSessionScreen({
     required this.sessionSlug,
     required this.loadingScreen,
+    this.loadingScreenBuilder,
     this.showAdmissionOrientation = false,
     this.admissionReady = false,
     this.isReturningParticipant = false,
@@ -30,6 +31,7 @@ class VideoSessionScreen extends ConsumerStatefulWidget {
 
   final String sessionSlug;
   final Widget loadingScreen;
+  final Widget Function(VoidCallback onOpenDirectInbox)? loadingScreenBuilder;
   final bool showAdmissionOrientation;
   final bool admissionReady;
   final bool isReturningParticipant;
@@ -161,6 +163,12 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     );
   }
 
+  void _openDirectInbox() => openSessionDirectInbox(ref, widget.sessionSlug);
+
+  Widget get _loadingScreen =>
+      widget.loadingScreenBuilder?.call(_openDirectInbox) ??
+      widget.loadingScreen;
+
   @override
   Widget build(BuildContext context) => SessionPresentationEffects(
     now: widget.now,
@@ -177,7 +185,8 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
         currentSessionEvent == null) {
       return SessionPanels(
         sessionSlug: widget.sessionSlug,
-        child: widget.loadingScreen,
+        directInboxOnly: true,
+        child: _loadingScreen,
       );
     }
 
@@ -202,7 +211,8 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
     if (isTransientJoinRecoveryEarly) {
       return SessionPanels(
         sessionSlug: widget.sessionSlug,
-        child: widget.loadingScreen,
+        directInboxOnly: true,
+        child: _loadingScreen,
       );
     }
 
@@ -254,6 +264,8 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
       roomStatus: roomStatus,
       enableEmojiReactions:
           !waitingForAdmission && currentRoomScreen == RoomScreen.listening,
+      enableDirectNotifications:
+          waitingForAdmission || currentRoomScreen == RoomScreen.loading,
       orientationBuilder: showOrientation
           ? (context, docked) =>
                 _buildAdmissionOrientation(admissionPrompt, desktop: docked)
@@ -298,7 +310,7 @@ class _VideoSessionScreenState extends ConsumerState<VideoSessionScreen> {
           error: sessionError ?? disconnectionError,
         );
       case RoomScreen.loading:
-        return widget.loadingScreen;
+        return _loadingScreen;
       case RoomScreen.disconnected:
         if (isInternetDisconnect || isTechnicalDisconnect) {
           return SessionErrorScreen(

@@ -75,11 +75,11 @@ Future<MobileSpaceDetailSchema> space(Ref ref, String spaceSlug) {
 }
 
 @riverpod
-Future<List<SpaceSchema>> listSubscribedSpaces(Ref ref) async {
+Future<List<SpaceSchema2>> listSubscribedSpaces(Ref ref) async {
   final mobileApiService = ref.read(apiServiceProvider);
   final cache = ref.read(cacheServiceProvider);
   try {
-    final spaces = await RepositoryUtils.handleApiCall<List<SpaceSchema>>(
+    final spaces = await RepositoryUtils.handleApiCall<List<SpaceSchema2>>(
       apiCall: () =>
           mobileApiService.spaces.totemSpacesMobileApiListSubscriptions(),
       operationName: 'list subscribed spaces',

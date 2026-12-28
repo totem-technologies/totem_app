@@ -55,4 +55,4 @@ final class FirebaseMessagingServiceProvider
 }
 
 String _$firebaseMessagingServiceHash() =>
-    r'd81a7cafbdb19673a4e332d8ce2c3d1c4e9a6928';
+    r'315fc84fd045a71b9c801a570ac4de70ad19a943';

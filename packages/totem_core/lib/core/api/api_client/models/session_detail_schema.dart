@@ -27,6 +27,8 @@ final class SessionDetailSchema {
     required this.subscribed,
     required this.userTimezone,
     required this.meetingProvider,
+    this.canMessageKeeper,
+    this.canMessageParticipants,
   });
 
   factory SessionDetailSchema.fromJson(Map<String, dynamic> json) {
@@ -55,6 +57,8 @@ final class SessionDetailSchema {
       meetingProvider: MeetingProviderEnum.fromJson(
         json['meeting_provider'] as String,
       ),
+      canMessageKeeper: json['can_message_keeper'] as bool?,
+      canMessageParticipants: json['can_message_participants'] as bool?,
     );
   }
 
@@ -98,6 +102,20 @@ final class SessionDetailSchema {
 
   final MeetingProviderEnum meetingProvider;
 
+  final bool? canMessageKeeper;
+
+  final bool? canMessageParticipants;
+
+  /// The value with the schema default applied when absent.
+  bool get canMessageKeeperOrDefault {
+    return canMessageKeeper ?? false;
+  }
+
+  /// The value with the schema default applied when absent.
+  bool get canMessageParticipantsOrDefault {
+    return canMessageParticipants ?? false;
+  }
+
   Map<String, dynamic> toJson() {
     return {
       'slug': slug,
@@ -120,6 +138,8 @@ final class SessionDetailSchema {
       'subscribed': subscribed,
       'user_timezone': userTimezone,
       'meeting_provider': meetingProvider.toJson(),
+      'can_message_keeper': ?canMessageKeeper,
+      'can_message_participants': ?canMessageParticipants,
     };
   }
 
@@ -185,6 +205,8 @@ final class SessionDetailSchema {
     bool? Function()? subscribed,
     String? Function()? userTimezone,
     MeetingProviderEnum? meetingProvider,
+    bool? Function()? canMessageKeeper,
+    bool? Function()? canMessageParticipants,
   }) {
     return SessionDetailSchema(
       slug: slug ?? this.slug,
@@ -207,6 +229,12 @@ final class SessionDetailSchema {
       subscribed: subscribed != null ? subscribed() : this.subscribed,
       userTimezone: userTimezone != null ? userTimezone() : this.userTimezone,
       meetingProvider: meetingProvider ?? this.meetingProvider,
+      canMessageKeeper: canMessageKeeper != null
+          ? canMessageKeeper()
+          : this.canMessageKeeper,
+      canMessageParticipants: canMessageParticipants != null
+          ? canMessageParticipants()
+          : this.canMessageParticipants,
     );
   }
 
@@ -233,12 +261,14 @@ final class SessionDetailSchema {
             calLink == other.calLink &&
             subscribed == other.subscribed &&
             userTimezone == other.userTimezone &&
-            meetingProvider == other.meetingProvider;
+            meetingProvider == other.meetingProvider &&
+            canMessageKeeper == other.canMessageKeeper &&
+            canMessageParticipants == other.canMessageParticipants;
   }
 
   @override
   int get hashCode {
-    return Object.hash(
+    return Object.hashAll([
       slug,
       title,
       space,
@@ -259,11 +289,13 @@ final class SessionDetailSchema {
       subscribed,
       userTimezone,
       meetingProvider,
-    );
+      canMessageKeeper,
+      canMessageParticipants,
+    ]);
   }
 
   @override
   String toString() {
-    return 'SessionDetailSchema(slug: $slug, title: $title, space: $space, content: $content, seatsLeft: $seatsLeft, duration: $duration, start: $start, attending: $attending, open: $open, started: $started, cancelled: $cancelled, joinable: $joinable, ended: $ended, rsvpUrl: $rsvpUrl, joinUrl: $joinUrl, subscribeUrl: $subscribeUrl, calLink: $calLink, subscribed: $subscribed, userTimezone: $userTimezone, meetingProvider: $meetingProvider)';
+    return 'SessionDetailSchema(slug: $slug, title: $title, space: $space, content: $content, seatsLeft: $seatsLeft, duration: $duration, start: $start, attending: $attending, open: $open, started: $started, cancelled: $cancelled, joinable: $joinable, ended: $ended, rsvpUrl: $rsvpUrl, joinUrl: $joinUrl, subscribeUrl: $subscribeUrl, calLink: $calLink, subscribed: $subscribed, userTimezone: $userTimezone, meetingProvider: $meetingProvider, canMessageKeeper: $canMessageKeeper, canMessageParticipants: $canMessageParticipants)';
   }
 }

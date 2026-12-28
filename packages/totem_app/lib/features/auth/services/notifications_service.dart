@@ -5,7 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter/foundation.dart' show AsyncValueGetter;
+import 'package:flutter/foundation.dart' show AsyncValueGetter, kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +30,8 @@ const _maxPendingInteractions = 64;
 
 typedef NotificationInteractionHandler =
     void Function(SessionNotificationPayload payload);
+typedef MessageReceivedHandler = void Function();
+typedef MessageNotificationHandler = void Function();
 
 String? _transportMessageId(String serializedPayload) {
   try {
@@ -137,6 +139,10 @@ class NotificationsService with WidgetsBindingObserver {
   final _pendingInteractions = <SessionNotificationPayload>[];
   final _handledInteractionIds = <String>{};
   NotificationInteractionHandler? _interactionHandler;
+  MessageReceivedHandler? _messageReceivedHandler;
+  MessageNotificationHandler? _messageNotificationHandler;
+  final _pendingMessageNotificationIds = <String>[];
+  bool _pendingGenericMessageNotification = false;
 
   /// Attaches the router-facing callback and delivers interactions received so
   /// far, including cold-start notification taps.
@@ -150,6 +156,36 @@ class NotificationsService with WidgetsBindingObserver {
 
   void detachInteractionHandler(NotificationInteractionHandler handler) {
     if (identical(_interactionHandler, handler)) _interactionHandler = null;
+  }
+
+  void attachMessageReceivedHandler(MessageReceivedHandler handler) {
+    _messageReceivedHandler = handler;
+  }
+
+  void detachMessageReceivedHandler(MessageReceivedHandler handler) {
+    if (identical(_messageReceivedHandler, handler)) {
+      _messageReceivedHandler = null;
+    }
+  }
+
+  void attachMessageNotificationHandler(MessageNotificationHandler handler) {
+    _messageNotificationHandler = handler;
+    while (_pendingMessageNotificationIds.isNotEmpty &&
+        identical(_messageNotificationHandler, handler)) {
+      _pendingMessageNotificationIds.removeAt(0);
+      _deliverMessageNotification(handler);
+    }
+    if (_pendingGenericMessageNotification &&
+        identical(_messageNotificationHandler, handler)) {
+      _pendingGenericMessageNotification = false;
+      _deliverMessageNotification(handler);
+    }
+  }
+
+  void detachMessageNotificationHandler(MessageNotificationHandler handler) {
+    if (identical(_messageNotificationHandler, handler)) {
+      _messageNotificationHandler = null;
+    }
   }
 
   Future<void> refreshPermissionStatus() => _refreshNotificationPermission();
@@ -188,12 +224,15 @@ class NotificationsService with WidgetsBindingObserver {
           message,
         ) {
           final payload = _decodePayload(message.data);
-          if (message.notification != null) {
+          final isMessageReceived = _isMessageReceivedPayload(message.data);
+          if (isMessageReceived && !kIsWeb) _handleMessageReceived();
+          if (message.notification != null && !isMessageReceived) {
             unawaited(
               showNotification(
                 title: message.notification?.title ?? '',
                 body: message.notification?.body ?? '',
                 payload: payload,
+
                 messageId: message.messageId,
               ),
             );
@@ -256,12 +295,14 @@ class NotificationsService with WidgetsBindingObserver {
           serializedPayload.length <= _maxBackgroundPayloadLength &&
           timestamp != null &&
           _isRecentBackgroundPayload(timestamp)) {
-        final interaction = _decodeSerializedPayload(serializedPayload);
-        if (interaction != null) {
-          _handleNotificationInteraction(
-            interaction,
-            prefs.getString(_backgroundIdentityKey),
-          );
+        final identity = prefs.getString(_backgroundIdentityKey);
+        if (_isMessageReceivedSerializedPayload(serializedPayload)) {
+          _handleMessageNotification(identity);
+        } else {
+          final interaction = _decodeSerializedPayload(serializedPayload);
+          if (interaction != null) {
+            _handleNotificationInteraction(interaction, identity);
+          }
         }
       }
       await prefs.remove(_backgroundKey);
@@ -278,32 +319,62 @@ class NotificationsService with WidgetsBindingObserver {
     }
   }
 
+  @visibleForTesting
+  void handleFirebaseMessageForTesting(
+    RemoteMessage message, {
+    bool isInteraction = false,
+  }) => _handleFirebaseMessage(message, isInteraction: isInteraction);
+
   void _handleFirebaseMessage(
     RemoteMessage message, {
     bool isInteraction = false,
   }) {
+    final identity = message.messageId == null
+        ? null
+        : 'message:${message.messageId}';
+    if (_isMessageReceivedPayload(message.data)) {
+      if (isInteraction) {
+        _handleMessageNotification(identity);
+      } else {
+        _handleMessageReceived();
+      }
+      return;
+    }
     final payload = _decodePayload(message.data);
     if (payload == null || !isInteraction) return;
-    _handleNotificationInteraction(
-      payload,
-      message.messageId == null ? null : 'message:${message.messageId}',
-    );
+    _handleNotificationInteraction(payload, identity);
   }
 
   void _handleNotificationTap(NotificationResponse notificationResponse) {
     final payload = notificationResponse.payload;
     if (payload != null) {
-      final interaction = _decodeSerializedPayload(payload);
-      if (interaction != null) {
-        final messageId = _transportMessageId(payload);
-        _handleNotificationInteraction(
-          interaction,
-          messageId == null
-              ? 'local:${notificationResponse.id}'
-              : 'message:$messageId',
-        );
+      final messageId = _transportMessageId(payload);
+      final identity = messageId == null
+          ? 'local:${notificationResponse.id}'
+          : 'message:$messageId';
+      if (_isMessageReceivedSerializedPayload(payload)) {
+        _handleMessageNotification(identity);
+      } else {
+        final interaction = _decodeSerializedPayload(payload);
+        if (interaction != null) {
+          _handleNotificationInteraction(interaction, identity);
+        }
       }
     }
+  }
+
+  bool _isMessageReceivedSerializedPayload(String value) {
+    try {
+      return _isMessageReceivedPayload(jsonDecode(value));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _isMessageReceivedPayload(Object? value) {
+    if (value is! Map) return false;
+    final rawPayload = value['payload'] ?? value;
+    return rawPayload is Map && rawPayload['type'] == 'message_received';
   }
 
   SessionNotificationPayload? _decodeSerializedPayload(String value) {
@@ -371,6 +442,47 @@ class NotificationsService with WidgetsBindingObserver {
         error,
         stackTrace: stackTrace,
         message: 'Notification interaction handler failed',
+      );
+    }
+  }
+
+  void _handleMessageReceived() {
+    final handler = _messageReceivedHandler;
+    if (handler == null) return;
+    try {
+      handler();
+    } catch (error, stackTrace) {
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Message received handler failed',
+      );
+    }
+  }
+
+  void _handleMessageNotification(String? identity) {
+    if (identity != null && !_rememberInteraction(identity)) return;
+    final handler = _messageNotificationHandler;
+    if (handler == null) {
+      if (identity == null) {
+        _pendingGenericMessageNotification = true;
+      } else if (_pendingMessageNotificationIds.length <
+          _maxPendingInteractions) {
+        _pendingMessageNotificationIds.add(identity);
+      }
+    } else {
+      _deliverMessageNotification(handler);
+    }
+  }
+
+  void _deliverMessageNotification(MessageNotificationHandler handler) {
+    try {
+      handler();
+    } catch (error, stackTrace) {
+      ErrorHandler.logError(
+        error,
+        stackTrace: stackTrace,
+        message: 'Message notification handler failed',
       );
     }
   }
@@ -493,6 +605,7 @@ class NotificationsService with WidgetsBindingObserver {
     required String title,
     required String body,
     SessionNotificationPayload? payload,
+    bool isMessageReceived = false,
     String? messageId,
   }) async {
     if (!_localNotificationsReady || !_notificationPermissionGranted) return;
@@ -516,7 +629,12 @@ class NotificationsService with WidgetsBindingObserver {
       ),
     );
 
-    final serializedPayload = payload == null
+    final serializedPayload = isMessageReceived
+        ? jsonEncode({
+            'payload': {'type': 'message_received'},
+            'message_id': ?messageId,
+          })
+        : payload == null
         ? null
         : jsonEncode({'payload': payload.toJson(), 'message_id': ?messageId});
 
@@ -525,8 +643,8 @@ class NotificationsService with WidgetsBindingObserver {
         id: messageId == null
             ? _newNotificationId()
             : _notificationIdForMessage(messageId),
-        title: title,
-        body: body,
+        title: isMessageReceived ? 'New message' : title,
+        body: isMessageReceived ? 'You have a new message' : body,
         notificationDetails: notificationDetails,
         payload: serializedPayload,
       );

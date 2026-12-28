@@ -16,6 +16,7 @@ import '../../auth/controllers/auth_controller_mock.dart';
 const _profileImage = 'https://example.test/avatars/profile.jpg';
 
 UserSchema _currentUser({String? profileAvatarSeed}) => UserSchema(
+  isMessagingKeeper: false,
   profileAvatarType: ProfileAvatarTypeEnum.td,
   circleCount: 0,
   email: 'user@test.com',
