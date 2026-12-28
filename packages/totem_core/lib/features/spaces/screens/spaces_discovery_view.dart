@@ -121,7 +121,14 @@ class _SpacesDiscoveryViewState extends State<SpacesDiscoveryView> {
               : CrossFadeState.showFirst,
         ),
         Padding(
-          padding: const EdgeInsetsDirectional.only(bottom: 8, end: 16),
+          padding: EdgeInsetsDirectional.only(
+            bottom: 8,
+            end: !context.isTabletLayout
+                ? 16
+                : context.isTabletLandscape
+                ? _tabletLandscapePadding
+                : _tabletPortraitPadding,
+          ),
           child: Row(
             children: [
               Expanded(
@@ -268,7 +275,9 @@ class _ScrollFadeWrapper extends StatelessWidget {
         child,
         PositionedDirectional(
           top: 0,
-          start: SliverStickyDateGroup.dateColumnWidth,
+          start: context.isTabletLayout
+              ? 0
+              : SliverStickyDateGroup.dateColumnWidth,
           end: 0,
           height: 20,
           child: IgnorePointer(

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/models/upcoming_session_data.dart';
@@ -12,6 +14,8 @@ import 'package:totem_core/features/spaces/screens/spaces_discovery_view.dart';
 import 'package:totem_core/features/spaces/widgets/session_card.dart';
 import 'package:totem_core/features/spaces/widgets/session_date_group.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
+
+import '../auth/controllers/auth_controller_mock.dart';
 
 PublicUserSchema _keeper(String name, String slug) =>
     PublicUserSchema.fromJson({
@@ -60,11 +64,49 @@ BlogPostListSchema _sampleBlog() => BlogPostListSchema.fromJson(const {
   },
 });
 
-void _setViewport(WidgetTester tester, Size size) {
+SpacesDiscoveryView _discoveryView() => SpacesDiscoveryView(
+  sessions: _sampleSessions(),
+  categories: const ['Caregiving', 'Connection'],
+  selectedCategory: null,
+  isMySessionsSelected: false,
+  onCategorySelected: (_) {},
+  onMySessionsTapped: () {},
+  today: DateTime(2026, 12, 26),
+);
+
+Future<void> _pumpResponsive(
+  WidgetTester tester, {
+  required Size size,
+  required Widget body,
+  double textScale = 1.0,
+}) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = size;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.unauthenticated()),
+        ),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.lightTheme,
+        builder: textScale == 1.0
+            ? null
+            : (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(textScale)),
+                child: child!,
+              ),
+        home: Scaffold(body: body),
+      ),
+    ),
+  );
+  await tester.pump();
 }
 
 void main() {
@@ -77,27 +119,11 @@ void main() {
         notDisposed: {'TextPainter': null},
       ),
       (tester) async {
-        _setViewport(tester, const Size(844, 390));
-
-        await tester.pumpWidget(
-          ProviderScope(
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              home: Scaffold(
-                body: SpacesDiscoveryView(
-                  sessions: _sampleSessions(),
-                  categories: const ['Caregiving', 'Connection'],
-                  selectedCategory: null,
-                  isMySessionsSelected: false,
-                  onCategorySelected: (_) {},
-                  onMySessionsTapped: () {},
-                  today: DateTime(2026, 12, 26),
-                ),
-              ),
-            ),
-          ),
+        await _pumpResponsive(
+          tester,
+          size: const Size(844, 390),
+          body: _discoveryView(),
         );
-        await tester.pump();
 
         check(find.byType(SliverStickyDateGroup).evaluate()).isNotEmpty();
         check(find.byType(GridView).evaluate()).isEmpty();
@@ -108,27 +134,11 @@ void main() {
     testWidgets(
       'portrait tablet (768x1024) renders a 2-column grid without sticky dates',
       (tester) async {
-        _setViewport(tester, const Size(768, 1024));
-
-        await tester.pumpWidget(
-          ProviderScope(
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              home: Scaffold(
-                body: SpacesDiscoveryView(
-                  sessions: _sampleSessions(),
-                  categories: const ['Caregiving', 'Connection'],
-                  selectedCategory: null,
-                  isMySessionsSelected: false,
-                  onCategorySelected: (_) {},
-                  onMySessionsTapped: () {},
-                  today: DateTime(2026, 12, 26),
-                ),
-              ),
-            ),
-          ),
+        await _pumpResponsive(
+          tester,
+          size: const Size(768, 1024),
+          body: _discoveryView(),
         );
-        await tester.pump();
 
         check(find.byType(GridView).evaluate()).isNotEmpty();
         check(find.byType(SliverStickyDateGroup).evaluate()).isEmpty();
@@ -149,27 +159,11 @@ void main() {
     testWidgets('landscape tablet (1280x800) renders a 3-column grid', (
       tester,
     ) async {
-      _setViewport(tester, const Size(1280, 800));
-
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: Scaffold(
-              body: SpacesDiscoveryView(
-                sessions: _sampleSessions(),
-                categories: const ['Caregiving', 'Connection'],
-                selectedCategory: null,
-                isMySessionsSelected: false,
-                onCategorySelected: (_) {},
-                onMySessionsTapped: () {},
-                today: DateTime(2026, 12, 26),
-              ),
-            ),
-          ),
-        ),
+      await _pumpResponsive(
+        tester,
+        size: const Size(1280, 800),
+        body: _discoveryView(),
       );
-      await tester.pump();
 
       final first = tester.getTopLeft(find.byType(SessionCard).at(0));
       final second = tester.getTopLeft(find.byType(SessionCard).at(1));
@@ -188,23 +182,16 @@ void main() {
     testWidgets('tablet landscape (1280x800) lays out image beside details', (
       tester,
     ) async {
-      _setViewport(tester, const Size(1280, 800));
       final session = _sampleSessions().first;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: Scaffold(
-              body: Padding(
-                padding: const EdgeInsets.all(16),
-                child: NextSessionCard.fromData(data: session, onTap: () {}),
-              ),
-            ),
-          ),
+      await _pumpResponsive(
+        tester,
+        size: const Size(1280, 800),
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: NextSessionCard.fromData(data: session, onTap: () {}),
         ),
       );
-      await tester.pump();
 
       final imageRect = tester.getRect(find.byType(TotemImage));
       final titleRect = tester.getRect(find.text(session.sessionTitle));
@@ -219,22 +206,15 @@ void main() {
     testWidgets('landscape phone (844x390) stacks image above details', (
       tester,
     ) async {
-      _setViewport(tester, const Size(844, 390));
       final session = _sampleSessions().first;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          child: MaterialApp(
-            theme: AppTheme.lightTheme,
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: NextSessionCard.fromData(data: session, onTap: () {}),
-              ),
-            ),
-          ),
+      await _pumpResponsive(
+        tester,
+        size: const Size(844, 390),
+        body: SingleChildScrollView(
+          child: NextSessionCard.fromData(data: session, onTap: () {}),
         ),
       );
-      await tester.pump();
 
       final imageRect = tester.getRect(find.byType(TotemImage));
       final titleRect = tester.getRect(find.text(session.sessionTitle));
@@ -248,33 +228,12 @@ void main() {
     testWidgets(
       'SpacesDiscoveryView does not overflow at 1.5x text scale on tablet',
       (tester) async {
-        _setViewport(tester, const Size(768, 1024));
-
-        await tester.pumpWidget(
-          ProviderScope(
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: const TextScaler.linear(1.5)),
-                child: child!,
-              ),
-              home: Scaffold(
-                body: SpacesDiscoveryView(
-                  sessions: _sampleSessions(),
-                  categories: const ['Caregiving', 'Connection'],
-                  selectedCategory: null,
-                  isMySessionsSelected: false,
-                  onCategorySelected: (_) {},
-                  onMySessionsTapped: () {},
-                  today: DateTime(2026, 12, 26),
-                ),
-              ),
-            ),
-          ),
+        await _pumpResponsive(
+          tester,
+          size: const Size(768, 1024),
+          textScale: 1.5,
+          body: _discoveryView(),
         );
-        await tester.pump();
 
         check(tester.takeException()).isNull();
       },
@@ -283,32 +242,20 @@ void main() {
     testWidgets(
       'HomeView (NextSessionCard, Upcoming grid, HomeBlogCard) does not overflow at 1.5x text scale on landscape tablet',
       (tester) async {
-        _setViewport(tester, const Size(1280, 800));
         final sessions = _sampleSessions();
 
-        await tester.pumpWidget(
-          ProviderScope(
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: const TextScaler.linear(1.5)),
-                child: child!,
-              ),
-              home: Scaffold(
-                body: HomeView(
-                  nextSession: sessions.first,
-                  upcomingSessions: sessions,
-                  blogPost: _sampleBlog(),
-                  onSessionTap: (_) {},
-                  onBlogTap: () {},
-                ),
-              ),
-            ),
+        await _pumpResponsive(
+          tester,
+          size: const Size(1280, 800),
+          textScale: 1.5,
+          body: HomeView(
+            nextSession: sessions.first,
+            upcomingSessions: sessions,
+            blogPost: _sampleBlog(),
+            onSessionTap: (_) {},
+            onBlogTap: () {},
           ),
         );
-        await tester.pump();
         check(tester.takeException()).isNull();
 
         // Scroll down to build and lay out the Upcoming Sessions grid and

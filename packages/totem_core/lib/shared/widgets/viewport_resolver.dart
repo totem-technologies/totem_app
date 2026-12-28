@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 enum ViewportKind {
@@ -26,6 +28,12 @@ extension ViewportBuildContext on BuildContext {
   /// True on tablets and larger screens in landscape orientation.
   bool get isTabletLandscape =>
       isTabletLayout && MediaQuery.orientationOf(this) == Orientation.landscape;
+
+  /// Horizontal inset that centers content at [maxWidth] on tablets; 0 on
+  /// phones.
+  double centeredInset(double maxWidth) => isTabletLayout
+      ? math.max(0, (MediaQuery.sizeOf(this).width - maxWidth) / 2)
+      : 0;
 }
 
 typedef ViewportResolverBuilder =

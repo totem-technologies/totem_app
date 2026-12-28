@@ -8,7 +8,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
 import 'package:totem_core/shared/network.dart';
 
-class UserAvatar extends StatelessWidget {
+class UserAvatar extends ConsumerWidget {
   const UserAvatar.custom({
     super.key,
     this.radius = 30,
@@ -134,33 +134,12 @@ class UserAvatar extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (slug != null) {
-      return Consumer(builder: (_, ref, _) => _buildSlugAvatar(ref));
-    }
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (slug != null) return _buildSlugAvatar(ref);
 
-    if (_usesCurrentUser &&
-        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
-            null) {
-      return Consumer(
-        builder: (context, ref, _) {
-          UserSchema? currentUser;
-          try {
-            currentUser = ref.watch(
-              authControllerProvider.select((auth) => auth.user),
-            );
-          } on Object {
-            if (_alwaysUseCurrentUser) rethrow;
-          }
-          return _buildAvatar(context, currentUser);
-        },
-      );
-    }
-
-    return _buildAvatar(context, null);
-  }
-
-  Widget _buildAvatar(BuildContext context, UserSchema? currentUser) {
+    final currentUser = _usesCurrentUser
+        ? ref.watch(authControllerProvider.select((auth) => auth.user))
+        : null;
     final useCurrentUser =
         _usesCurrentUser &&
         (_alwaysUseCurrentUser ||

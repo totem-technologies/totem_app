@@ -16,6 +16,10 @@ import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 /// Pure presentational view for an upcoming session card.
+///
+/// Tablet grids size tiles with `HomeView.upcomingGridMainAxisExtent`
+/// (120px base content height), so update that constant if this card's
+/// content height changes.
 class UpcomingSessionCardView extends StatelessWidget {
   const UpcomingSessionCardView({
     required this.data,
@@ -70,11 +74,23 @@ class UpcomingSessionCardView extends StatelessWidget {
             onTap: onTap,
             child: IntrinsicHeight(
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // The image is positioned so its intrinsic size (e.g. a
+                  // portrait photo) does not feed into IntrinsicHeight; the
+                  // text column decides the card height and the image fills it.
                   SizedBox(
                     width: _imageWidth,
-                    height: double.infinity,
-                    child: TotemImage(imageUrl: data.imageUrl, image: image),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: TotemImage(
+                            imageUrl: data.imageUrl,
+                            image: image,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Expanded(
                     child: Padding(
@@ -216,7 +232,7 @@ class UpcomingSessionCardView extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        Flexible(flex: 0, child: _buildAttendButton()),
+        _buildAttendButton(),
       ],
     );
   }

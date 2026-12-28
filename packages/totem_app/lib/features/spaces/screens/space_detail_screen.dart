@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -236,20 +234,8 @@ class _SpaceDetailScreenState extends ConsumerState<SpaceDetailScreen> {
                       bottom: false,
                       child: ListView(
                         padding: EdgeInsetsDirectional.only(
-                          start: context.isTabletLayout
-                              ? math.max(
-                                  0.0,
-                                  (MediaQuery.sizeOf(context).width - 800.0) /
-                                      2,
-                                )
-                              : 0.0,
-                          end: context.isTabletLayout
-                              ? math.max(
-                                  0.0,
-                                  (MediaQuery.sizeOf(context).width - 800.0) /
-                                      2,
-                                )
-                              : 0.0,
+                          start: context.centeredInset(800.0),
+                          end: context.centeredInset(800.0),
                           bottom: MediaQuery.paddingOf(context).bottom + 24,
                         ),
                         children: [

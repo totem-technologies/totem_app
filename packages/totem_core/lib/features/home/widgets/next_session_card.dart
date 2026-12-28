@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -174,65 +175,60 @@ class NextSessionCard extends StatelessWidget {
       color: AppTheme.gray,
     );
 
-    return Row(
+    // Size each item to its content while everything fits, and only shrink
+    // items (with ellipsis) when the row is too narrow, e.g. at large text
+    // scales. Plain Flexible children would each be capped at an equal share
+    // of the width, which truncates "Tomorrow" and "Attending" on phones.
+    return _ContentSizedRow(
+      spacing: 24,
       children: [
-        Flexible(
-          child: SessionMetadataItem(
-            icon: TotemIcons.calendar,
-            text: formattedDate,
-            iconSize: iconSize,
-            spacing: spacing,
-            textStyle: textStyle,
-            ellipsize: true,
-          ),
+        SessionMetadataItem(
+          icon: TotemIcons.calendar,
+          text: formattedDate,
+          iconSize: iconSize,
+          spacing: spacing,
+          textStyle: textStyle,
+          ellipsize: true,
         ),
-        const SizedBox(width: 24),
-        Flexible(
-          child: SessionTimeMetadata(
-            time: formattedTime,
-            period: formattedTimePeriod,
-            iconSize: iconSize,
-            iconSpacing: spacing,
-            periodSpacing: spacing,
-            timeStyle: textStyle,
-            periodStyle: periodStyle,
-            ellipsize: true,
-          ),
+        SessionTimeMetadata(
+          time: formattedTime,
+          period: formattedTimePeriod,
+          iconSize: iconSize,
+          iconSpacing: spacing,
+          periodSpacing: spacing,
+          timeStyle: textStyle,
+          periodStyle: periodStyle,
+          ellipsize: true,
         ),
-        const SizedBox(width: 24),
         if (data.attending)
-          const Flexible(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TotemIcon(
-                  TotemIcons.checkmark,
-                  size: iconSize,
-                  color: AppTheme.gray,
+          const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TotemIcon(
+                TotemIcons.checkmark,
+                size: iconSize,
+                color: AppTheme.gray,
+              ),
+              SizedBox(width: spacing),
+              Flexible(
+                child: Text(
+                  'Attending',
+                  style: textStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                SizedBox(width: spacing),
-                Flexible(
-                  child: Text(
-                    'Attending',
-                    style: textStyle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           )
         else
-          Flexible(
-            child: SessionSeatsMetadata(
-              seatsLeft: data.seatsLeft,
-              iconSize: iconSize,
-              iconSpacing: spacing,
-              labelSpacing: spacing,
-              countStyle: textStyle,
-              labelStyle: periodStyle,
-              ellipsize: true,
-            ),
+          SessionSeatsMetadata(
+            seatsLeft: data.seatsLeft,
+            iconSize: iconSize,
+            iconSpacing: spacing,
+            labelSpacing: spacing,
+            countStyle: textStyle,
+            labelStyle: periodStyle,
+            ellipsize: true,
           ),
       ],
     );
@@ -297,5 +293,231 @@ class NextSessionCard extends StatelessWidget {
 
   void _navigateToSession(BuildContext context) {
     context.push(RouteNames.spaceSession(data.spaceSlug, data.sessionSlug));
+  }
+}
+
+/// Lays children out in a horizontal row separated by [spacing].
+///
+/// Each child gets its intrinsic width while all children fit. When they do
+/// not fit, the spare width is shared so that children narrower than an equal
+/// share keep their intrinsic width and only the wider ones shrink. Unlike
+/// [Flexible] children in a [Row], a short item is never squeezed just
+/// because a sibling is long.
+class _ContentSizedRow extends MultiChildRenderObjectWidget {
+  const _ContentSizedRow({required super.children, this.spacing = 0});
+
+  final double spacing;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderContentSizedRow(
+      spacing: spacing,
+      textDirection: Directionality.of(context),
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderContentSizedRow renderObject,
+  ) {
+    renderObject
+      ..spacing = spacing
+      ..textDirection = Directionality.of(context);
+  }
+}
+
+class _ContentSizedRowParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderContentSizedRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ContentSizedRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ContentSizedRowParentData> {
+  _RenderContentSizedRow({
+    required this._spacing,
+    required this._textDirection,
+  });
+
+  static const double _measureWidth = 100000;
+  static const double _roundingSlack = 1;
+
+  double get spacing => _spacing;
+  double _spacing;
+  set spacing(double value) {
+    if (_spacing == value) return;
+    _spacing = value;
+    markNeedsLayout();
+  }
+
+  TextDirection get textDirection => _textDirection;
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ContentSizedRowParentData) {
+      child.parentData = _ContentSizedRowParentData();
+    }
+  }
+
+  List<RenderBox> get _children {
+    final children = <RenderBox>[];
+    var child = firstChild;
+    while (child != null) {
+      children.add(child);
+      child = childAfter(child);
+    }
+    return children;
+  }
+
+  double get _totalSpacing {
+    final count = childCount;
+    return count > 1 ? spacing * (count - 1) : 0;
+  }
+
+  /// Width assigned to each child, given its intrinsic width.
+  static List<double> _allocate(List<double> intrinsic, double available) {
+    final widths = List<double>.filled(intrinsic.length, 0);
+    final pending = List<int>.generate(intrinsic.length, (i) => i);
+    var remaining = available;
+    while (pending.isNotEmpty) {
+      final share = remaining / pending.length;
+      final fitting = pending
+          .where((i) => intrinsic[i] <= share + 0.01)
+          .toList();
+      if (fitting.isEmpty) {
+        for (final i in pending) {
+          widths[i] = share;
+        }
+        break;
+      }
+      for (final i in fitting) {
+        widths[i] = intrinsic[i];
+        remaining -= intrinsic[i];
+        pending.remove(i);
+      }
+    }
+    return widths;
+  }
+
+  List<double> _childWidths(List<RenderBox> children, double maxWidth) {
+    final intrinsic = [
+      // Measure with a loose, very wide constraint rather than
+      // getMaxIntrinsicWidth: a Row with several Flexible texts reports an
+      // intrinsic width larger than its natural width.
+      for (final child in children)
+        child.getDryLayout(const BoxConstraints(maxWidth: _measureWidth)).width,
+    ];
+    if (!maxWidth.isFinite) return intrinsic;
+    final available = (maxWidth - _totalSpacing).clamp(0.0, double.infinity);
+    final widths = _allocate(intrinsic, available);
+    // Give children that keep their natural width a little slack, using any
+    // spare room, so rounding does not clip the last glyph into an ellipsis.
+    var spare = available - widths.fold(0.0, (sum, w) => sum + w);
+    for (var i = 0; i < widths.length && spare > 0; i++) {
+      if (widths[i] + 0.01 < intrinsic[i]) continue;
+      final extra = spare < _roundingSlack ? spare : _roundingSlack;
+      widths[i] += extra;
+      spare -= extra;
+    }
+    return widths;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      computeMaxIntrinsicWidth(height);
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    var width = _totalSpacing;
+    for (final child in _children) {
+      width += child.getMaxIntrinsicWidth(height);
+    }
+    return width;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      computeMaxIntrinsicHeight(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    final children = _children;
+    final widths = _childWidths(children, width);
+    var height = 0.0;
+    for (var i = 0; i < children.length; i++) {
+      final childHeight = children[i].getMaxIntrinsicHeight(widths[i]);
+      if (childHeight > height) height = childHeight;
+    }
+    return height;
+  }
+
+  Size _computeSize(
+    BoxConstraints constraints,
+    ChildLayouter layoutChild,
+    List<Size> childSizes,
+  ) {
+    final children = _children;
+    final widths = _childWidths(children, constraints.maxWidth);
+    var width = _totalSpacing;
+    var height = 0.0;
+    for (var i = 0; i < children.length; i++) {
+      final size = layoutChild(
+        children[i],
+        BoxConstraints(maxWidth: widths[i], maxHeight: constraints.maxHeight),
+      );
+      childSizes.add(size);
+      width += size.width;
+      if (size.height > height) height = size.height;
+    }
+    return constraints.constrain(Size(width, height));
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    return _computeSize(constraints, ChildLayoutHelper.dryLayoutChild, []);
+  }
+
+  @override
+  void performLayout() {
+    final childSizes = <Size>[];
+    size = _computeSize(constraints, ChildLayoutHelper.layoutChild, childSizes);
+    final children = _children;
+    final rtl = textDirection == TextDirection.rtl;
+    var offset = rtl ? size.width : 0.0;
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      final parentData = child.parentData! as _ContentSizedRowParentData;
+      final childWidth = childSizes[i].width;
+      if (rtl) offset -= childWidth;
+      parentData.offset = Offset(
+        offset,
+        (size.height - childSizes[i].height) / 2,
+      );
+      if (rtl) {
+        offset -= spacing;
+      } else {
+        offset += childWidth + spacing;
+      }
+    }
+  }
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    return defaultComputeDistanceToHighestActualBaseline(baseline);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
   }
 }

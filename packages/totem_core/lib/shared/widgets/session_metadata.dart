@@ -135,9 +135,28 @@ class SessionTimeMetadata extends StatelessWidget {
           color: iconColor,
         ),
         SizedBox(width: iconSpacing),
-        if (ellipsize) Flexible(child: timeText) else timeText,
-        SizedBox(width: periodSpacing),
-        if (ellipsize) Flexible(child: periodText) else periodText,
+        if (ellipsize)
+          // One paragraph for both parts: two Flexible texts would each be
+          // capped at half of the remaining width and could ellipsize "4:00"
+          // even when "4:00 PM" fits.
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: time, style: timeText.style),
+                  WidgetSpan(child: SizedBox(width: periodSpacing)),
+                  TextSpan(text: period, style: periodText.style),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          )
+        else ...[
+          timeText,
+          SizedBox(width: periodSpacing),
+          periodText,
+        ],
       ],
     );
   }

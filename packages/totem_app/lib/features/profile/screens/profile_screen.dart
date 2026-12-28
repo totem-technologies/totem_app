@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,12 +33,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return Scaffold(
       body: Builder(
         builder: (context) {
-          final horizontalPadding = context.isTabletLayout
-              ? math.max(
-                  20.0,
-                  (MediaQuery.sizeOf(context).width - 720.0) / 2 + 20,
-                )
-              : 20.0;
+          final horizontalPadding = 20.0 + context.centeredInset(720.0);
           return ListView(
             padding: EdgeInsetsDirectional.only(
               start: horizontalPadding,

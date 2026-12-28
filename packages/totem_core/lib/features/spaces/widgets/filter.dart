@@ -59,7 +59,7 @@ class SpacesFilterBar extends StatelessWidget {
                   ...categories.map(
                     (category) => SpacesFilterChip(
                       label: category,
-                      isSelected: selectedCategory == category,
+                      isSelected: category == selectedCategory,
                       onTap: () => onCategorySelected(category),
                     ),
                   ),
@@ -69,7 +69,7 @@ class SpacesFilterBar extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerEnd,
               child: Container(
-                width: 16,
+                width: 28,
                 decoration: BoxDecoration(
                   borderRadius: const BorderRadius.only(
                     topRight: Radius.circular(50),
@@ -78,8 +78,12 @@ class SpacesFilterBar extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: AlignmentDirectional.centerEnd,
                     end: AlignmentDirectional.centerStart,
-                    stops: const [0.5, 1],
-                    colors: [Colors.white, Colors.white.withValues(alpha: 0)],
+                    stops: const [0, 0.2, 1],
+                    colors: [
+                      Colors.white,
+                      Colors.white,
+                      Colors.white.withValues(alpha: 0),
+                    ],
                   ),
                 ),
               ),

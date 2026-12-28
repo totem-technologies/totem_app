@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,6 +49,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                 'Spaces by ${author?.name.value ?? 'this Author'}';
             final screenWidth = MediaQuery.widthOf(context);
             final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+            final horizontalPadding = 20.0 + context.centeredInset(720.0);
 
             return NestedScrollView(
               headerSliverBuilder: (context, scrolled) {
@@ -115,9 +114,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                     },
                     child: ListView(
                       padding: EdgeInsetsDirectional.symmetric(
-                        horizontal: context.isTabletLayout
-                            ? math.max(20.0, (screenWidth - 720.0) / 2 + 20)
-                            : 20.0,
+                        horizontal: horizontalPadding,
                       ),
                       children: [
                         const SizedBox(height: 20),
@@ -177,13 +174,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
                               child: TotemImage(
                                 imageUrl: blog.headerImageUrl.value,
                                 memCacheWidth:
-                                    (((context.isTabletLayout
-                                                    ? math.min(
-                                                        screenWidth,
-                                                        720.0,
-                                                      )
-                                                    : screenWidth) -
-                                                40) *
+                                    ((screenWidth - 2 * horizontalPadding) *
                                             pixelRatio)
                                         .round(),
                               ),

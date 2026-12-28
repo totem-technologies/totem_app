@@ -1,4 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:totem_core/auth/controllers/auth_controller.dart';
+import 'package:totem_core/auth/models/auth_state.dart';
+import 'package:totem_core/core/api/api_client/models/user_schema.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_widgetbook/components.g.dart';
 import 'package:totem_widgetbook/design/design.dart';
@@ -104,22 +108,50 @@ class _CatalogFrameState extends State<_CatalogFrame> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme.copyWith(
-        extensions: [
-          ...AppTheme.lightTheme.extensions.values,
-          TotemTheme.light,
-        ],
-      ),
-      onGenerateRoute: (settings) => MaterialPageRoute<void>(
-        settings: settings,
-        builder: (_) => ValueListenableBuilder<Widget>(
-          valueListenable: _slot,
-          builder: (context, child, _) =>
-              Material(color: _workbench, child: child),
+    return ProviderScope(
+      overrides: [
+        authControllerProvider.overrideWith(_CatalogAuthController.new),
+      ],
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.lightTheme.copyWith(
+          extensions: [
+            ...AppTheme.lightTheme.extensions.values,
+            TotemTheme.light,
+          ],
+        ),
+        onGenerateRoute: (settings) => MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => ValueListenableBuilder<Widget>(
+            valueListenable: _slot,
+            builder: (context, child, _) =>
+                Material(color: _workbench, child: child),
+          ),
         ),
       ),
     );
   }
+}
+
+class _CatalogAuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.unauthenticated();
+
+  @override
+  Stream<AuthState> get authStateChanges => const Stream.empty();
+
+  @override
+  Future<void> checkExistingAuth() async {}
+
+  @override
+  Future<void> deleteAccount() async {}
+
+  @override
+  bool get isAuthenticated => false;
+
+  @override
+  Future<void> logout() async {}
+
+  @override
+  UserSchema? get user => null;
 }

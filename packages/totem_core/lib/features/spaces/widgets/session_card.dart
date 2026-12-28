@@ -9,6 +9,11 @@ import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/totem_image.dart';
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
+/// Discovery card for a single upcoming session.
+///
+/// Tablet grids size tiles with `SpacesDiscoveryView.tabletCardHeightFor`
+/// (146px base text block height), so update that constant if this card's
+/// content height changes.
 class SessionCard extends StatelessWidget {
   const SessionCard({required this.data, this.onTap, this.image, super.key});
 
