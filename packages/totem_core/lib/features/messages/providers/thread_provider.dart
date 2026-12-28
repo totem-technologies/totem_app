@@ -99,16 +99,15 @@ class ThreadNotifier extends _$ThreadNotifier {
     late final Future<(MessagePageSchema, ConversationSummarySchema)>
     initialLoad;
     initialLoad = Future.sync(() async {
-      final cachedConversation = accountSlug == null
-          ? null
-          : await cache.readConversation(accountSlug, conversationId);
-      final cachedPage = accountSlug == null
-          ? null
-          : await cache.readMessages(accountSlug, conversationId, 1);
+      final cachedConversationFuture = accountSlug == null
+          ? Future<ConversationSummarySchema?>.value()
+          : cache.readConversation(accountSlug, conversationId);
+      final cachedPageFuture = accountSlug == null
+          ? Future<MessagePageSchema?>.value()
+          : cache.readMessages(accountSlug, conversationId, 1);
+      final cachedPage = await cachedPageFuture;
 
-      if (_isCurrent(initialLoad) &&
-          cachedConversation != null &&
-          cachedPage != null) {
+      if (_isCurrent(initialLoad) && cachedPage != null) {
         _loadedAccountSlug = accountSlug;
         _historyUpdatedAt = null;
         _canSend = false;
@@ -120,11 +119,16 @@ class ThreadNotifier extends _$ThreadNotifier {
         final (page, conversation) = await serverLoad;
         if (_isCurrent(initialLoad)) _serverVerified = true;
         if (_isCurrent(initialLoad) && accountSlug != null) {
-          await cache.writeConversation(accountSlug, conversation);
-          await cache.writeMessages(accountSlug, conversationId, 1, page);
+          unawaited(
+            Future.wait([
+              cache.writeConversation(accountSlug, conversation),
+              cache.writeMessages(accountSlug, conversationId, 1, page),
+            ]).then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+          );
         }
         return (page, conversation);
       } catch (error) {
+        final cachedConversation = await cachedConversationFuture;
         if (cachedConversation != null &&
             cachedPage != null &&
             _isNetworkFailure(error)) {

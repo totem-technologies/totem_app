@@ -5,9 +5,17 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
 import 'package:totem_core/core/services/secure_storage.dart';
 import 'package:totem_core/features/messages/message_cache.dart';
+import 'package:totem_core/features/keeper/repositories/keeper_repository.dart';
+import 'package:totem_core/features/sessions/screens/keeper_profile_sheet.dart';
+import 'package:totem_core/core/repositories/user_repository.dart';
+
+import 'package:totem_core/shared/totem_icons.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import '../auth/controllers/auth_test_support.dart';
@@ -58,6 +66,42 @@ class _FakeMessageCache extends MessageCache {
 
   @override
   Future<void> clearAccount(String account) async {}
+}
+
+class _HeldMessageCache extends _FakeMessageCache {
+  _HeldMessageCache(this.conversation, this.page);
+
+  final ConversationSummarySchema? conversation;
+  final MessagePageSchema? page;
+  final conversationWrite = Completer<void>();
+  final messagesWrite = Completer<void>();
+
+  @override
+  Future<ConversationSummarySchema?> readConversation(
+    String account,
+    String id,
+  ) => Future.value(conversation);
+
+  @override
+  Future<MessagePageSchema?> readMessages(
+    String account,
+    String id,
+    int pageNumber,
+  ) => Future.value(page);
+
+  @override
+  Future<void> writeConversation(
+    String account,
+    ConversationSummarySchema value,
+  ) => conversationWrite.future;
+
+  @override
+  Future<void> writeMessages(
+    String account,
+    String id,
+    int pageNumber,
+    MessagePageSchema value,
+  ) => messagesWrite.future;
 }
 
 class _FakeMessagesRepository implements MessagesRepository {
@@ -255,6 +299,16 @@ class _FakeMessagesRepository implements MessagesRepository {
   }
 }
 
+final class _TestMessageConversation extends MessageConversation {
+  _TestMessageConversation(this.conversation);
+
+  final ConversationSummarySchema conversation;
+
+  @override
+  Future<ConversationSummarySchema> build(String conversationId) async =>
+      conversation;
+}
+
 final class _NoopMessageSync extends MessageSync {
   @override
   void build() {}
@@ -302,7 +356,374 @@ final class _SignedInAuthController extends AuthController {
   Future<void> logout() async {}
 }
 
+Future<ProviderContainer> _pumpThreadWithPeer(
+  WidgetTester tester, {
+  required String? peerSlug,
+  required List<dynamic> profileOverrides,
+}) async {
+  final repository = _FakeMessagesRepository();
+  final conversation = repository
+      ._inboxItem('conversation', 'Keeper')
+      .copyWith(
+        peer: repository
+            ._inboxItem('conversation', 'Keeper')
+            .peer
+            .copyWith(slug: () => peerSlug),
+      );
+  final container = ProviderContainer(
+    overrides: [
+      authControllerProvider.overrideWith(_SignedInAuthController.new),
+      messageSyncProvider.overrideWith(_NoopMessageSync.new),
+      messagesRepositoryProvider.overrideWithValue(repository),
+      messageCacheProvider.overrideWithValue(_FakeMessageCache()),
+      messageConversationProvider(
+        'conversation',
+      ).overrideWith(() => _TestMessageConversation(conversation)),
+      ...profileOverrides,
+    ],
+  );
+  addTearDown(container.dispose);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: ThreadScreen(conversationId: 'conversation'),
+      ),
+    ),
+  );
+  await tester.pump();
+  return container;
+}
+
 void main() {
+  testWidgets('thread avatar opens the keeper profile sheet', (tester) async {
+    var keeperLoads = 0;
+    final profile = KeeperProfileSchema(
+      user: PublicUserSchema(
+        slug: const Omittable('keeper'),
+        dateCreated: DateTime(2024),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+      ),
+      circleCount: 0,
+      monthJoined: '2024-01',
+      bio: const Omittable(''),
+    );
+    await _pumpThreadWithPeer(
+      tester,
+      peerSlug: 'keeper',
+      profileOverrides: [
+        keeperProfileProvider('keeper').overrideWith((ref) async {
+          keeperLoads++;
+          return profile;
+        }),
+      ],
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    check(keeperLoads).equals(1);
+    check(find.byType(KeeperProfileSheet).evaluate().isNotEmpty).isTrue();
+  });
+
+  for (final error in [
+    const ApiError<dynamic, dynamic>(statusCode: 404),
+    AppDataException('Not found', code: 'HTTP_ERROR_404'),
+    AppNetworkException('Not found', code: 'HTTP_ERROR_404'),
+  ]) {
+    testWidgets('thread avatar opens staff participant for $error', (
+      tester,
+    ) async {
+      final profile = PublicUserSchema(
+        name: const Omittable('Staff participant'),
+        isStaff: true,
+        dateCreated: DateTime(2024),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+      );
+      await _pumpThreadWithPeer(
+        tester,
+        peerSlug: 'participant',
+        profileOverrides: [
+          keeperProfileProvider('participant').overrideWith((ref) async {
+            throw error;
+          }),
+          userProfileProvider(
+            'participant',
+          ).overrideWith((ref) async => profile),
+        ],
+      );
+
+      await tester.tap(find.bySemanticsLabel('View Keeper profile'));
+      await tester.pumpAndSettle();
+
+      check(find.text('Staff participant').evaluate().isNotEmpty).isTrue();
+      check(find.text('Sessions joined').evaluate().isNotEmpty).isTrue();
+      check(find.text('Could not load profile.').evaluate().isEmpty).isTrue();
+    });
+  }
+
+  testWidgets('profile lookup does not navigate after conversation changes', (
+    tester,
+  ) async {
+    final pending = Completer<KeeperProfileSchema>();
+    final profile = KeeperProfileSchema(
+      user: PublicUserSchema(
+        slug: const Omittable('keeper'),
+        dateCreated: DateTime(2024),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+      ),
+      circleCount: 0,
+      monthJoined: '2024-01',
+      bio: const Omittable(''),
+    );
+    final container = await _pumpThreadWithPeer(
+      tester,
+      peerSlug: 'keeper',
+      profileOverrides: [
+        keeperProfileProvider('keeper').overrideWith((ref) => pending.future),
+      ],
+    );
+
+    await tester.tap(find.bySemanticsLabel('View Keeper profile'));
+    await tester.pump();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: ThreadScreen(conversationId: 'another-conversation'),
+        ),
+      ),
+    );
+    pending.complete(profile);
+    await tester.pumpAndSettle();
+
+    check(find.byType(KeeperProfileSheet).evaluate().isEmpty).isTrue();
+  });
+
+  testWidgets('profile lookup does not navigate when its route is covered', (
+    tester,
+  ) async {
+    final pending = Completer<KeeperProfileSchema>();
+    final profile = KeeperProfileSchema(
+      user: PublicUserSchema(
+        slug: const Omittable('keeper'),
+        dateCreated: DateTime(2024),
+        profileAvatarType: ProfileAvatarTypeEnum.td,
+      ),
+      circleCount: 0,
+      monthJoined: '2024-01',
+      bio: const Omittable(''),
+    );
+    await _pumpThreadWithPeer(
+      tester,
+      peerSlug: 'keeper',
+      profileOverrides: [
+        keeperProfileProvider('keeper').overrideWith((ref) => pending.future),
+      ],
+    );
+
+    await tester.tap(find.bySemanticsLabel('View Keeper profile'));
+    await tester.pump();
+    final navigator = Navigator.of(tester.element(find.byType(ThreadScreen)));
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(builder: (_) => const Text('Covered route')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    pending.complete(profile);
+    await tester.pumpAndSettle();
+
+    check(find.text('Covered route').evaluate().isNotEmpty).isTrue();
+    check(find.byType(KeeperProfileSheet).evaluate().isEmpty).isTrue();
+  });
+
+  testWidgets('thread avatar shows retry feedback for non-404 errors', (
+    tester,
+  ) async {
+    await _pumpThreadWithPeer(
+      tester,
+      peerSlug: 'keeper',
+      profileOverrides: [
+        keeperProfileProvider('keeper').overrideWith((ref) async {
+          throw StateError('profile unavailable');
+        }),
+      ],
+    );
+
+    await tester.tap(find.bySemanticsLabel('View Keeper profile'));
+    await tester.pump();
+
+    check(find.text('Could not load profile.').evaluate().isNotEmpty).isTrue();
+    check(find.text('Retry').evaluate().isNotEmpty).isTrue();
+  });
+
+  testWidgets('thread avatar is disabled when the peer has no slug', (
+    tester,
+  ) async {
+    await _pumpThreadWithPeer(
+      tester,
+      peerSlug: null,
+      profileOverrides: const [],
+    );
+
+    check(
+      find.bySemanticsLabel('View Keeper profile').evaluate().isEmpty,
+    ).isTrue();
+  });
+  testWidgets(
+    'cached thread messages show while the conversation request is pending',
+    (tester) async {
+      final repository = _FakeMessagesRepository();
+      final pendingConversation = Completer<ConversationSummarySchema>();
+      repository.pendingConversation = pendingConversation;
+      final cache = _HeldMessageCache(
+        repository._inboxItem('conversation', 'Keeper'),
+        MessagePageSchema(
+          count: 1,
+          items: [repository.message('Cached message')],
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+          messageSyncProvider.overrideWith(_NoopMessageSync.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(container.dispose);
+      addTearDown(() async {
+        pendingConversation.complete(
+          repository._inboxItem('conversation', 'Keeper'),
+        );
+        cache.conversationWrite.complete();
+        cache.messagesWrite.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: ThreadScreen(conversationId: 'conversation'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      check(find.text('Cached message').evaluate().isNotEmpty).isTrue();
+      check(find.byType(CircularProgressIndicator).evaluate().isEmpty).isTrue();
+    },
+  );
+
+  testWidgets('thread can navigate back while its server summary is pending', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    final pendingConversation = Completer<ConversationSummarySchema>();
+    repository.pendingConversation = pendingConversation;
+    final cache = _HeldMessageCache(
+      null,
+      MessagePageSchema(
+        count: 1,
+        items: [repository.message('Cached message')],
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_SignedInAuthController.new),
+        messageSyncProvider.overrideWith(_NoopMessageSync.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('Home')),
+        GoRoute(
+          path: '/thread',
+          builder: (_, _) => const ThreadScreen(
+            conversationId: 'conversation',
+            sessionSlug: 'session',
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(router.dispose);
+    addTearDown(() async {
+      pendingConversation.complete(
+        repository._inboxItem('conversation', 'Keeper'),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    unawaited(router.push('/thread'));
+    await tester.pump();
+    await tester.pump();
+
+    check(find.text('Cached message').evaluate().isNotEmpty).isTrue();
+    check(find.text('⋮').evaluate().isNotEmpty).isTrue();
+    await tester.tap(find.byType(TotemIcon).first);
+    await tester.pump();
+
+    check(find.text('Home').evaluate().isNotEmpty).isTrue();
+    check(pendingConversation.isCompleted).isFalse();
+  });
+
+  test(
+    'thread provider resolves server messages while cache writes are pending',
+    () async {
+      final repository = _FakeMessagesRepository()
+        ..messagePageItems = [
+          MessageSchema(
+            id: 'server-message',
+            conversationId: 'conversation',
+            senderId: 'keeper',
+            text: 'Server message',
+            sentAt: DateTime(2024),
+            clientMessageId: 'server-message',
+          ),
+        ];
+      final cache = _HeldMessageCache(
+        repository._inboxItem('conversation', 'Keeper'),
+        null,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final messages = await container.read(
+        threadProvider('conversation').future,
+      );
+
+      check(messages.single.text).equals('Server message');
+      check(cache.conversationWrite.isCompleted).isFalse();
+      check(cache.messagesWrite.isCompleted).isFalse();
+      cache.conversationWrite.complete();
+      cache.messagesWrite.complete();
+    },
+  );
+
   test(
     'thread provider prepends a sent message and preserves loaded history',
     () async {

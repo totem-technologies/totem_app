@@ -26,8 +26,10 @@ class MessageCache {
 
   static const int _maxPayloadBytes = 1024 * 1024;
   static const int _maxEntries = 100;
+  static const int _maxCachedAccounts = 8;
   final SecureStorage _storage;
   final Map<String, Future<void>> _operations = {};
+  final Map<String, Map<String, dynamic>> _snapshots = {};
   final Map<String, int> _clearRequests = {};
 
   Future<ConversationPageSchema?> readInbox(String account) =>
@@ -64,10 +66,12 @@ class MessageCache {
   Future<void> clearAccount(String account) {
     if (!enabled) return Future<void>.value();
     _clearRequests.update(account, (count) => count + 1, ifAbsent: () => 1);
+    _snapshots.remove(account);
     return _enqueue(account, () async {
       try {
         await _storage.delete(key: _key(account));
       } finally {
+        _snapshots.remove(account);
         final remaining = _clearRequests[account]! - 1;
         if (remaining == 0) {
           _clearRequests.remove(account);
@@ -86,17 +90,18 @@ class MessageCache {
     String scope,
     T Function(Map<String, dynamic>) decode,
   ) {
-    if (!enabled) return Future<T?>.value();
+    if (!enabled || (_clearRequests[account] ?? 0) > 0) {
+      return Future<T?>.value();
+    }
+    final snapshot = _takeSnapshot(account);
+    if (snapshot != null) {
+      return Future<T?>.value(_decode(snapshot, scope, decode));
+    }
     return _enqueue(account, () async {
+      if ((_clearRequests[account] ?? 0) > 0) return null;
       try {
-        final raw = await _storage.read(key: _key(account));
-        if (raw == null || utf8.encode(raw).length > _maxPayloadBytes) {
-          return null;
-        }
-        final entries = jsonDecode(raw) as Map<String, dynamic>;
-        final value = entries[scope];
-        if (value is! Map<String, dynamic>) return null;
-        return decode(value);
+        final entries = await _load(account);
+        return _decode(entries, scope, decode);
       } catch (_) {
         return null;
       }
@@ -112,10 +117,7 @@ class MessageCache {
     await _enqueue(account, () async {
       if ((_clearRequests[account] ?? 0) > 0) return;
       try {
-        final raw = await _storage.read(key: _key(account));
-        final storedEntries = raw == null
-            ? <String, dynamic>{}
-            : jsonDecode(raw) as Map<String, dynamic>;
+        final storedEntries = await _load(account);
         final entries = Map<String, dynamic>.from(storedEntries)
           ..remove(scope)
           ..[scope] = data;
@@ -128,10 +130,57 @@ class MessageCache {
         } else {
           await _storage.write(key: _key(account), value: jsonEncode(entries));
         }
+        _remember(account, entries);
       } catch (_) {
         // Cache writes are best-effort; they must not break message operations.
       }
     });
+  }
+
+  Future<Map<String, dynamic>> _load(String account) async {
+    final cached = _takeSnapshot(account);
+    if (cached != null) return cached;
+
+    try {
+      final raw = await _storage.read(key: _key(account));
+      if (raw == null || utf8.encode(raw).length > _maxPayloadBytes) {
+        return {};
+      }
+      final entries = jsonDecode(raw) as Map<String, dynamic>;
+      _remember(account, entries);
+      return entries;
+    } catch (_) {
+      // Corrupt or unavailable cache data is treated as an empty cache.
+      return {};
+    }
+  }
+
+  Map<String, dynamic>? _takeSnapshot(String account) {
+    final snapshot = _snapshots.remove(account);
+    if (snapshot != null) _remember(account, snapshot);
+    return snapshot;
+  }
+
+  T? _decode<T>(
+    Map<String, dynamic> entries,
+    String scope,
+    T Function(Map<String, dynamic>) decode,
+  ) {
+    try {
+      final value = entries[scope];
+      if (value is! Map<String, dynamic>) return null;
+      return decode(value);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _remember(String account, Map<String, dynamic> entries) {
+    _snapshots.remove(account);
+    _snapshots[account] = entries;
+    if (_snapshots.length > _maxCachedAccounts) {
+      _snapshots.remove(_snapshots.keys.first);
+    }
   }
 
   Future<T> _enqueue<T>(String account, Future<T> Function() operation) {

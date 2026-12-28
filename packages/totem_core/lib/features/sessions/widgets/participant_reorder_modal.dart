@@ -1,6 +1,6 @@
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
@@ -10,14 +10,14 @@ import 'package:totem_core/features/sessions/admission/keeper_admission_roster.d
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/participant_info.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
+import 'package:totem_core/features/sessions/widgets/participant_info_modal.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/features/sessions/widgets/session_panel_scaffold.dart';
 import 'package:totem_core/features/sessions/widgets/session_side_panel.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/loading_indicator.dart';
-import 'package:totem_core/shared/widgets/responsive_modal.dart';
+
 import 'package:totem_core/shared/widgets/session_button_style.dart';
-import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 const sessionReorderParticipantsRouteName = 'session-reorder-participants';
 
@@ -65,17 +65,8 @@ class _ParticipantReorderWidgetState
 
   void _close() => closeSessionPanel(context, ref, SessionPanel.reorder);
 
-  void _showParticipantInfo(String identity) {
-    showResponsiveModal<void>(
-      context: sessionNavigatorContext(context),
-      useRootNavigator: false,
-      showDragHandle: true,
-      bottomSheetBuilder: (context) => Row(
-        children: [Expanded(child: _ParticipantInfo(participant: identity))],
-      ),
-      largeScreenBuilder: (context) => _ParticipantInfo(participant: identity),
-    );
-  }
+  void _showParticipantInfo(String identity) =>
+      showParticipantInfoModal(context, identity);
 
   Future<void> _save() async {
     // Kept alive by the room, so it can be cleared after this panel unmounts.
@@ -321,79 +312,6 @@ class _ParticipantReorderWidgetState
       }
       return false;
     }
-  }
-}
-
-class _ParticipantInfo extends ConsumerWidget {
-  const _ParticipantInfo({required this.participant});
-
-  final String participant;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final participant = ref.watch(userProfileProvider(this.participant));
-    return DefaultTextStyle.merge(
-      style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.slate),
-      child: IntrinsicWidth(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsetsDirectional.all(16.0),
-            child: participant.when(
-              data: (user) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: UserAvatar.fromUserSchema(
-                      user,
-                      radius: 42,
-                      borderWidth: 0,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    user.name.value ?? user.slug.value ?? 'Participant',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.slate,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    '${user.circleCount.value ?? 0}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.slate,
-                    ),
-                  ),
-                  const Text(
-                    'Sessions joined',
-                    style: TextStyle(color: AppTheme.slate),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    DateFormat('MMM, yyyy').format(user.dateCreated),
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.slate,
-                    ),
-                  ),
-                  const Text(
-                    'Member Since',
-                    style: TextStyle(color: AppTheme.slate),
-                  ),
-                ],
-              ),
-              error: (error, stackTrace) =>
-                  const Text('Error loading user info'),
-              loading: () => const LoadingIndicator(),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
 

@@ -72,7 +72,9 @@ class _MessageBubbleState extends State<MessageBubble> {
   @override
   void didUpdateWidget(covariant MessageBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.text == widget.text) return;
+    if (oldWidget.text == widget.text && oldWidget.deleted == widget.deleted) {
+      return;
+    }
     _hasTextSelection = false;
     _disposeRecognizers();
     _createRecognizers();
@@ -85,7 +87,7 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 
   void _createRecognizers() {
-    _actions = _actionsFor(widget.text);
+    _actions = widget.deleted ? [] : _actionsFor(widget.text);
     _recognizers = [
       for (final action in _actions)
         TapGestureRecognizer()..onTap = () => unawaited(launchUrl(action.uri)),
@@ -195,17 +197,35 @@ class _MessageBubbleState extends State<MessageBubble> {
         TextSpan(text: widget.text.substring(cursor), style: messageStyle),
       );
     }
-    if (widget.edited && !widget.deleted) {
+    if (widget.deleted) {
+      return [
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: SelectionContainer.disabled(
+            child: Text(widget.text, style: messageStyle),
+          ),
+        ),
+      ];
+    }
+    if (spans.isEmpty) {
+      spans.add(TextSpan(text: widget.text, style: messageStyle));
+    }
+    if (widget.edited) {
       spans.add(
-        TextSpan(
-          text: ' (edited)',
-          style: messageStyle.copyWith(fontStyle: FontStyle.italic),
+        WidgetSpan(
+          alignment: PlaceholderAlignment.baseline,
+          baseline: TextBaseline.alphabetic,
+          child: SelectionContainer.disabled(
+            child: Text(
+              ' (edited)',
+              style: messageStyle.copyWith(fontStyle: FontStyle.italic),
+            ),
+          ),
         ),
       );
     }
-    return spans.isEmpty
-        ? [TextSpan(text: widget.text, style: messageStyle)]
-        : spans;
+    return spans;
   }
 
   Widget _footer() {
@@ -270,12 +290,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                     children: [
                       // Keep selection scoped to one bubble. A chat-wide
                       // SelectionArea recomposites Safari HTML video views.
-                      SelectableText.rich(
-                        TextSpan(children: _messageSpans()),
-                        textWidthBasis: TextWidthBasis.longestLine,
-                        onSelectionChanged: (selection, _) {
-                          _hasTextSelection = !selection.isCollapsed;
+                      SelectionArea(
+                        onSelectionChanged: (selection) {
+                          _hasTextSelection =
+                              selection?.plainText.isNotEmpty ?? false;
                         },
+                        child: Text.rich(
+                          TextSpan(children: _messageSpans()),
+                          textWidthBasis: TextWidthBasis.longestLine,
+                        ),
                       ),
                       SizedBox(height: widget.isOwn ? 11 : 5),
                       _footer(),

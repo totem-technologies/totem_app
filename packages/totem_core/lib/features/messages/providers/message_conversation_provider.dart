@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
@@ -45,7 +47,13 @@ class MessageConversation extends _$MessageConversation {
         inboxItem ?? await cache.readConversation(account, conversationId);
     if (cached != null && _isCurrentAccount(account)) {
       state = AsyncData(_withoutSendPermission(cached));
-      if (inboxItem != null) await cache.writeConversation(account, inboxItem);
+      if (inboxItem != null) {
+        unawaited(
+          cache
+              .writeConversation(account, inboxItem)
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
+      }
     }
     if (!_isCurrentAccount(account)) {
       throw StateError(
@@ -62,7 +70,11 @@ class MessageConversation extends _$MessageConversation {
           'Authentication changed while loading the conversation.',
         );
       }
-      await cache.writeConversation(account, conversation);
+      unawaited(
+        cache
+            .writeConversation(account, conversation)
+            .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      );
       return conversation;
     } catch (error) {
       if (_isConversationRevocation(error)) {

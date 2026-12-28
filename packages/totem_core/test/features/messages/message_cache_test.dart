@@ -9,11 +9,19 @@ import 'package:totem_core/features/messages/message_cache.dart';
 
 class _MemorySecureStorage extends SecureStorage {
   final values = <String, String>{};
+  Completer<void>? readGate;
+  Completer<void>? readStarted;
   Completer<void>? writeGate;
   Completer<void>? writeStarted;
+  int readCount = 0;
 
   @override
-  Future<String?> read({required String key}) async => values[key];
+  Future<String?> read({required String key}) async {
+    readCount++;
+    readStarted?.complete();
+    await readGate?.future;
+    return values[key];
+  }
 
   @override
   Future<void> write({required String key, required String value}) async {
@@ -51,6 +59,107 @@ void main() {
       check(await cache.readInbox('account-a')).equals(page);
       check(await cache.readInbox('account-b')).isNull();
       check(storage.values.keys.single).contains('message-cache:v1:');
+    },
+  );
+
+  test('reuses a loaded account snapshot across cache scopes', () async {
+    storage
+      ..readGate = Completer<void>()
+      ..readStarted = Completer<void>();
+    const page = ConversationPageSchema(
+      count: 0,
+      items: [],
+      totalUnreadCount: 0,
+    );
+    const messages = MessagePageSchema(count: 0, items: []);
+    storage.values['message-cache:v1:${base64Url.encode(utf8.encode('account'))}'] =
+        jsonEncode({
+          'inbox': page.toJson(),
+          'messages:conversation:1': messages.toJson(),
+        });
+
+    final inbox = cache.readInbox('account');
+    await storage.readStarted!.future;
+    final history = cache.readMessages('account', 'conversation', 1);
+    storage.readGate!.complete();
+    check(await inbox).equals(page);
+    check(await history).equals(messages);
+
+    check(await cache.readInbox('account')).equals(page);
+    check(
+      await cache.readMessages('account', 'conversation', 1),
+    ).equals(messages);
+    check(storage.readCount).equals(1);
+  });
+
+  test('snapshot reads are not held behind an in-flight write', () async {
+    const initial = ConversationPageSchema(
+      count: 0,
+      items: [],
+      totalUnreadCount: 0,
+    );
+    const updated = ConversationPageSchema(
+      count: 1,
+      items: [],
+      totalUnreadCount: 1,
+    );
+    await cache.writeInbox('account', initial);
+    storage
+      ..writeGate = Completer<void>()
+      ..writeStarted = Completer<void>();
+
+    final write = cache.writeInbox('account', updated);
+    await storage.writeStarted!.future;
+    check(await cache.readInbox('account')).equals(initial);
+    storage.writeGate!.complete();
+    await write;
+    check(await cache.readInbox('account')).equals(updated);
+  });
+
+  test(
+    'clear immediately blocks snapshot reads during an in-flight write',
+    () async {
+      const initial = ConversationPageSchema(
+        count: 0,
+        items: [],
+        totalUnreadCount: 0,
+      );
+      const updated = ConversationPageSchema(
+        count: 1,
+        items: [],
+        totalUnreadCount: 1,
+      );
+      await cache.writeInbox('account', initial);
+      storage
+        ..writeGate = Completer<void>()
+        ..writeStarted = Completer<void>();
+
+      final write = cache.writeInbox('account', updated);
+      await storage.writeStarted!.future;
+      final clear = cache.clearAccount('account');
+      check(await cache.readInbox('account')).isNull();
+      storage.writeGate!.complete();
+      await Future.wait([write, clear]);
+      check(storage.values).isEmpty();
+    },
+  );
+
+  test(
+    'missing storage reads are retried instead of cached as empty',
+    () async {
+      check(await cache.readInbox('account')).isNull();
+      const page = ConversationPageSchema(
+        count: 0,
+        items: [],
+        totalUnreadCount: 0,
+      );
+      await storage.write(
+        key: 'message-cache:v1:${base64Url.encode(utf8.encode('account'))}',
+        value: jsonEncode({'inbox': page.toJson()}),
+      );
+
+      check(await cache.readInbox('account')).equals(page);
+      check(storage.readCount).equals(2);
     },
   );
 
