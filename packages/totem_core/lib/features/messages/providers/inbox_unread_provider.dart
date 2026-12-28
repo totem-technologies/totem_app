@@ -17,6 +17,7 @@ class InboxState {
     this.page = 0,
     this.loading = false,
     this.loadingMore = false,
+    this.paginationError = false,
     this.error,
   });
 
@@ -26,6 +27,7 @@ class InboxState {
   final int page;
   final bool loading;
   final bool loadingMore;
+  final bool paginationError;
   final Object? error;
   bool get hasMore => page * 50 < count;
 
@@ -36,6 +38,7 @@ class InboxState {
     int? page,
     bool? loading,
     bool? loadingMore,
+    bool? paginationError,
     Object? error,
     bool clearError = false,
   }) => InboxState(
@@ -45,6 +48,7 @@ class InboxState {
     page: page ?? this.page,
     loading: loading ?? this.loading,
     loadingMore: loadingMore ?? this.loadingMore,
+    paginationError: !clearError && (paginationError ?? this.paginationError),
     error: clearError ? null : error ?? this.error,
   );
 }
@@ -188,7 +192,7 @@ class InboxUnread extends _$InboxUnread {
     }
   }
 
-  Future<void> loadMore() async {
+  Future<void> loadMore({bool retry = false}) async {
     final isBuildActive = _isBuildActive;
     if (isBuildActive == null || !isBuildActive() || !_isCurrentAccount) {
       return;
@@ -204,7 +208,9 @@ class InboxUnread extends _$InboxUnread {
       await pagination;
       return;
     }
-    if (state.loading || !state.hasMore) return;
+    if (state.loading || !state.hasMore || (state.error != null && !retry)) {
+      return;
+    }
     final completion = Completer<void>();
     _loadingMore = completion.future;
     final nextPage = state.page + 1;
@@ -227,7 +233,11 @@ class InboxUnread extends _$InboxUnread {
       );
     } catch (error) {
       if (isBuildActive() && ref.mounted && _isCurrentAccount) {
-        state = state.copyWith(loadingMore: false, error: error);
+        state = state.copyWith(
+          loadingMore: false,
+          paginationError: true,
+          error: error,
+        );
       }
     } finally {
       if (identical(_loadingMore, completion.future)) _loadingMore = null;

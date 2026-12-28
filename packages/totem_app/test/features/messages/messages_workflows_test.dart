@@ -21,9 +21,12 @@ class _FakeMessagesRepository implements MessagesRepository {
   _FakeMessagesRepository({this.failReads = false});
 
   bool failReads;
+  int? failInboxPage;
   bool failNextSend = false;
   int? failNextSendStatus;
   final sent = <String>[];
+  final edited = <String>[];
+  final deleted = <String>[];
   final inboxPages = <int>[];
   Completer<ConversationPageSchema>? pendingInboxPage;
   int? pendingInboxPageNumber;
@@ -48,12 +51,13 @@ class _FakeMessagesRepository implements MessagesRepository {
     String text, {
     bool isOwn = false,
     String? clientMessageId,
+    DateTime? sentAt,
   }) => MessageSchema(
     id: text,
     conversationId: 'conversation',
     senderId: isOwn ? 'inbox-user' : 'keeper',
     text: text,
-    sentAt: DateTime(2024),
+    sentAt: sentAt ?? DateTime(2024),
     clientMessageId: clientMessageId ?? text,
   );
 
@@ -101,8 +105,10 @@ class _FakeMessagesRepository implements MessagesRepository {
 
   @override
   Future<ConversationPageSchema> getInbox({int page = 1, int perPage = 50}) {
-    if (failReads) throw StateError('inbox unavailable');
     inboxPages.add(page);
+    if (failReads || page == failInboxPage) {
+      throw StateError('inbox unavailable');
+    }
     final pending = pendingInboxPage;
     if (pending != null && page == pendingInboxPageNumber) {
       pendingInboxPage = null;
@@ -166,13 +172,28 @@ class _FakeMessagesRepository implements MessagesRepository {
     String conversationId,
     String messageId,
     String text,
-  ) => throw UnimplementedError();
+  ) async {
+    edited.add('$messageId:$text');
+    return message(
+      text,
+      isOwn: true,
+      clientMessageId: messageId,
+    ).copyWith(id: messageId, sentAt: DateTime.now());
+  }
 
   @override
   Future<MessageSchema> deleteMessage(
     String conversationId,
     String messageId,
-  ) => throw UnimplementedError();
+  ) async {
+    deleted.add(messageId);
+    return message('', isOwn: true, clientMessageId: messageId).copyWith(
+      id: messageId,
+      text: null,
+      deletedAt: Omittable(DateTime.now()),
+      sentAt: DateTime.now(),
+    );
+  }
 
   @override
   Future<void> markAsRead(String conversationId) async {}
@@ -328,6 +349,135 @@ void main() {
       check(
         notifier.pendingMessages.single.clientMessageId,
       ).equals(permanentId);
+    },
+  );
+
+  testWidgets('initial inbox failure can be retried from the screen', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository(failReads: true);
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_SignedInAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MessagesScreen()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    check(find.text('Could not load messages.').evaluate().isNotEmpty).isTrue();
+
+    repository.failReads = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
+  testWidgets('pagination failure keeps loaded messages and can be retried', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository()
+      ..inboxCount = 50
+      ..inboxServerCount = 100
+      ..failInboxPage = 2;
+    repository.inboxPageResults = {
+      1: List.generate(
+        50,
+        (index) => repository._inboxItem('loaded-$index', 'Loaded keeper'),
+      ),
+      2: [repository._inboxItem('next-page', 'Next keeper')],
+    };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_SignedInAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: MessagesScreen()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -5000));
+    await tester.pump();
+    await tester.pump();
+    check(repository.inboxPages).deepEquals([1, 2]);
+    check(find.text('Loaded keeper').evaluate().isNotEmpty).isTrue();
+    check(
+      find.text('Could not load more. Retry').evaluate().isNotEmpty,
+    ).isTrue();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -100));
+    await tester.pump();
+    check(repository.inboxPages).deepEquals([1, 2]);
+
+    repository.failInboxPage = null;
+    await tester.tap(find.text('Could not load more. Retry'));
+    await tester.pump();
+    await tester.pump();
+    check(repository.inboxPages).deepEquals([1, 2, 2]);
+    check(find.text('Next keeper').evaluate().isNotEmpty).isTrue();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    });
+  });
+
+  testWidgets(
+    'refresh failure retries refresh without dropping loaded messages',
+    (tester) async {
+      final repository = _FakeMessagesRepository();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: MessagesScreen()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+
+      repository.failReads = true;
+      await tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh();
+      await tester.pump();
+      check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+      check(
+        find.text('Could not refresh messages. Retry').evaluate().isNotEmpty,
+      ).isTrue();
+
+      repository.failReads = false;
+      await tester.tap(find.text('Could not refresh messages. Retry'));
+      await tester.pump();
+      await tester.pump();
+      check(repository.inboxPages).deepEquals([1, 1, 1]);
+      check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
     },
   );
 
@@ -540,8 +690,9 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
-          home: ThreadScreen(conversationId: 'conversation'),
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
+          home: const ThreadScreen(conversationId: 'conversation'),
         ),
       ),
     );
@@ -566,11 +717,53 @@ void main() {
     await tester.pump();
     check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
     pendingSend.complete(
-      repository.message('Send through the UI', isOwn: true),
+      repository.message(
+        'Send through the UI',
+        isOwn: true,
+        sentAt: DateTime.now(),
+      ),
     );
     await tester.pump();
     await tester.pump();
     check(tester.widgetList(find.text('Send through the UI'))).isNotEmpty();
+
+    final sentBubble = find.text('Send through the UI').first;
+    await tester.ensureVisible(sentBubble);
+    await tester.longPress(sentBubble);
+    await tester.pump();
+    check(find.text('Edit message').evaluate().isNotEmpty).isTrue();
+    check(find.text('Delete message').evaluate().isNotEmpty).isTrue();
+    await tester.tap(find.text('Edit message'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog).last,
+        matching: find.byType(TextFormField),
+      ),
+      'Edited through UI',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.pump();
+    check(
+      repository.edited,
+    ).deepEquals(['Send through the UI:Edited through UI']);
+    check(find.text('Edited through UI').evaluate().isNotEmpty).isTrue();
+
+    await tester.longPress(find.text('Edited through UI').first);
+    await tester.pump();
+    await tester.tap(find.text('Delete message'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog).last,
+        matching: find.text('Delete'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    check(repository.deleted).deepEquals(['Send through the UI']);
+    check(find.text('Edited through UI').evaluate().isEmpty).isTrue();
 
     repository
       ..historyUpdatedAt = DateTime(2025)
@@ -601,6 +794,16 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+
+    final failedSameAccountRefresh = Completer<ConversationSummarySchema>();
+    repository.pendingConversation = failedSameAccountRefresh;
+    container.invalidate(conversationProvider);
+    await tester.pump();
+    failedSameAccountRefresh.completeError(AppNetworkException.timeout());
+    await tester.pump();
+    await tester.pump();
+    check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+    check(tester.widgetList(find.text('Earlier message'))).isNotEmpty();
 
     final pendingConversation = Completer<ConversationSummarySchema>();
     repository.pendingConversation = pendingConversation;

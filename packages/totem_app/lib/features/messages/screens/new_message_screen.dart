@@ -124,8 +124,19 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
           Expanded(
             child: recipients.isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : recipients.error != null
-                ? const Center(child: Text('Could not load recipients.'))
+                : recipients.error != null && recipients.items.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Could not load recipients.'),
+                        TextButton(
+                          onPressed: _loadMore,
+                          child: const Text('Retry'),
+                        ),
+                      ],
+                    ),
+                  )
                 : recipients.items.isEmpty
                 ? const Center(child: Text('No recipients found.'))
                 : ListView.builder(
@@ -152,7 +163,11 @@ class _NewMessageScreenState extends ConsumerState<NewMessageScreen> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Text('Load more'),
+                                : Text(
+                                    recipients.error == null
+                                        ? 'Load more'
+                                        : 'Retry',
+                                  ),
                           ),
                         );
                       }

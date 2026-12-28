@@ -18,6 +18,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 
@@ -35,16 +36,55 @@ class _FakeMessagesRepository implements MessagesRepository {
   _FakeMessagesRepository({this.totalUnreadCount = 0});
 
   final int totalUnreadCount;
+  int inboxRequests = 0;
+  int conversationRequests = 0;
+  int readAcknowledgements = 0;
 
   @override
   Future<ConversationPageSchema> getInbox({
     int page = 1,
     int perPage = 50,
-  }) async => ConversationPageSchema(
-    count: 0,
-    items: const [],
-    totalUnreadCount: totalUnreadCount,
-  );
+  }) async {
+    inboxRequests++;
+    return ConversationPageSchema(
+      count: 0,
+      items: const [],
+      totalUnreadCount: totalUnreadCount,
+    );
+  }
+
+  @override
+  Future<ConversationSummarySchema> getConversation(
+    String conversationId,
+  ) async {
+    conversationRequests++;
+    return ConversationSummarySchema(
+      id: conversationId,
+      peer: const PeerSchema(
+        name: 'Peer',
+        slug: 'peer',
+        profileAvatarSeed: null,
+        profileImage: null,
+      ),
+      lastMessage: null,
+      latestActivityAt: DateTime(2024),
+      historyUpdatedAt: DateTime(2024),
+      isUnread: true,
+      canSend: true,
+    );
+  }
+
+  @override
+  Future<MessagePageSchema> getMessagePage(
+    String conversationId, {
+    int page = 1,
+    int perPage = 50,
+  }) async => const MessagePageSchema(count: 0, items: []);
+
+  @override
+  Future<void> markAsRead(String conversationId) async {
+    readAcknowledgements++;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -199,6 +239,8 @@ Future<GoRouter> _pumpRouter(
   Future<SessionDetailSchema>? sessionData,
   SessionController? currentSession,
   int totalUnreadCount = 0,
+  MessagesRepository? messagesRepository,
+  void Function(WidgetRef ref)? onWidgetRef,
 }) async {
   final authController = _FakeMobileAuthController(authState);
   onAuthController?.call(authController);
@@ -217,7 +259,8 @@ Future<GoRouter> _pumpRouter(
           (ref) async => throw StateError('not part of this routing test'),
         ),
         messagesRepositoryProvider.overrideWithValue(
-          _FakeMessagesRepository(totalUnreadCount: totalUnreadCount),
+          messagesRepository ??
+              _FakeMessagesRepository(totalUnreadCount: totalUnreadCount),
         ),
         ...extraOverrides,
         if (sessionData != null)
@@ -227,6 +270,7 @@ Future<GoRouter> _pumpRouter(
       ],
       child: Consumer(
         builder: (context, ref, child) {
+          onWidgetRef?.call(ref);
           if (router == null) {
             router = routerOwner.createRouter(ref);
             afterRouterCreation?.call(routerOwner);
@@ -930,6 +974,107 @@ void main() {
       owner.clearActiveSessionChatHandlerForSession('active', openChat);
       owner.clearActiveSessionNotificationHandlerForSession('active', handler);
     });
+  });
+
+  testWidgets(
+    'thread sync follows the actual router across coverage, navigation, account, and lifecycle changes',
+    (tester) async {
+      final repository = _FakeMessagesRepository();
+      _FakeMobileAuthController? auth;
+      WidgetRef? appRef;
+      final router = await _pumpRouter(
+        tester,
+        authState: AuthState.authenticated(
+          user: _testUser(slug: 'user', name: 'Alex'),
+        ),
+        hasSeenWelcome: true,
+        messagesRepository: repository,
+        onAuthController: (controller) => auth = controller,
+        onWidgetRef: (ref) => appRef = ref,
+      );
+      final thread = RouteNames.messageThread('conversation');
+
+      router.push(thread);
+      await tester.pumpAndSettle();
+      await appRef!
+          .read(messageSyncProvider.notifier)
+          .refreshFromNotification();
+      await tester.pump();
+      check(repository.readAcknowledgements).isGreaterThan(0);
+
+      final requestsWhileOpen = repository.conversationRequests;
+      router.push(RouteNames.profileDetail);
+      await tester.pumpAndSettle();
+      await appRef!
+          .read(messageSyncProvider.notifier)
+          .refreshFromNotification();
+      await tester.pump();
+      check(repository.conversationRequests).equals(requestsWhileOpen);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      await appRef!
+          .read(messageSyncProvider.notifier)
+          .refreshFromNotification();
+      await tester.pump();
+      check(repository.conversationRequests).isGreaterThan(requestsWhileOpen);
+
+      router.go(RouteNames.messages);
+      await tester.pumpAndSettle();
+      final requestsAfterLeaving = repository.conversationRequests;
+      await appRef!
+          .read(messageSyncProvider.notifier)
+          .refreshFromNotification();
+      await tester.pump();
+      check(repository.conversationRequests).equals(requestsAfterLeaving);
+
+      router.push(thread);
+      await tester.pumpAndSettle();
+      final acknowledgementsBeforeSwitch = repository.readAcknowledgements;
+      auth!.emit(
+        AuthState.authenticated(
+          user: _testUser(slug: 'another-user', name: 'Alex'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await appRef!
+          .read(messageSyncProvider.notifier)
+          .refreshFromNotification();
+      await tester.pump();
+      check(
+        repository.readAcknowledgements,
+      ).equals(acknowledgementsBeforeSwitch);
+    },
+  );
+
+  testWidgets('thread sync resumes after backgrounding on the actual router', (
+    tester,
+  ) async {
+    final repository = _FakeMessagesRepository();
+    WidgetRef? appRef;
+    final router = await _pumpRouter(
+      tester,
+      authState: AuthState.authenticated(
+        user: _testUser(slug: 'user', name: 'Alex'),
+      ),
+      hasSeenWelcome: true,
+      messagesRepository: repository,
+      onWidgetRef: (ref) => appRef = ref,
+    );
+    router.push(RouteNames.messageThread('conversation'));
+    await tester.pumpAndSettle();
+    final requestsBeforePause = repository.conversationRequests;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await appRef!.read(messageSyncProvider.notifier).refresh();
+    await tester.pump();
+    check(repository.conversationRequests).equals(requestsBeforePause);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    check(repository.conversationRequests).isGreaterThan(requestsBeforePause);
   });
 
   testWidgets('production message tap outside a session opens the inbox', (

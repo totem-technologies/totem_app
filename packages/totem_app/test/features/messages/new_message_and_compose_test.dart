@@ -570,6 +570,100 @@ void main() {
     ).length.equals(1);
   });
 
+  testWidgets(
+    'new message retries an initial recipient failure with search retained',
+    (tester) async {
+      final repository = _PagedMessagesRepository()..failingOffset = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(_TestAuthController.new),
+            messagesRepositoryProvider.overrideWithValue(repository),
+          ],
+          child: const MaterialApp(home: NewMessageScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '  Sam  ');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widgetList(find.text('Could not load recipients.')),
+      ).length.equals(1);
+      check(tester.widgetList(find.text('Retry'))).length.equals(1);
+      check(repository.searches).deepEquals([null, 'Sam']);
+
+      repository.failingOffset = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widgetList(find.text('First page recipient')),
+      ).length.equals(1);
+      check(repository.searches).deepEquals([null, 'Sam', 'Sam']);
+    },
+  );
+
+  testWidgets('new message keeps recipients visible after a page failure', (
+    tester,
+  ) async {
+    final repository = _PagedMessagesRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authControllerProvider.overrideWith(_TestAuthController.new),
+          messagesRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: const MaterialApp(home: NewMessageScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    repository.failingOffset = 1;
+    await tester.tap(find.text('Load more'));
+    await tester.pumpAndSettle();
+    check(
+      tester.widgetList(find.text('First page recipient')),
+    ).length.equals(1);
+    check(tester.widgetList(find.text('Retry'))).length.equals(1);
+
+    repository.failingOffset = null;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    check(
+      tester.widgetList(find.text('Second page recipient')),
+    ).length.equals(1);
+  });
+
+  test('recipient paging coalesces concurrent requests', () async {
+    final pending = Completer<PagedRecipientSchema>();
+    final repository = _PagedMessagesRepository()..pendingPage = pending;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(_TestAuthController.new),
+        messagesRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+    final provider = recipientsProvider(null);
+    final subscription = container.listen(provider, (_, _) {});
+    addTearDown(subscription.close);
+
+    final requests = [
+      container.read(provider.notifier).loadNextPage(),
+      container.read(provider.notifier).loadNextPage(),
+    ];
+    pending.complete(
+      PagedRecipientSchema(
+        items: [_recipient('Recipient', 'recipient')],
+        count: 1,
+      ),
+    );
+    await Future.wait(requests);
+    check(repository.offsets).deepEquals([0]);
+  });
+
   test(
     'recipient discovery uses the account-wide recipient endpoint',
     () async {
@@ -900,6 +994,7 @@ class _SessionParticipantsRepository implements MessagesRepository {
 
 class _PagedMessagesRepository implements MessagesRepository {
   final offsets = <int>[];
+  final searches = <String?>[];
   Completer<PagedRecipientSchema>? pendingPage;
   String firstPageName = 'First page recipient';
   String? firstPageRecentSessionSlug;
@@ -912,6 +1007,7 @@ class _PagedMessagesRepository implements MessagesRepository {
     int offset = 0,
   }) async {
     offsets.add(offset);
+    searches.add(search);
     if (failingOffset == offset) throw StateError('Page failed');
     final pending = pendingPage;
     if (pending != null) return pending.future;

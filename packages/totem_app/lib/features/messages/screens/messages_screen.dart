@@ -9,7 +9,6 @@ import 'package:totem_core/features/messages/providers/inbox_unread_provider.dar
 import 'package:totem_core/shared/router.dart';
 
 import '../widgets/chat_card.dart';
-import '../widgets/message_search_field.dart';
 
 class MessagesScreen extends ConsumerStatefulWidget {
   const MessagesScreen({super.key});
@@ -159,16 +158,7 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
               ),
             ),
           ),
-          const SizedBox(
-            height: 80,
-            child: Padding(
-              padding: EdgeInsetsDirectional.symmetric(
-                horizontal: 20,
-                vertical: 18,
-              ),
-              child: MessageSearchField(),
-            ),
-          ),
+
           Expanded(
             child: inbox.loading && conversations.isEmpty
                 ? const Center(child: CircularProgressIndicator())
@@ -177,9 +167,17 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
                     child: inbox.error != null && conversations.isEmpty
                         ? ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
-                            children: const [
-                              SizedBox(height: 100),
-                              Center(child: Text('Could not load messages.')),
+                            children: [
+                              const SizedBox(height: 100),
+                              const Center(
+                                child: Text('Could not load messages.'),
+                              ),
+                              Center(
+                                child: TextButton(
+                                  onPressed: _refreshInbox,
+                                  child: const Text('Retry'),
+                                ),
+                              ),
                             ],
                           )
                         : conversations.isEmpty
@@ -201,15 +199,39 @@ class _MessagesScreenState extends ConsumerState<MessagesScreen> {
                             ),
                             itemCount:
                                 conversations.length +
-                                (inbox.loadingMore ? 1 : 0),
+                                (inbox.loadingMore || inbox.error != null
+                                    ? 1
+                                    : 0),
                             separatorBuilder: (_, _) =>
                                 const SizedBox(height: 12),
                             itemBuilder: (context, index) {
                               if (index == conversations.length) {
-                                return const Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.all(12),
-                                    child: CircularProgressIndicator(),
+                                if (inbox.loadingMore) {
+                                  return const Center(
+                                    child: Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  );
+                                }
+                                return Center(
+                                  child: TextButton(
+                                    onPressed: inbox.paginationError
+                                        ? () => account == null
+                                              ? null
+                                              : ref
+                                                    .read(
+                                                      inboxUnreadProvider(
+                                                        account,
+                                                      ).notifier,
+                                                    )
+                                                    .loadMore(retry: true)
+                                        : _refreshInbox,
+                                    child: Text(
+                                      inbox.paginationError
+                                          ? 'Could not load more. Retry'
+                                          : 'Could not refresh messages. Retry',
+                                    ),
                                   ),
                                 );
                               }

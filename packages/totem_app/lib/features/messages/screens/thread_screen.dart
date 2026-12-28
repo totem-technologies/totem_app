@@ -7,6 +7,7 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/api/api_client/models/conversation_summary_schema.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 
 import 'package:totem_core/shared/totem_icons.dart';
 
@@ -99,23 +100,32 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
           body: Center(child: CircularProgressIndicator()),
         );
       },
-      error: (error, stackTrace) => Scaffold(
-        backgroundColor: AppTheme.cream,
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Could not load conversation.'),
-              TextButton(
-                onPressed: () => ref.invalidate(
-                  messageConversationProvider(widget.conversationId),
+      error: (error, stackTrace) {
+        final previous = conversation.value;
+        if (error is AppNetworkException &&
+            previous != null &&
+            _loadedAccount == account &&
+            account != null) {
+          return _conversationScreen(previous);
+        }
+        return Scaffold(
+          backgroundColor: AppTheme.cream,
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Could not load conversation.'),
+                TextButton(
+                  onPressed: () => ref.invalidate(
+                    messageConversationProvider(widget.conversationId),
+                  ),
+                  child: const Text('Retry'),
                 ),
-                child: const Text('Retry'),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
       data: (conversation) {
         _loadedAccount = account;
         return _conversationScreen(conversation);
@@ -128,7 +138,10 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
         backgroundColor: AppTheme.cream,
         body: Column(
           children: [
-            _ThreadHeader(conversation: conversation),
+            _ThreadHeader(
+              conversation: conversation,
+              showOverflow: widget.sessionSlug != null,
+            ),
             Expanded(
               child: PrivateThreadContent(
                 conversationId: widget.conversationId,
@@ -145,9 +158,10 @@ class _ThreadScreenState extends ConsumerState<ThreadScreen> {
 }
 
 class _ThreadHeader extends StatelessWidget {
-  const _ThreadHeader({required this.conversation});
+  const _ThreadHeader({required this.conversation, required this.showOverflow});
 
   final ConversationSummarySchema conversation;
+  final bool showOverflow;
 
   @override
   Widget build(BuildContext context) {
@@ -188,14 +202,15 @@ class _ThreadHeader extends StatelessWidget {
                   ),
                 ),
               ),
-              const Text(
-                '⋮',
-                style: TextStyle(
-                  color: AppTheme.textMuted,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w500,
+              if (showOverflow)
+                const Text(
+                  '⋮',
+                  style: TextStyle(
+                    color: AppTheme.textMuted,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
-              ),
             ],
           ),
         ),
