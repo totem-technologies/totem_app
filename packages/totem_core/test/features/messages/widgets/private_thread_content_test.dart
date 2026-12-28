@@ -10,6 +10,8 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/messages/widgets/message_action_menu.dart';
@@ -172,6 +174,9 @@ void main() {
           overrides: [
             authControllerProvider.overrideWith(_AuthController.new),
             messagesRepositoryProvider.overrideWithValue(repository),
+            messageCacheProvider.overrideWithValue(
+              MessageCache(SecureStorage(), enabled: false),
+            ),
           ],
           child: const MaterialApp(
             home: Scaffold(
@@ -246,6 +251,9 @@ void main() {
           overrides: [
             authControllerProvider.overrideWith(_AuthController.new),
             messagesRepositoryProvider.overrideWithValue(repository),
+            messageCacheProvider.overrideWithValue(
+              MessageCache(SecureStorage(), enabled: false),
+            ),
           ],
           child: const MaterialApp(
             home: Scaffold(
@@ -284,6 +292,9 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_AuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(
+            MessageCache(SecureStorage(), enabled: false),
+          ),
         ],
         child: const MaterialApp(
           home: Scaffold(
@@ -356,6 +367,9 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_AuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(
+          MessageCache(SecureStorage(), enabled: false),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -430,6 +444,9 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_AuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(
+          MessageCache(SecureStorage(), enabled: false),
+        ),
       ],
     );
     addTearDown(container.dispose);
@@ -528,6 +545,9 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_AuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(
+            MessageCache(SecureStorage(), enabled: false),
+          ),
         ],
         child: const MaterialApp(
           home: Scaffold(

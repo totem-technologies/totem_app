@@ -9,6 +9,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/core/errors/app_exceptions.dart';
 
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:uuid/uuid.dart';
@@ -56,6 +57,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   final Map<String, Future<void>> _messageSends = {};
   final Map<String, PendingMessage> _pendingMessages = {};
   bool _revoked = false;
+  bool _serverVerified = false;
   Future<void>? _loadMoreFuture;
   Future<ConversationSummarySchema?>? _refreshFuture;
   late Future<(MessagePageSchema, ConversationSummarySchema)> _buildFuture;
@@ -85,10 +87,62 @@ class ThreadNotifier extends _$ThreadNotifier {
       return Future.syncValue(const []);
     }
     final repository = ref.watch(messagesRepositoryProvider);
-    final initialLoad = Future.sync(() async {
+    final cache = ref.watch(messageCacheProvider);
+    final serverLoad = Future.sync(() async {
       final conversation = await repository.getConversation(conversationId);
       final page = await repository.getMessagePage(conversationId);
       return (page, conversation);
+    });
+    unawaited(
+      serverLoad.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    );
+    late final Future<(MessagePageSchema, ConversationSummarySchema)>
+    initialLoad;
+    initialLoad = Future.sync(() async {
+      final cachedConversation = accountSlug == null
+          ? null
+          : await cache.readConversation(accountSlug, conversationId);
+      final cachedPage = accountSlug == null
+          ? null
+          : await cache.readMessages(accountSlug, conversationId, 1);
+
+      if (_isCurrent(initialLoad) &&
+          cachedConversation != null &&
+          cachedPage != null) {
+        _loadedAccountSlug = accountSlug;
+        _historyUpdatedAt = null;
+        _canSend = false;
+        _loadedCount = cachedPage.items.length;
+        _hasMore = cachedPage.items.length < cachedPage.count;
+        state = AsyncData(_orderMessages(cachedPage.items));
+      }
+      try {
+        final (page, conversation) = await serverLoad;
+        if (_isCurrent(initialLoad)) _serverVerified = true;
+        if (_isCurrent(initialLoad) && accountSlug != null) {
+          await cache.writeConversation(accountSlug, conversation);
+          await cache.writeMessages(accountSlug, conversationId, 1, page);
+        }
+        return (page, conversation);
+      } catch (error) {
+        if (cachedConversation != null &&
+            cachedPage != null &&
+            _isNetworkFailure(error)) {
+          return (
+            cachedPage,
+            ConversationSummarySchema(
+              id: cachedConversation.id,
+              peer: cachedConversation.peer,
+              lastMessage: cachedConversation.lastMessage,
+              latestActivityAt: cachedConversation.latestActivityAt,
+              historyUpdatedAt: cachedConversation.historyUpdatedAt,
+              isUnread: cachedConversation.isUnread,
+              canSend: false,
+            ),
+          );
+        }
+        rethrow;
+      }
     });
     _buildFuture = initialLoad;
     _historyUpdatedAt = null;
@@ -99,6 +153,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     _hasMore = true;
     _changedDuringRefresh.clear();
     _revoked = false;
+    _serverVerified = false;
     _pendingMessages.clear();
     return _loadInitial(initialLoad, accountSlug);
   }
@@ -118,8 +173,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       return _orderMessages(page.items);
     } catch (error) {
       if (_isCurrent(initialLoad) && _isRevocation(error)) {
-        _revoked = true;
-        _pendingMessages.clear();
+        _revoke(account: accountSlug);
       }
       rethrow;
     }
@@ -143,6 +197,7 @@ class ThreadNotifier extends _$ThreadNotifier {
 
   Future<ConversationSummarySchema?> _refresh() async {
     final build = _buildFuture;
+    _serverVerified = false;
     _changedDuringRefresh.clear();
     try {
       final loadMore = _loadMoreFuture;
@@ -188,6 +243,7 @@ class ThreadNotifier extends _$ThreadNotifier {
       _updateCanSend(conversation.canSend);
       final historyChanged = _historyUpdatedAt != conversation.historyUpdatedAt;
       if (!historyChanged) {
+        _serverVerified = true;
         return (retry: false, summary: conversation);
       }
       final previous = state.value ?? const <MessageSchema>[];
@@ -254,12 +310,26 @@ class ThreadNotifier extends _$ThreadNotifier {
         preferCurrentKeys: _changedDuringRefresh,
       );
       _historyUpdatedAt = conversation.historyUpdatedAt;
+      final account = _loadedAccountSlug;
+      if (account != null && _isCurrent(build)) {
+        final cache = ref.read(messageCacheProvider);
+        await cache.writeConversation(account, latestConversation);
+        for (var index = 0; index < pages.length; index++) {
+          await cache.writeMessages(
+            account,
+            conversationId,
+            index + 1,
+            pages[index],
+          );
+        }
+      }
       for (final message in refreshed) {
         if (_isOwn(message)) _pendingMessages.remove(message.clientMessageId);
       }
       _loadedCount = merged.length;
       _hasMore = _loadedCount < result.count && refreshed.isNotEmpty;
       state = AsyncData(merged);
+      _serverVerified = true;
       return (retry: false, summary: latestConversation);
     } catch (error) {
       if (_isCurrent(build) && _isRevocation(error)) _revoke();
@@ -268,7 +338,7 @@ class ThreadNotifier extends _$ThreadNotifier {
   }
 
   Future<bool> acknowledgeRead() async {
-    if (_revoked || !ref.mounted) return false;
+    if (_revoked || !_serverVerified || !ref.mounted) return false;
     final build = _buildFuture;
     try {
       await ref.read(messagesRepositoryProvider).markAsRead(conversationId);
@@ -366,8 +436,9 @@ class ThreadNotifier extends _$ThreadNotifier {
           );
       if (!_isCurrent(build) || _revoked) return;
       _pendingMessages.remove(clientMessageId);
-      _upsertMessage(message);
+      final added = _upsertMessage(message);
       _preserveLocalMessage(message);
+      await _cacheConfirmedSend(message, build, added: added);
     } catch (error) {
       await _handleMutationError(error, build);
       if (!_isCurrent(build) || _revoked) rethrow;
@@ -414,7 +485,7 @@ class ThreadNotifier extends _$ThreadNotifier {
     state = AsyncData([...?state.value]);
   }
 
-  void _upsertMessage(MessageSchema message) {
+  bool _upsertMessage(MessageSchema message) {
     final messages = state.value ?? const <MessageSchema>[];
     final index = messages.indexWhere(
       (item) =>
@@ -423,8 +494,9 @@ class ThreadNotifier extends _$ThreadNotifier {
               _isOwn(message) &&
               item.clientMessageId == message.clientMessageId),
     );
-    if (index != -1) return;
+    if (index != -1) return false;
     state = AsyncData(_orderMessages([message, ...messages]));
+    return true;
   }
 
   List<MessageSchema> _orderMessages(Iterable<MessageSchema> messages) {
@@ -540,6 +612,7 @@ class ThreadNotifier extends _$ThreadNotifier {
               if (item.id == message.id) message else item,
           ]),
         );
+        await _cacheMessage(message, build);
       } catch (error) {
         await _handleMutationError(error, build);
         rethrow;
@@ -632,6 +705,96 @@ class ThreadNotifier extends _$ThreadNotifier {
     });
   }
 
+  Future<void> _cacheConfirmedSend(
+    MessageSchema message,
+    Future<(MessagePageSchema, ConversationSummarySchema)> build, {
+    required bool added,
+  }) async {
+    final account = _loadedAccountSlug;
+    if (account == null || !_isCurrent(build)) return;
+    final cache = ref.read(messageCacheProvider);
+    final cachedPage = await cache.readMessages(account, conversationId, 1);
+    if (!_isCurrent(build) ||
+        _revoked ||
+        ref.read(authControllerProvider).user?.slug.value != account) {
+      return;
+    }
+
+    final confirmed =
+        state.value
+            ?.where(
+              (item) =>
+                  item.id == message.id ||
+                  (_isOwn(message) &&
+                      item.clientMessageId == message.clientMessageId),
+            )
+            .firstOrNull ??
+        message;
+    final previous =
+        cachedPage?.items ?? state.value ?? const <MessageSchema>[];
+    final alreadyCached = previous.any(
+      (item) =>
+          item.id == confirmed.id ||
+          (_isOwn(confirmed) &&
+              item.clientMessageId == confirmed.clientMessageId),
+    );
+    final items = _orderMessages([
+      confirmed,
+      for (final item in previous)
+        if (item.id != confirmed.id &&
+            (!_isOwn(confirmed) ||
+                item.clientMessageId != confirmed.clientMessageId))
+          item,
+    ]).take(_perPage).toList();
+    final count =
+        (cachedPage?.count ?? _loadedCount) + (added && !alreadyCached ? 1 : 0);
+    await cache.writeMessages(
+      account,
+      conversationId,
+      1,
+      MessagePageSchema(
+        count: count < items.length ? items.length : count,
+        items: items,
+      ),
+    );
+  }
+
+  Future<void> _cacheMessage(
+    MessageSchema message,
+    Future<(MessagePageSchema, ConversationSummarySchema)> build,
+  ) async {
+    final account = _loadedAccountSlug;
+    if (account == null || !_isCurrent(build)) return;
+    final cache = ref.read(messageCacheProvider);
+    for (var page = 1; page <= _page; page++) {
+      final current = await cache.readMessages(account, conversationId, page);
+      if (current == null || !_isCurrent(build)) continue;
+      final items = [
+        for (final item in current.items)
+          if (item.id == message.id) message else item,
+      ];
+      await cache.writeMessages(
+        account,
+        conversationId,
+        page,
+        MessagePageSchema(count: current.count, items: items),
+      );
+      if (!_isCurrent(build) ||
+          ref.read(authControllerProvider).user?.slug.value != account) {
+        return;
+      }
+    }
+  }
+
+  bool _isNetworkFailure(Object error) => switch (error) {
+    AppNetworkException(code: null) => true,
+    AppNetworkException(
+      code: 'NO_CONNECTION' || 'TIMEOUT' || 'NETWORK_ERROR',
+    ) =>
+      true,
+    _ => false,
+  };
+
   bool _isRevocation(Object error) =>
       error is AppAuthException ||
       switch (_httpStatusCode(error)) {
@@ -639,10 +802,14 @@ class ThreadNotifier extends _$ThreadNotifier {
         _ => false,
       };
 
-  void _revoke() {
+  void _revoke({String? account}) {
     _revoked = true;
     _pendingMessages.clear();
     state = const AsyncData([]);
+    final accountToClear = account ?? _loadedAccountSlug;
+    if (accountToClear != null) {
+      unawaited(ref.read(messageCacheProvider).clearAccount(accountToClear));
+    }
   }
 
   Future<void> loadMore() {
@@ -686,28 +853,67 @@ class ThreadNotifier extends _$ThreadNotifier {
     Future<(MessagePageSchema, ConversationSummarySchema)> build,
     List<MessageSchema> current,
   ) async {
+    final nextPage = _page + 1;
+    final account = _loadedAccountSlug;
+    final cache = ref.read(messageCacheProvider);
+    MessagePageSchema? cachedPage;
+    var cachedOnlyIds = <String>{};
     try {
-      final nextPage = _page + 1;
+      cachedPage = account == null
+          ? null
+          : await cache.readMessages(account, conversationId, nextPage);
+      if (!ref.mounted || !_isCurrent(build) || _revoked) return;
+      if (cachedPage != null) {
+        final latest = state.value ?? current;
+        final existingIds = latest.map((message) => message.id).toSet();
+        cachedOnlyIds = {
+          for (final message in cachedPage.items)
+            if (!existingIds.contains(message.id)) message.id,
+        };
+        state = AsyncData(
+          _mergeMessages([...latest, ...cachedPage.items], const []),
+        );
+        _page = nextPage;
+        _loadedCount = (state.value ?? latest).length;
+        _hasMore = _loadedCount < cachedPage.count;
+      }
       final result = await ref
           .read(messagesRepositoryProvider)
           .getMessagePage(conversationId, page: nextPage, perPage: _perPage);
       final older = result.items;
-      if (!ref.mounted || _revoked || !_isCurrent(build) || older.isEmpty) {
-        if (_isCurrent(build) && older.isEmpty) {
-          _page = nextPage;
-          _hasMore = false;
+      if (!ref.mounted || _revoked || !_isCurrent(build)) return;
+      if (older.isEmpty) {
+        _page = nextPage;
+        _hasMore = false;
+        if (cachedOnlyIds.isNotEmpty) {
+          final latest = state.value ?? current;
+          state = AsyncData([
+            for (final message in latest)
+              if (!cachedOnlyIds.contains(message.id)) message,
+          ]);
+        }
+        if (account != null) {
+          await cache.writeMessages(account, conversationId, nextPage, result);
         }
         return;
       }
       _page = nextPage;
       final latest = state.value ?? current;
-      state = AsyncData(_mergeMessages([...latest, ...older], const []));
+      final reconciled = [
+        for (final message in latest)
+          if (!cachedOnlyIds.contains(message.id)) message,
+      ];
+      state = AsyncData(_mergeMessages([...reconciled, ...older], const []));
       _loadedCount = (state.value ?? latest).length;
       _hasMore = _loadedCount < result.count;
+      if (account != null && _isCurrent(build)) {
+        await cache.writeMessages(account, conversationId, nextPage, result);
+      }
     } catch (error) {
       if (ref.mounted && _isCurrent(build) && _isRevocation(error)) {
-        _revoke();
+        _revoke(account: account);
       }
+      if (_isNetworkFailure(error) && cachedPage != null) return;
       rethrow;
     }
   }

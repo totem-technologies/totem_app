@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 
@@ -202,12 +204,16 @@ MessageSchema _message(String conversationId) => MessageSchema(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final messageCacheOverride = messageCacheProvider.overrideWithValue(
+    MessageCache(SecureStorage(), enabled: false),
+  );
 
   test('starts foreground sync without periodic refreshes', () {
     fakeAsync((async) {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -244,6 +250,7 @@ void main() {
       final repository = _MessagesRepository();
       final root = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -296,6 +303,7 @@ void main() {
     final repository = _MessagesRepository(holdFirst: true);
     final container = ProviderContainer(
       overrides: [
+        messageCacheOverride,
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
@@ -323,6 +331,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 100;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -372,6 +381,7 @@ void main() {
       final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -405,6 +415,7 @@ void main() {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -435,6 +446,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 100;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -463,6 +475,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 1;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -495,6 +508,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 1;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -527,6 +541,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 1;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -557,6 +572,7 @@ void main() {
       final repository = _MessagesRepository()..failInboxRequests = 1;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -593,6 +609,7 @@ void main() {
         final repository = _MessagesRepository();
         final container = ProviderContainer(
           overrides: [
+            messageCacheOverride,
             authControllerProvider.overrideWith(
               () => FakeAuthController(AuthState.authenticated(user: _user())),
             ),
@@ -626,6 +643,7 @@ void main() {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -658,6 +676,7 @@ void main() {
       final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -682,6 +701,7 @@ void main() {
       final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -711,6 +731,7 @@ void main() {
       final repository = _MessagesRepository()..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -735,6 +756,7 @@ void main() {
       final repository = _MessagesRepository(holdFirst: true);
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(_MutableAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
         ],
@@ -767,6 +789,7 @@ void main() {
     final repository = _MessagesRepository()..holdThreadRefresh = true;
     final container = ProviderContainer(
       overrides: [
+        messageCacheOverride,
         authControllerProvider.overrideWith(
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
@@ -798,6 +821,7 @@ void main() {
         ..conversationUnread = true;
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
@@ -831,6 +855,7 @@ void main() {
       final repository = _MessagesRepository(holdFirst: true);
       final container = ProviderContainer(
         overrides: [
+          messageCacheOverride,
           authControllerProvider.overrideWith(
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),

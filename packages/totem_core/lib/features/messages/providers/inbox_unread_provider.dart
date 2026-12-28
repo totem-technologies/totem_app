@@ -5,6 +5,8 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 part 'inbox_unread_provider.g.dart';
@@ -145,6 +147,22 @@ class InboxUnread extends _$InboxUnread {
       clearError: true,
     );
     try {
+      if (old.items.isEmpty) {
+        final cached = await ref
+            .read(messageCacheProvider)
+            .readInbox(accountSlug);
+        if (!isBuildActive() || !ref.mounted || !_isCurrentAccount) return;
+        if (cached != null) {
+          state = state.copyWith(
+            items: cached.items,
+            count: cached.count,
+            totalUnreadCount: cached.totalUnreadCount,
+            page: 1,
+            loading: false,
+            loadingMore: true,
+          );
+        }
+      }
       final loaded = <ConversationSummarySchema>[];
       final seen = <String>{};
       final previousTail = old.items.isEmpty ? null : old.items.last.id;
@@ -157,6 +175,10 @@ class InboxUnread extends _$InboxUnread {
             .read(messagesRepositoryProvider)
             .getInbox(page: ++page, perPage: pageSize);
         if (!isBuildActive() || !ref.mounted || !_isCurrentAccount) return;
+        if (page == 1) {
+          await ref.read(messageCacheProvider).writeInbox(accountSlug, result);
+          if (!isBuildActive() || !ref.mounted || !_isCurrentAccount) return;
+        }
         total = result.count;
         unread = result.totalUnreadCount;
         for (final item in result.items) {
@@ -181,11 +203,33 @@ class InboxUnread extends _$InboxUnread {
       );
     } catch (error) {
       if (isBuildActive() && ref.mounted && _isCurrentAccount) {
+        final statusCode = switch (error) {
+          ApiError<dynamic, dynamic>(:final statusCode) => statusCode,
+          AppException(code: final code?) when code.contains('FORBIDDEN') =>
+            403,
+          AppException(code: final code?)
+              when code.contains('UNAUTHENTICATED') =>
+            401,
+          AppException(code: final code?) => int.tryParse(code),
+          _ => null,
+        };
+        final securityError = statusCode == 401 || statusCode == 403;
         state = state.copyWith(
+          items: securityError ? const [] : null,
+          count: securityError ? 0 : null,
+          totalUnreadCount: securityError ? 0 : null,
+          page: securityError ? 0 : null,
           loading: false,
           loadingMore: false,
           error: error,
         );
+        if (securityError) {
+          try {
+            await ref.read(messageCacheProvider).clearAccount(accountSlug);
+          } catch (_) {
+            // Keep the inbox cleared even when secure storage cannot be updated.
+          }
+        }
       }
     } finally {
       keepAlive.close();

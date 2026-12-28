@@ -15,6 +15,8 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/core/services/connectivity_service.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
@@ -509,6 +511,9 @@ void main() {
           ),
           isOfflineProvider.overrideWith(
             (ref) => Stream.value(initiallyOffline),
+          ),
+          messageCacheProvider.overrideWithValue(
+            MessageCache(SecureStorage(), enabled: false),
           ),
           getRecommendedSessionsProvider(limit: 1).overrideWith((_) => []),
           if (messagesRepository != null)

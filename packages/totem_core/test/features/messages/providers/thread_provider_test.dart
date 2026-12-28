@@ -7,12 +7,70 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
+import 'package:totem_core/features/messages/providers/message_conversation_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
 import '../messages_repository_fake.dart';
+
+class _EmptySecureStorage extends SecureStorage {
+  @override
+  Future<String?> read({required String key}) async => null;
+
+  @override
+  Future<void> write({required String key, required String value}) async {}
+
+  @override
+  Future<void> delete({required String key}) async {}
+}
+
+class _MessageCache extends MessageCache {
+  _MessageCache() : super(SecureStorage(), enabled: false);
+
+  final conversations = <String, ConversationSummarySchema>{};
+  final pages = <String, MessagePageSchema>{};
+  final clearedAccounts = <String>[];
+
+  String _key(String account, String id) => '$account:$id';
+
+  @override
+  Future<ConversationSummarySchema?> readConversation(
+    String account,
+    String id,
+  ) => Future.syncValue(conversations[_key(account, id)]);
+
+  @override
+  Future<void> writeConversation(
+    String account,
+    ConversationSummarySchema conversation,
+  ) async => conversations[_key(account, conversation.id)] = conversation;
+
+  @override
+  Future<MessagePageSchema?> readMessages(
+    String account,
+    String id,
+    int page,
+  ) => Future.syncValue(pages['${_key(account, id)}:$page']);
+
+  @override
+  Future<void> writeMessages(
+    String account,
+    String id,
+    int page,
+    MessagePageSchema data,
+  ) async => pages['${_key(account, id)}:$page'] = data;
+
+  @override
+  Future<void> clearAccount(String account) async {
+    clearedAccounts.add(account);
+    conversations.removeWhere((key, _) => key.startsWith('$account:'));
+    pages.removeWhere((key, _) => key.startsWith('$account:'));
+  }
+}
 
 class _MessagesRepository implements MessagesRepository {
   List<MessageSchema> messages = [_message('original')];
@@ -33,7 +91,7 @@ class _MessagesRepository implements MessagesRepository {
   int totalCount = 1000;
   DateTime historyUpdatedAt = DateTime(2024);
   bool canSend = true;
-  Exception? conversationError;
+  Object? conversationError;
   final requestedPages = <int>[];
   Future<void> Function(int page, int read)? beforeRead;
   Future<MessagePageSchema> Function(int page, int read)? readPage;
@@ -60,7 +118,9 @@ class _MessagesRepository implements MessagesRepository {
     String conversationId,
   ) async {
     await beforeConversationRead?.call(++conversationReads);
-    if (conversationError case final error?) throw error;
+    final error = conversationError;
+    if (error is Exception) throw error;
+    if (error is Error) throw error;
     return ConversationSummarySchema(
       id: conversationId,
       peer: const PeerSchema(
@@ -195,6 +255,382 @@ MessageSchema _message(
 );
 
 void main() {
+  test('conversation summary emits cache before server verification', () async {
+    final cache = _MessageCache();
+    final cached = await _MessagesRepository().getConversation('conversation');
+    cache.conversations['me:conversation'] = cached;
+    final repository = _MessagesRepository();
+    final serverGate = Completer<void>();
+    final serverStarted = Completer<void>();
+    repository.beforeConversationRead = (_) async {
+      serverStarted.complete();
+      await serverGate.future;
+    };
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+    final cachedEmission = Completer<bool>();
+    final serverEmission = Completer<bool>();
+    final subscription = container.listen(
+      messageConversationProvider('conversation'),
+      (_, value) {
+        if (!value.hasValue) return;
+        final canSend = value.requireValue.canSend;
+        if (!cachedEmission.isCompleted) cachedEmission.complete(canSend);
+        if (canSend && !serverEmission.isCompleted) {
+          serverEmission.complete(canSend);
+        }
+      },
+      fireImmediately: true,
+    );
+    addTearDown(subscription.close);
+
+    await serverStarted.future;
+    check(await cachedEmission.future).equals(false);
+    serverGate.complete();
+    check(await serverEmission.future).equals(true);
+  });
+
+  test(
+    'offline conversation metadata falls back without send permission',
+    () async {
+      final cache = _MessageCache();
+      cache.conversations['me:conversation'] = await _MessagesRepository()
+          .getConversation('conversation');
+      final repository = _MessagesRepository()
+        ..conversationError = AppNetworkException.noConnection();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final summary = await container.read(
+        messageConversationProvider('conversation').future,
+      );
+
+      check(summary.canSend).equals(false);
+    },
+  );
+
+  test(
+    'conversation cache does not hide non-network server failures',
+    () async {
+      final cache = _MessageCache();
+      cache.conversations['me:conversation'] = await _MessagesRepository()
+          .getConversation('conversation');
+      final repository = _MessagesRepository()
+        ..conversationError = StateError('unexpected failure');
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(container.dispose);
+      final failed = Completer<void>();
+      final subscription = container.listen(
+        messageConversationProvider('conversation'),
+        (_, value) {
+          if (value.hasError && !failed.isCompleted) failed.complete();
+        },
+        fireImmediately: true,
+      );
+      addTearDown(subscription.close);
+
+      await failed.future;
+      check(cache.clearedAccounts).isEmpty();
+    },
+  );
+
+  test('conversation revocation clears cached account data', () async {
+    final cache = _MessageCache();
+    final cached = await _MessagesRepository().getConversation('conversation');
+    cache.conversations['me:conversation'] = cached;
+    final repository = _MessagesRepository()
+      ..conversationError = AppAuthException('Revoked', code: 'FORBIDDEN');
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+    final revoked = Completer<void>();
+    final subscription = container.listen(
+      messageConversationProvider('conversation'),
+      (_, value) {
+        if (value.hasError && !revoked.isCompleted) revoked.complete();
+      },
+      fireImmediately: true,
+    );
+    addTearDown(subscription.close);
+
+    await revoked.future;
+    check(cache.clearedAccounts).deepEquals(['me']);
+    check(cache.conversations).isEmpty();
+  });
+
+  test(
+    'offline history is shown and refreshed from the server on reconnect',
+    () async {
+      final cache = _MessageCache();
+      final cachedConversation = await _MessagesRepository().getConversation(
+        'conversation',
+      );
+      cache
+        ..pages['me:conversation:1'] = MessagePageSchema(
+          count: 1,
+          items: [_message('cached history')],
+        )
+        ..conversations['me:conversation'] = ConversationSummarySchema(
+          id: cachedConversation.id,
+          peer: cachedConversation.peer,
+          lastMessage: cachedConversation.lastMessage,
+          latestActivityAt: cachedConversation.latestActivityAt,
+          historyUpdatedAt: DateTime(2023),
+          isUnread: cachedConversation.isUnread,
+          canSend: cachedConversation.canSend,
+        );
+      final repository = _MessagesRepository()
+        ..conversationError = AppNetworkException.noConnection();
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      check(
+        (await container.read(
+          threadProvider('conversation').future,
+        )).single.text,
+      ).equals('cached history');
+      final thread = container.read(threadProvider('conversation').notifier);
+      check(thread.canSend).equals(false);
+      check(await thread.acknowledgeRead()).equals(false);
+
+      repository
+        ..conversationError = null
+        ..messages = [_message('server history')];
+      await container.read(threadProvider('conversation').notifier).refresh();
+      check(
+        container.read(threadProvider('conversation')).requireValue.single.text,
+      ).equals('server history');
+    },
+  );
+
+  test(
+    'confirmed send survives an offline thread restart in a bounded page',
+    () async {
+      final cache = _MessageCache();
+      final repository = _MessagesRepository()
+        ..messages = [
+          for (var index = 0; index < 50; index++)
+            _message('history $index', id: 'history-$index'),
+        ];
+      final firstContainer = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      final firstThread = threadProvider('conversation');
+      await firstContainer.read(firstThread.future);
+      repository.sendGate = Completer<void>();
+      final sending = firstContainer
+          .read(firstThread.notifier)
+          .send('confirmed reply');
+      check(
+        cache.pages['me:conversation:1']!.items.any(
+          (message) => message.text == 'confirmed reply',
+        ),
+      ).isFalse();
+      repository.sendGate!.complete();
+      check(await sending).isTrue();
+      check(
+        firstContainer.read(firstThread.notifier).pendingMessages,
+      ).isEmpty();
+      check(
+        firstContainer.read(firstThread.notifier).pendingMessages,
+      ).isEmpty();
+      firstContainer.dispose();
+
+      final offlineRepository = _MessagesRepository()
+        ..conversationError = AppNetworkException.noConnection();
+      final offlineContainer = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(AuthState.authenticated(user: _user())),
+          ),
+          messagesRepositoryProvider.overrideWithValue(offlineRepository),
+          messageCacheProvider.overrideWithValue(cache),
+        ],
+      );
+      addTearDown(offlineContainer.dispose);
+      final restartedThread = threadProvider('conversation');
+      final restarted = await offlineContainer.read(restartedThread.future);
+      final cachedPage = cache.pages['me:conversation:1']!;
+
+      check(restarted.first.text).equals('confirmed reply');
+      check(restarted.length).equals(50);
+      check(cachedPage.items.length).equals(50);
+      check(cachedPage.count).equals(1001);
+      check(cachedPage.items.first.text).equals('confirmed reply');
+    },
+  );
+
+  test('cached older page remains readable when offline', () async {
+    final cache = _MessageCache();
+    cache.pages['me:conversation:2'] = MessagePageSchema(
+      count: 2,
+      items: [_message('cached older', id: 'older', sentAt: DateTime(2023))],
+    );
+    final repository = _MessagesRepository()
+      ..totalCount = 2
+      ..messages = [_message('latest', id: 'latest')]
+      ..readPage = (page, _) => page == 2
+          ? Future.error(AppNetworkException.noConnection())
+          : Future.syncValue(
+              MessagePageSchema(
+                count: 2,
+                items: [_message('latest', id: 'latest')],
+              ),
+            );
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+    final thread = threadProvider('conversation');
+    await container.read(thread.future);
+
+    await container.read(thread.notifier).loadMore();
+
+    check(
+      container.read(thread).requireValue.map((message) => message.text),
+    ).deepEquals(['latest', 'cached older']);
+  });
+
+  test('server page replaces stale items from its cached page', () async {
+    final cache = _MessageCache();
+    cache.pages['me:conversation:2'] = MessagePageSchema(
+      count: 3,
+      items: [
+        _message('stale moved message', id: 'moved', sentAt: DateTime(2023)),
+        _message('cached edit', id: 'edited', sentAt: DateTime(2023)),
+      ],
+    );
+    final repository = _MessagesRepository()
+      ..totalCount = 3
+      ..messages = [_message('latest', id: 'latest')]
+      ..readPage = (page, _) => Future.syncValue(
+        MessagePageSchema(
+          count: 3,
+          items: page == 1
+              ? [_message('latest', id: 'latest')]
+              : [
+                  _message('server edit', id: 'edited', sentAt: DateTime(2023)),
+                  _message(
+                    'newer page message',
+                    id: 'newer',
+                    sentAt: DateTime(2023),
+                  ),
+                ],
+        ),
+      );
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+    final thread = threadProvider('conversation');
+    await container.read(thread.future);
+
+    await container.read(thread.notifier).loadMore();
+
+    final messages = container.read(thread).requireValue;
+    check(
+      messages.map((message) => message.id).toSet(),
+    ).deepEquals({'latest', 'edited', 'newer'});
+    check(
+      messages.singleWhere((message) => message.id == 'edited').text,
+    ).equals('server edit');
+  });
+
+  test('successful edits and deletes reconcile cached message pages', () async {
+    final cache = _MessageCache();
+    final ownMessage = _message(
+      'original',
+      id: 'own',
+      isOwn: true,
+      sentAt: DateTime.now(),
+    );
+    final deleted = ownMessage.copyWith(
+      deletedAt: Omittable(DateTime.now()),
+      text: () => null,
+    );
+    final repository = _MessagesRepository()
+      ..messages = [ownMessage]
+      ..editResult = ownMessage.copyWith(text: () => 'edited')
+      ..deleteResult = deleted;
+    final container = ProviderContainer(
+      overrides: [
+        authControllerProvider.overrideWith(
+          () => FakeAuthController(AuthState.authenticated(user: _user())),
+        ),
+        messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(cache),
+      ],
+    );
+    addTearDown(container.dispose);
+    final thread = threadProvider('conversation');
+    await container.read(thread.future);
+    final notifier = container.read(thread.notifier);
+
+    await notifier.edit('own', 'edited');
+    check(cache.pages['me:conversation:1']!.items.single.text).equals('edited');
+    await notifier.delete('own');
+    check(
+      cache.pages['me:conversation:1']!.items.single.deletedAt.value,
+    ).isNotNull();
+  });
+
   test(
     'initial history revision is read before the first message page',
     () async {
@@ -213,6 +649,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -248,6 +685,7 @@ void main() {
           () => _SwitchingAuthController(_user()),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -276,6 +714,7 @@ void main() {
           () => _SwitchingAuthController(_user()),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -312,6 +751,7 @@ void main() {
             () => _SwitchingAuthController(_user()),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -354,6 +794,7 @@ void main() {
           () => _SwitchingAuthController(_user()),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -389,6 +830,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -436,6 +878,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -469,6 +912,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -504,6 +948,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -543,6 +988,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -572,6 +1018,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -599,6 +1046,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -630,6 +1078,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -674,6 +1123,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -714,6 +1164,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -747,6 +1198,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -795,6 +1247,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -832,6 +1285,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -879,6 +1333,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -928,6 +1383,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       try {
@@ -1017,6 +1473,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1073,6 +1530,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1115,6 +1573,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1156,6 +1615,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1198,6 +1658,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1248,6 +1709,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1314,6 +1776,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1354,6 +1817,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1394,6 +1858,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1437,6 +1902,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1471,6 +1937,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1502,6 +1969,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1530,6 +1998,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1596,6 +2065,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1620,6 +2090,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1667,6 +2138,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1710,6 +2182,7 @@ void main() {
               () => FakeAuthController(AuthState.authenticated(user: _user())),
             ),
             messagesRepositoryProvider.overrideWithValue(repository),
+            secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
           ],
         );
         try {
@@ -1774,6 +2247,7 @@ void main() {
               () => FakeAuthController(AuthState.authenticated(user: _user())),
             ),
             messagesRepositoryProvider.overrideWithValue(repository),
+            secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
           ],
         );
         try {
@@ -1804,6 +2278,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1831,6 +2306,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1868,6 +2344,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1901,6 +2378,7 @@ void main() {
           () => FakeAuthController(AuthState.authenticated(user: _user())),
         ),
         messagesRepositoryProvider.overrideWithValue(repository),
+        secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
       ],
     );
     addTearDown(container.dispose);
@@ -1938,6 +2416,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -1973,6 +2452,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -2006,6 +2486,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);
@@ -2036,6 +2517,7 @@ void main() {
             () => FakeAuthController(AuthState.authenticated(user: _user())),
           ),
           messagesRepositoryProvider.overrideWithValue(repository),
+          secureStorageProvider.overrideWithValue(_EmptySecureStorage()),
         ],
       );
       addTearDown(container.dispose);

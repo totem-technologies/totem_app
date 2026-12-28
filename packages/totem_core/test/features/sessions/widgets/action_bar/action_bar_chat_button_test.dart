@@ -8,6 +8,8 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/user_repository.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -92,6 +94,9 @@ void main() {
       ProviderScope(
         overrides: [
           ...overrides.cast(),
+          messageCacheProvider.overrideWithValue(
+            MessageCache(SecureStorage(), enabled: false),
+          ),
           userProfileProvider.overrideWith(
             (ref, slug) => Future.syncValue(
               PublicUserSchema(

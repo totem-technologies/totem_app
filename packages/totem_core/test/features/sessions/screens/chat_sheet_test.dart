@@ -15,7 +15,9 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 
 import 'package:totem_core/core/repositories/user_repository.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
 
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
@@ -196,6 +198,9 @@ List<Object?> _sharedOverrides({
   void Function(_TestInboxNotifier)? onInboxNotifier,
 }) {
   return [
+    messageCacheProvider.overrideWithValue(
+      MessageCache(SecureStorage(), enabled: false),
+    ),
     authControllerProvider.overrideWith(
       () => authController ?? FakeAuthController(authState),
     ),
@@ -303,6 +308,7 @@ void main() {
             ),
         ],
         child: MaterialApp(
+          theme: ThemeData(splashFactory: NoSplash.splashFactory),
           home: SessionKeyboardShortcuts(
             child: useScaffold
                 ? const Scaffold(body: SessionChatPanel())
@@ -692,6 +698,7 @@ void main() {
             messagesRepositoryProvider.overrideWithValue(repository),
           ],
           child: MaterialApp(
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
             home: StatefulBuilder(
               builder: (context, setState) => Scaffold(
                 body: joined
@@ -971,8 +978,9 @@ void main() {
             ).cast(),
             messagesRepositoryProvider.overrideWithValue(repository),
           ],
-          child: const MaterialApp(
-            home: SessionKeyboardShortcuts(
+          child: MaterialApp(
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
+            home: const SessionKeyboardShortcuts(
               child: Scaffold(body: SessionChatPanel()),
             ),
           ),
@@ -1332,6 +1340,7 @@ void main() {
             authState: AuthState.unauthenticated(),
           ).cast(),
           child: MaterialApp(
+            theme: ThemeData(splashFactory: NoSplash.splashFactory),
             home: Builder(
               builder: (context) {
                 return Scaffold(

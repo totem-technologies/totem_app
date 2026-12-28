@@ -17,6 +17,8 @@ import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
@@ -261,6 +263,9 @@ Future<GoRouter> _pumpRouter(
         messagesRepositoryProvider.overrideWithValue(
           messagesRepository ??
               _FakeMessagesRepository(totalUnreadCount: totalUnreadCount),
+        ),
+        messageCacheProvider.overrideWithValue(
+          MessageCache(SecureStorage(), enabled: false),
         ),
         ...extraOverrides,
         if (sessionData != null)

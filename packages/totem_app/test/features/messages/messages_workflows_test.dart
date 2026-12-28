@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +18,47 @@ import 'package:totem_core/features/messages/providers/message_conversation_prov
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/providers/thread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+
+class _FakeMessageCache extends MessageCache {
+  _FakeMessageCache() : super(SecureStorage());
+
+  @override
+  Future<ConversationPageSchema?> readInbox(String account) =>
+      Future.syncValue(null);
+
+  @override
+  Future<void> writeInbox(String account, ConversationPageSchema page) async {}
+
+  @override
+  Future<ConversationSummarySchema?> readConversation(
+    String account,
+    String id,
+  ) => Future.syncValue(null);
+
+  @override
+  Future<void> writeConversation(
+    String account,
+    ConversationSummarySchema conversation,
+  ) async {}
+
+  @override
+  Future<MessagePageSchema?> readMessages(
+    String account,
+    String id,
+    int page,
+  ) => Future.syncValue(null);
+
+  @override
+  Future<void> writeMessages(
+    String account,
+    String id,
+    int page,
+    MessagePageSchema data,
+  ) async {}
+
+  @override
+  Future<void> clearAccount(String account) async {}
+}
 
 class _FakeMessagesRepository implements MessagesRepository {
   _FakeMessagesRepository({this.failReads = false});
@@ -268,6 +311,7 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_SignedInAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_FakeMessageCache()),
         ],
       );
       addTearDown(container.dispose);
@@ -294,6 +338,7 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_SignedInAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_FakeMessageCache()),
         ],
       );
       addTearDown(container.dispose);
@@ -360,6 +405,7 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_SignedInAuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -402,6 +448,7 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_SignedInAuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -445,6 +492,7 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_SignedInAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_FakeMessageCache()),
         ],
       );
       addTearDown(container.dispose);
@@ -490,6 +538,7 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_SignedInAuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -545,6 +594,7 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(_SignedInAuthController.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -587,6 +637,7 @@ void main() {
       overrides: [
         authControllerProvider.overrideWith(() => auth),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -674,6 +725,7 @@ void main() {
         authControllerProvider.overrideWith(() => auth),
         messageSyncProvider.overrideWith(_NoopMessageSync.new),
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_FakeMessageCache()),
       ],
     );
     addTearDown(container.dispose);
@@ -877,6 +929,7 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_SignedInAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_FakeMessageCache()),
         ],
         child: const MaterialApp(home: MessagesScreen()),
       ),

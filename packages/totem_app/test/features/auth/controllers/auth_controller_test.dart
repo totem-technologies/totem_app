@@ -18,6 +18,8 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/consts.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/core/services/analytics_service.dart';
 import 'package:totem_core/core/services/local_storage_service.dart';
 
@@ -75,6 +77,8 @@ class MockFirebaseMessaging extends Mock implements FirebaseMessaging {}
 
 class MockCacheService extends Mock implements CacheService {}
 
+class MockMessageCache extends Mock implements MessageCache {}
+
 void main() {
   late MockAuthRepository mockAuthRepository;
   late MockUserRepository mockUserRepository;
@@ -83,6 +87,7 @@ void main() {
   late MockFirebaseMessaging mockFirebaseMessaging;
   late MockLocalStorageService mockLocalStorageService;
   late MockCacheService mockCacheService;
+  late MockMessageCache mockMessageCache;
   late ProviderContainer container;
   late StreamController<String> registrations;
 
@@ -132,6 +137,8 @@ void main() {
     when(() => mockFirebaseMessaging.unregister()).thenAnswer((_) async {});
     mockLocalStorageService = MockLocalStorageService();
     mockCacheService = MockCacheService();
+    mockMessageCache = MockMessageCache();
+    when(() => mockMessageCache.clearAccount(any())).thenAnswer((_) async {});
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
@@ -161,6 +168,7 @@ void main() {
         }),
         localStorageServiceProvider.overrideWithValue(mockLocalStorageService),
         cacheServiceProvider.overrideWithValue(mockCacheService),
+        messageCacheProvider.overrideWithValue(mockMessageCache),
       ],
     );
 
@@ -279,6 +287,34 @@ void main() {
       check(getState().user).equals(cachedUser);
       verifyNever(() => mockUserRepository.currentUser);
     });
+
+    test(
+      'preserves a cached session when online validation has a network error',
+      () async {
+        final cachedUser = testUserSchema(
+          slug: 'cached-user',
+          name: 'Cached User',
+        );
+        setConnectivity(['wifi']);
+        when(
+          () => mockSecureStorage.read(key: AppConsts.accessTokenKey),
+        ).thenAnswer((_) async => 'cached-access-token');
+        when(
+          () => mockLocalStorageService.getUser(),
+        ).thenAnswer((_) async => cachedUser);
+        when(
+          () => mockUserRepository.currentUser,
+        ).thenThrow(AppNetworkException.noConnection());
+
+        await getController().checkExistingAuth();
+
+        check(getState().status).equals(AuthStatus.authenticated);
+        check(getState().user).equals(cachedUser);
+        verifyNever(() => mockSecureStorage.delete(key: any(named: 'key')));
+        verifyNever(() => mockLocalStorageService.clearUser());
+        verifyNever(() => mockCacheService.clearCache());
+      },
+    );
 
     test('clears local authentication when online validation fails', () async {
       setConnectivity(['wifi']);
@@ -419,6 +455,8 @@ void main() {
       final user = testUserSchema(slug: '1', name: 'John');
       final validationStarted = Completer<void>();
       final validation = Completer<UserSchema>();
+      final cacheClearStarted = Completer<void>();
+      final cacheClear = Completer<void>();
       when(
         () => mockSecureStorage.read(key: AppConsts.accessTokenKey),
       ).thenAnswer((_) async => 'access');
@@ -437,11 +475,19 @@ void main() {
       ).thenAnswer((_) async {});
       when(() => mockLocalStorageService.clearUser()).thenAnswer((_) async {});
       when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
+      when(() => mockMessageCache.clearAccount('1')).thenAnswer((_) {
+        cacheClearStarted.complete();
+        return cacheClear.future;
+      });
       when(() => mockAnalyticsService.logLogout()).thenAnswer((_) async {});
 
       final checkAuth = getController().checkExistingAuth();
       await validationStarted.future;
-      await getController().logout();
+      final logout = getController().logout();
+      await cacheClearStarted.future;
+      check(getState().status).equals(AuthStatus.unauthenticated);
+      cacheClear.complete();
+      await logout;
       validation.complete(user);
       await checkAuth;
 
@@ -614,6 +660,34 @@ void main() {
       },
     );
 
+    test(
+      'auth rejection clears message cache for the invalidated account',
+      () async {
+        final user = testUserSchema(slug: 'account-1', name: 'John');
+        when(
+          () => mockSecureStorage.read(key: AppConsts.accessTokenKey),
+        ).thenAnswer((_) async => 'access');
+        when(
+          () => mockLocalStorageService.getUser(),
+        ).thenAnswer((_) async => user);
+        when(
+          () => mockUserRepository.currentUser,
+        ).thenThrow(AppAuthException.unauthenticated());
+        when(
+          () => mockSecureStorage.delete(key: any(named: 'key')),
+        ).thenAnswer((_) async {});
+        when(
+          () => mockLocalStorageService.clearUser(),
+        ).thenAnswer((_) async {});
+        when(() => mockCacheService.clearCache()).thenAnswer((_) async {});
+
+        await getController().checkExistingAuth();
+
+        check(getState().status).equals(AuthStatus.unauthenticated);
+        verify(() => mockMessageCache.clearAccount('account-1')).called(1);
+      },
+    );
+
     test('logout successfully clears tokens and resets state', () async {
       await authenticateUser();
 
@@ -640,6 +714,7 @@ void main() {
         () => mockSecureStorage.delete(key: AppConsts.accessTokenKey),
       ).called(1);
       verify(() => mockLocalStorageService.clearUser()).called(1);
+      verify(() => mockMessageCache.clearAccount('1')).called(1);
     });
 
     test('deleteAccount successfully deletes user and resets state', () async {

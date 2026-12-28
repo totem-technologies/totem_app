@@ -7,7 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
+import 'package:totem_core/core/errors/app_exceptions.dart';
 
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/inbox_unread_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 
@@ -48,6 +50,29 @@ class _MutableAuthController extends AuthController {
   Future<void> logout() async {}
 }
 
+class _MessageCache implements MessageCache {
+  ConversationPageSchema? inbox;
+  ConversationPageSchema? writtenInbox;
+  int clearCalls = 0;
+
+  @override
+  Future<ConversationPageSchema?> readInbox(String account) async => inbox;
+
+  @override
+  Future<void> clearAccount(String account) async {
+    clearCalls++;
+    inbox = null;
+  }
+
+  @override
+  Future<void> writeInbox(String account, ConversationPageSchema page) async {
+    writtenInbox = page;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _MessagesRepository implements MessagesRepository {
   int requests = 0;
   final responses = [
@@ -70,12 +95,138 @@ class _MessagesRepository implements MessagesRepository {
 
 void main() {
   test(
+    'hydrates cached inbox while refreshing and replaces it with server data',
+    () async {
+      final repository = _MessagesRepository();
+      final cache = _MessageCache()
+        ..inbox = const ConversationPageSchema(
+          count: 1,
+          items: [],
+          totalUnreadCount: 6,
+        );
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(
+              AuthState.authenticated(user: _user('account-a')),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = inboxUnreadProvider('account-a');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final refresh = container.read(provider.notifier).refresh();
+
+      await Future<void>.value();
+      check(container.read(provider).totalUnreadCount).equals(6);
+      check(container.read(provider).page).equals(1);
+      check(container.read(provider).loadingMore).isTrue();
+
+      repository.responses[0].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 7),
+      );
+      await refresh;
+      check(container.read(provider).totalUnreadCount).equals(7);
+      check(container.read(provider).loadingMore).isFalse();
+      check(cache.writtenInbox?.totalUnreadCount).equals(7);
+    },
+  );
+
+  test(
+    'security refresh failure clears cached inbox and it does not reappear',
+    () async {
+      final repository = _MessagesRepository();
+      final cache = _MessageCache()
+        ..inbox = const ConversationPageSchema(
+          count: 1,
+          items: [],
+          totalUnreadCount: 3,
+        );
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+          authControllerProvider.overrideWith(
+            () => FakeAuthController(
+              AuthState.authenticated(user: _user('account-a')),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final provider = inboxUnreadProvider('account-a');
+      final subscription = container.listen(provider, (_, _) {});
+      addTearDown(subscription.close);
+      final refresh = container.read(provider.notifier).refresh();
+      await Future<void>.value();
+      repository.responses[0].completeError(AppAuthException.unauthenticated());
+      await refresh;
+
+      check(cache.clearCalls).equals(1);
+      check(cache.inbox).isNull();
+      check(container.read(provider).items).isEmpty();
+      check(container.read(provider).totalUnreadCount).equals(0);
+
+      final retry = container.read(provider.notifier).refresh();
+      await Future<void>.value();
+      check(container.read(provider).items).isEmpty();
+      repository.responses[1].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 0),
+      );
+      await retry;
+    },
+  );
+
+  test(
+    'does not cache an inbox response that finishes after account cleanup',
+    () async {
+      final repository = _MessagesRepository();
+      final cache = _MessageCache();
+      final container = ProviderContainer(
+        overrides: [
+          messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(cache),
+          authControllerProvider.overrideWith(_MutableAuthController.new),
+        ],
+      );
+      addTearDown(container.dispose);
+      final subscription = container.listen(
+        inboxUnreadProvider('account-a'),
+        (_, _) {},
+      );
+      addTearDown(subscription.close);
+      final refresh = container
+          .read(inboxUnreadProvider('account-a').notifier)
+          .refresh();
+      await Future<void>.value();
+
+      (container.read(authControllerProvider.notifier)
+              as _MutableAuthController)
+          .signOut();
+      await cache.clearAccount('account-a');
+      repository.responses[0].complete(
+        const ConversationPageSchema(count: 0, items: [], totalUnreadCount: 3),
+      );
+      await refresh;
+
+      check(cache.clearCalls).equals(1);
+      check(cache.inbox).isNull();
+      check(cache.writtenInbox).isNull();
+    },
+  );
+
+  test(
     'coalesces concurrent refreshes and stores the server unread total',
     () async {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_MessageCache()),
           authControllerProvider.overrideWith(
             () => FakeAuthController(
               AuthState.authenticated(user: _user('account-a')),
@@ -95,6 +246,7 @@ void main() {
 
       final firstRefresh = notifier.refresh();
       final secondRefresh = notifier.refresh();
+      await Future<void>.value();
       check(repository.requests).equals(1);
 
       repository.responses[0].complete(
@@ -114,6 +266,7 @@ void main() {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
+          messageCacheProvider.overrideWithValue(_MessageCache()),
           messagesRepositoryProvider.overrideWithValue(repository),
           authControllerProvider.overrideWith(
             () => FakeAuthController(
@@ -172,6 +325,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_MessageCache()),
         authControllerProvider.overrideWith(
           () => FakeAuthController(
             AuthState.authenticated(user: _user('account-a')),
@@ -211,6 +365,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_MessageCache()),
         authControllerProvider.overrideWith(
           () => FakeAuthController(
             AuthState.authenticated(user: _user('account-a')),
@@ -228,6 +383,7 @@ void main() {
 
     final ordinaryRefresh = notifier.refresh();
     final notificationRefresh = notifier.refresh(force: true);
+    await Future<void>.value();
     check(repository.requests).equals(1);
 
     repository.responses[0].complete(
@@ -252,6 +408,7 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_MessageCache()),
           authControllerProvider.overrideWith(_MutableAuthController.new),
         ],
       );
@@ -260,6 +417,7 @@ void main() {
       final subscription = container.listen(provider, (_, _) {});
       addTearDown(subscription.close);
       final oldRefresh = container.read(provider.notifier).refresh();
+      await Future<void>.value();
 
       final auth =
           container.read(authControllerProvider.notifier)
@@ -270,6 +428,7 @@ void main() {
       auth.changeAccount('account-a');
       final notifier = container.read(provider.notifier);
       final newRefresh = notifier.refresh();
+      await Future<void>.value();
       check(repository.requests).equals(2);
 
       repository.responses[0].complete(
@@ -293,6 +452,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         messagesRepositoryProvider.overrideWithValue(repository),
+        messageCacheProvider.overrideWithValue(_MessageCache()),
         authControllerProvider.overrideWith(_MutableAuthController.new),
       ],
     );
@@ -302,6 +462,7 @@ void main() {
     addTearDown(subscription.close);
     final notifier = container.read(provider.notifier);
     final initialLoad = notifier.refresh(clear: true);
+    await Future<void>.value();
     repository.responses[0].complete(
       ConversationPageSchema(
         count: 100,
@@ -347,6 +508,7 @@ void main() {
   test('ignores markRead calls after the provider is disposed', () async {
     final container = ProviderContainer(
       overrides: [
+        messageCacheProvider.overrideWithValue(_MessageCache()),
         authControllerProvider.overrideWith(
           () => FakeAuthController(
             AuthState.authenticated(user: _user('account-a')),
@@ -370,6 +532,7 @@ void main() {
       final repository = _MessagesRepository();
       final container = ProviderContainer(
         overrides: [
+          messageCacheProvider.overrideWithValue(_MessageCache()),
           messagesRepositoryProvider.overrideWithValue(repository),
           authControllerProvider.overrideWith(_MutableAuthController.new),
         ],
@@ -383,6 +546,7 @@ void main() {
       final refresh = container
           .read(inboxUnreadProvider('account-a').notifier)
           .refresh();
+      await Future<void>.value();
 
       (container.read(authControllerProvider.notifier)
               as _MutableAuthController)

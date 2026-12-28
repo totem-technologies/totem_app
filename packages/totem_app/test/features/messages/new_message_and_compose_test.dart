@@ -13,9 +13,51 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/errors/app_exceptions.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/compose_to_participants_provider.dart';
 import 'package:totem_core/features/messages/providers/session_participants_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
+
+class _FakeMessageCache extends MessageCache {
+  _FakeMessageCache() : super(SecureStorage());
+
+  @override
+  Future<ConversationPageSchema?> readInbox(String account) async => null;
+
+  @override
+  Future<void> writeInbox(String account, ConversationPageSchema page) async {}
+
+  @override
+  Future<ConversationSummarySchema?> readConversation(
+    String account,
+    String id,
+  ) async => null;
+
+  @override
+  Future<void> writeConversation(
+    String account,
+    ConversationSummarySchema conversation,
+  ) async {}
+
+  @override
+  Future<MessagePageSchema?> readMessages(
+    String account,
+    String id,
+    int page,
+  ) async => null;
+
+  @override
+  Future<void> writeMessages(
+    String account,
+    String id,
+    int page,
+    MessagePageSchema data,
+  ) async {}
+
+  @override
+  Future<void> clearAccount(String account) async {}
+}
 
 void main() {
   test(
@@ -336,6 +378,7 @@ void main() {
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
           messagesRepositoryProvider.overrideWithValue(repository),
+          messageCacheProvider.overrideWithValue(_FakeMessageCache()),
         ],
         child: MaterialApp(
           home: ComposeToParticipantsScreen(session: _session()),

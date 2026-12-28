@@ -17,6 +17,8 @@ import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
+import 'package:totem_core/core/services/secure_storage.dart';
+import 'package:totem_core/features/messages/message_cache.dart';
 import 'package:totem_core/features/messages/providers/message_sync_provider.dart';
 import 'package:totem_core/features/messages/repositories/messages_repository.dart';
 import 'package:totem_core/features/sessions/admission/declined_session_participants.dart';
@@ -53,6 +55,14 @@ class _MemoryAdmissionPreferences implements SessionAdmissionPreferences {
 
 class _CountingMessagesRepository extends Mock implements MessagesRepository {
   int inboxRequests = 0;
+  final _inboxRequestWaiters = <(int, Completer<void>)>[];
+
+  Future<void> waitForInboxRequests(int count) {
+    if (inboxRequests >= count) return Future<void>.value();
+    final completer = Completer<void>();
+    _inboxRequestWaiters.add((count, completer));
+    return completer.future;
+  }
 
   @override
   Future<ConversationPageSchema> getInbox({
@@ -60,6 +70,11 @@ class _CountingMessagesRepository extends Mock implements MessagesRepository {
     int perPage = 50,
   }) async {
     inboxRequests++;
+    for (final (target, completer) in _inboxRequestWaiters.toList()) {
+      if (inboxRequests < target) continue;
+      _inboxRequestWaiters.remove((target, completer));
+      completer.complete();
+    }
     return const ConversationPageSchema(
       count: 0,
       items: [],
@@ -388,6 +403,9 @@ void main() {
           final container = ProviderContainer(
             overrides: [
               messagesRepositoryProvider.overrideWithValue(messagesRepository),
+              messageCacheProvider.overrideWithValue(
+                MessageCache(SecureStorage(), enabled: false),
+              ),
               sessionProvider(options.sessionSlug).overrideWithValue(
                 AsyncData(_createSessionEvent(options.sessionSlug)),
               ),
@@ -444,7 +462,11 @@ void main() {
               controller.state.connectionState,
             ).equals(RoomConnectionState.connected);
             final beforeHiddenHint = messagesRepository.inboxRequests;
+            final inboxRequest = messagesRepository.waitForInboxRequests(
+              beforeHiddenHint + 1,
+            );
             transport.emit(const TransportMessagingChanged());
+            await inboxRequest;
             await container.pump();
             check(
               messagesRepository.inboxRequests,
