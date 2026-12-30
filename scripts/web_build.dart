@@ -61,6 +61,7 @@ Future<void> main() async {
     'build',
     'web',
     '--wasm',
+    '--no-strip-wasm',
     if (hasSentryRelease) '--source-maps',
     '--dart-define=WEBRTC_USE_HTML_ELEMENT_VIEW=true',
     '--base-href',
