@@ -44,10 +44,7 @@ Future<void> sharedMain(
 
     final dsn = AppConfig.instance.sentryDsn;
     if (dsn != null && dsn.isNotEmpty) {
-      await SentryFlutter.init(
-        _configureSentry,
-        appRunner: () => launch(kIsWeb ? app : SentryWidget(child: app)),
-      );
+      await SentryFlutter.init(_configureSentry, appRunner: () => launch(app));
     } else {
       await launch(app);
     }
@@ -91,14 +88,12 @@ void _configureSentry(SentryFlutterOptions options) {
     ..attachViewHierarchy = true
     ..enableAutoPerformanceTracing = true
     ..enableTimeToFullDisplayTracing = true
-    ..enableTombstone = true;
+    ..enableTombstone = true
+    ..attachScreenshot = false
+    ..enableUserInteractionBreadcrumbs = false
+    ..enableUserInteractionTracing = false;
   if (_sentryRelease.isNotEmpty) options.release = _sentryRelease;
   if (_sentryDist.isNotEmpty) options.dist = _sentryDist;
-  if (kIsWeb) {
-    options
-      ..enableUserInteractionBreadcrumbs = false
-      ..enableUserInteractionTracing = false;
-  }
 }
 
 void _initializeBestEffortServices() {

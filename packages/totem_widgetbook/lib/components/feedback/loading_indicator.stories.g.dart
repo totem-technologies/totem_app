@@ -11,40 +11,42 @@ part of 'loading_indicator.stories.dart';
 // StoryGenerator
 // **************************************************************************
 
-typedef _Component = Component<LoadingIndicator, StoryArgs<LoadingIndicator>>;
-typedef _Scenario = LoadingIndicatorScenario;
-typedef _Defaults = LoadingIndicatorDefaults;
-typedef _Story = LoadingIndicatorStory;
-typedef _Args = LoadingIndicatorArgs;
-final LoadingIndicatorComponent =
-    Component<LoadingIndicator, StoryArgs<LoadingIndicator>>(
-      name: component.name ?? 'LoadingIndicator',
+typedef _Component =
+    Component<TotemLoadingIndicator, StoryArgs<TotemLoadingIndicator>>;
+typedef _Scenario = TotemLoadingIndicatorScenario;
+typedef _Defaults = TotemLoadingIndicatorDefaults;
+typedef _Story = TotemLoadingIndicatorStory;
+typedef _Args = TotemLoadingIndicatorArgs;
+final TotemLoadingIndicatorComponent =
+    Component<TotemLoadingIndicator, StoryArgs<TotemLoadingIndicator>>(
+      name: component.name ?? 'TotemLoadingIndicator',
       path: component.path ?? 'components/feedback',
       docsBuilder: component.docsBuilder,
       docComment: null,
       stories: [$Default..$generatedName = 'Default'],
     );
-typedef LoadingIndicatorScenario =
-    Scenario<LoadingIndicator, LoadingIndicatorArgs>;
-typedef LoadingIndicatorDefaults =
-    Defaults<LoadingIndicator, LoadingIndicatorArgs>;
+typedef TotemLoadingIndicatorScenario =
+    Scenario<TotemLoadingIndicator, TotemLoadingIndicatorArgs>;
+typedef TotemLoadingIndicatorDefaults =
+    Defaults<TotemLoadingIndicator, TotemLoadingIndicatorArgs>;
 
-class LoadingIndicatorStory
-    extends Story<LoadingIndicator, LoadingIndicatorArgs> {
-  LoadingIndicatorStory({
+class TotemLoadingIndicatorStory
+    extends Story<TotemLoadingIndicator, TotemLoadingIndicatorArgs> {
+  TotemLoadingIndicatorStory({
     super.name,
     super.designLink,
     super.setup,
     super.modes,
-    LoadingIndicatorArgs? args,
-    StoryWidgetBuilder<LoadingIndicator, LoadingIndicatorArgs>? builder,
+    TotemLoadingIndicatorArgs? args,
+    StoryWidgetBuilder<TotemLoadingIndicator, TotemLoadingIndicatorArgs>?
+    builder,
     super.scenarios,
     super.excludeFromTests,
   }) : super(
-         args: args ?? LoadingIndicatorArgs(),
+         args: args ?? TotemLoadingIndicatorArgs(),
          builder:
              builder ??
-             (context, args) => LoadingIndicator(
+             (context, args) => TotemLoadingIndicator(
                key: args.key,
                size: args.size,
                color: args.color,
@@ -53,8 +55,8 @@ class LoadingIndicatorStory
        );
 }
 
-class LoadingIndicatorArgs extends StoryArgs<LoadingIndicator> {
-  LoadingIndicatorArgs({
+class TotemLoadingIndicatorArgs extends StoryArgs<TotemLoadingIndicator> {
+  TotemLoadingIndicatorArgs({
     Arg<Key?>? key,
     Arg<double>? size,
     Arg<Color?>? color,
@@ -68,7 +70,7 @@ class LoadingIndicatorArgs extends StoryArgs<LoadingIndicator> {
          StringArg('Loading'),
        )!;
 
-  LoadingIndicatorArgs.fixed({
+  TotemLoadingIndicatorArgs.fixed({
     Key? key,
     double size = 36.0,
     Color? color = null,
