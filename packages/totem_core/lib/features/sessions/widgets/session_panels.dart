@@ -17,6 +17,7 @@ import 'package:totem_core/features/sessions/screens/options/more_options_popup.
 import 'package:totem_core/features/sessions/widgets/background.dart';
 import 'package:totem_core/features/sessions/widgets/banned_participants_modal.dart';
 import 'package:totem_core/features/sessions/widgets/participant_reorder_modal.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/features/sessions/widgets/session_keyboard_shortcuts.dart';
 import 'package:totem_core/features/sessions/widgets/session_navigator_scope.dart';
 import 'package:totem_core/features/sessions/widgets/session_prompts_modal.dart';
@@ -161,6 +162,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
   @override
   void initState() {
     super.initState();
+    SessionControlBreadcrumbs.beginSession();
     _roomNavigatorObserver.onRoutesChanged = _schedulePresentationSync;
     _syncNotificationHandler();
     ref.listenManual(resolveCurrentScreenProvider, (previous, next) {
@@ -247,6 +249,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
 
   @override
   void dispose() {
+    SessionControlBreadcrumbs.endSession();
     WidgetsBinding.instance.removeObserver(this);
     _roomNavigatorObserver.onRoutesChanged = null;
     final registeredSlug = _registeredNotificationSessionSlug;
@@ -317,6 +320,7 @@ class _SessionPanelsState extends ConsumerState<SessionPanels>
           onEscape: () =>
               shouldDockSessionChat(context) && closeDockedSessionPanel(ref),
           enableEmojiReactions: widget.enableEmojiReactions,
+          enableControlBreadcrumbs: true,
           child: RoomBackground(
             status: roomStatus,
             child: Navigator(

@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:leak_tracker_flutter_testing/leak_tracker_flutter_testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/features/sessions/widgets/action_button.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/features/sessions/widgets/transition_card.dart';
 
 void main() {
@@ -127,6 +129,33 @@ void main() {
     await tester.pump();
     check(actions).equals(0);
   }, variant: phones);
+
+  cardTest('disabled talking-piece action logs pointer without activating', (
+    tester,
+  ) async {
+    SessionControlBreadcrumbs.reset();
+    addTearDown(SessionControlBreadcrumbs.reset);
+    final breadcrumbs = <Breadcrumb>[];
+    SessionControlBreadcrumbs.breadcrumbSink = breadcrumbs.add;
+    var actions = 0;
+    await pumpCard(
+      tester,
+      PassTransitionCard(
+        isActionLoading: true,
+        onActionPressed: () async {
+          actions++;
+          return true;
+        },
+      ),
+    );
+
+    await tester.tap(find.byType(ActionButton));
+    await tester.pump();
+
+    check(actions).equals(0);
+    check(breadcrumbs).length.equals(1);
+    check(breadcrumbs.single.data!['enabled']).equals(false);
+  });
 
   cardTest('touch actions pass, receive, and start exactly once on tap', (
     tester,

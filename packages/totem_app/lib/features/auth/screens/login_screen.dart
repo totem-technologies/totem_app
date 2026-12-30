@@ -185,7 +185,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           child: ElevatedButton(
             onPressed: _isLoading ? null : _requestPin,
             child: _isLoading
-                ? const LoadingIndicator()
+                ? const TotemLoadingIndicator()
                 : const Text('Sign in'),
           ),
         ),

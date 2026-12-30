@@ -202,7 +202,7 @@ class KeeperProfileScreen extends ConsumerWidget {
             ),
           );
         },
-        loading: () => const LoadingIndicator(),
+        loading: () => const TotemLoadingIndicator(),
         error: (error, stack) => ErrorScreen(
           error: error,
           onRetry: () => ref.refresh(keeperProfileProvider(slug).future),

@@ -2,6 +2,7 @@ import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/config/theme.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/shared/widgets/session_button_style.dart';
 
 typedef OnActionPerformed = AsyncValueGetter<bool>;
@@ -20,6 +21,7 @@ class ActionButton extends StatefulWidget {
     this.enabled = true,
     this.height = 50,
     this.labelStyle,
+    this.breadcrumbControl,
     super.key,
   });
 
@@ -38,6 +40,7 @@ class ActionButton extends StatefulWidget {
 
   /// Overrides the label text style; the color is always white.
   final TextStyle? labelStyle;
+  final String? breadcrumbControl;
 
   @override
   State<ActionButton> createState() => _ActionButtonState();
@@ -71,7 +74,13 @@ class _ActionButtonState extends State<ActionButton> {
       _isLoading = true;
     });
 
-    final success = await widget.onActionCompleted();
+    final control = widget.breadcrumbControl;
+    final success = control == null
+        ? await widget.onActionCompleted()
+        : await SessionControlBreadcrumbs.run(
+            control,
+            widget.onActionCompleted,
+          );
     if (!mounted) return;
 
     setState(() {
@@ -108,9 +117,54 @@ class _ActionButtonState extends State<ActionButton> {
     final backgroundColor = widget.backgroundColor ?? AppTheme.mauve;
     const foregroundColor = AppTheme.white;
     final effectiveLoading = widget.isLoading ?? _isLoading;
+    final control = widget.breadcrumbControl;
 
     final radius = BorderRadius.circular(widget.height / 2);
     final onPressed = (!widget.enabled || effectiveLoading) ? null : _onPressed;
+    final material = Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        autofocus: widget.autofocus,
+        focusNode: _effectiveFocusNode,
+        onTap: onPressed,
+        borderRadius: radius,
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.pressed)) {
+            return AppTheme.white.withValues(alpha: 0.14);
+          }
+          if (states.contains(WidgetState.hovered)) {
+            return AppTheme.white.withValues(alpha: 0.10);
+          }
+          if (states.contains(WidgetState.focused)) {
+            return AppTheme.white.withValues(alpha: 0.08);
+          }
+          return Colors.transparent;
+        }),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.symmetric(horizontal: 24),
+          child: Center(
+            child: effectiveLoading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator.adaptive(
+                      strokeWidth: 2,
+                      strokeCap: StrokeCap.round,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        foregroundColor,
+                      ),
+                    ),
+                  )
+                : AutoSizeText(
+                    widget.text,
+                    maxLines: 1,
+                    style: (widget.labelStyle ?? SessionButtonStyle.heroLabel)
+                        .copyWith(color: foregroundColor),
+                  ),
+          ),
+        ),
+      ),
+    );
 
     // Flat mauve fill (DecoratedBox) plus light overlays. Desktop/web focus
     // mode otherwise paints a dark traditional focus ring that reads as a
@@ -133,54 +187,15 @@ class _ActionButtonState extends State<ActionButton> {
               highlightColor: Colors.transparent,
               splashColor: AppTheme.white.withValues(alpha: 0.14),
             ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                autofocus: widget.autofocus,
-                focusNode: _effectiveFocusNode,
-                onTap: onPressed,
-                borderRadius: radius,
-                overlayColor: WidgetStateProperty.resolveWith((states) {
-                  if (states.contains(WidgetState.pressed)) {
-                    return AppTheme.white.withValues(alpha: 0.14);
-                  }
-                  if (states.contains(WidgetState.hovered)) {
-                    return AppTheme.white.withValues(alpha: 0.10);
-                  }
-                  if (states.contains(WidgetState.focused)) {
-                    return AppTheme.white.withValues(alpha: 0.08);
-                  }
-                  return Colors.transparent;
-                }),
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.symmetric(
-                    horizontal: 24,
+            child: control == null
+                ? material
+                : Listener(
+                    onPointerDown: (_) => SessionControlBreadcrumbs.pointer(
+                      control,
+                      enabled: widget.enabled && !effectiveLoading,
+                    ),
+                    child: material,
                   ),
-                  child: Center(
-                    child: effectiveLoading
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator.adaptive(
-                              strokeWidth: 2,
-                              strokeCap: StrokeCap.round,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                foregroundColor,
-                              ),
-                            ),
-                          )
-                        : AutoSizeText(
-                            widget.text,
-                            maxLines: 1,
-                            style:
-                                (widget.labelStyle ??
-                                        SessionButtonStyle.heroLabel)
-                                    .copyWith(color: foregroundColor),
-                          ),
-                  ),
-                ),
-              ),
-            ),
           ),
         ),
       ),

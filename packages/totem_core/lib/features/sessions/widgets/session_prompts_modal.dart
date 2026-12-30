@@ -248,7 +248,7 @@ class _SessionPromptsModalState extends ConsumerState<SessionPromptsModal> {
                 hasScrollBody: false,
                 child: Center(
                   child: prompts.loading
-                      ? const LoadingIndicator(
+                      ? const TotemLoadingIndicator(
                           semanticsLabel: 'Loading prompts',
                         )
                       // RoomBackground forces white body text during a

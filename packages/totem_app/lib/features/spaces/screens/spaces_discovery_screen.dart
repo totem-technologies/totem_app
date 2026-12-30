@@ -269,7 +269,7 @@ class _SpacesDiscoveryScreenState extends ConsumerState<SpacesDiscoveryScreen> {
           onMySessionsTapped: () =>
               ref.read(mySessionsFilterProvider.notifier).toggle(),
         ),
-        const Expanded(child: Center(child: LoadingIndicator())),
+        const Expanded(child: Center(child: TotemLoadingIndicator())),
       ],
     );
   }

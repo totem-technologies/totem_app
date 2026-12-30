@@ -1050,7 +1050,7 @@ class _DateAttendRow extends StatelessWidget {
               onPressed: loading ? null : onGiveUpSpot,
               style: outlinedStyle,
               child: loading
-                  ? const LoadingIndicator(size: 16)
+                  ? const TotemLoadingIndicator(size: 16)
                   : const TotemIcon(TotemIcons.giveUpSpot, size: 16),
             ),
           ),
@@ -1082,7 +1082,7 @@ class _DateAttendRow extends StatelessWidget {
     };
 
     final child = loading
-        ? const LoadingIndicator(color: Colors.white, size: 16)
+        ? const TotemLoadingIndicator(color: Colors.white, size: 16)
         : Text(
             label,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),

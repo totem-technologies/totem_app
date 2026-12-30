@@ -126,7 +126,9 @@ void main() {
       await tester.tap(find.text('Confirm'));
       await tester.pump();
 
-      check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
+      check(
+        tester.widgetList(find.byType(TotemLoadingIndicator)),
+      ).length.equals(1);
 
       final cancelButton = tester.widget<OutlinedButton>(
         find.widgetWithText(OutlinedButton, 'Cancel'),
@@ -136,7 +138,9 @@ void main() {
       completer.complete();
       await tester.pumpAndSettle();
 
-      check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(0);
+      check(
+        tester.widgetList(find.byType(TotemLoadingIndicator)),
+      ).length.equals(0);
     });
 
     testWidgets('cancel closes the dialog route', (tester) async {

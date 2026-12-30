@@ -225,7 +225,7 @@ class _BlogScreenState extends ConsumerState<BlogScreen> {
             );
           },
           error: (error, _) => ErrorScreen(error: error, showHomeButton: true),
-          loading: () => const LoadingIndicator(),
+          loading: () => const TotemLoadingIndicator(),
         ),
       ),
     );

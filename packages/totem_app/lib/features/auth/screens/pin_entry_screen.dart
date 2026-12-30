@@ -191,7 +191,7 @@ class _PinEntryScreenState extends ConsumerState<PinEntryScreen> {
                 ? _verifyPin
                 : null,
             child: _isLoading
-                ? const LoadingIndicator()
+                ? const TotemLoadingIndicator()
                 : const Text('Verify Code'),
           ),
         ),

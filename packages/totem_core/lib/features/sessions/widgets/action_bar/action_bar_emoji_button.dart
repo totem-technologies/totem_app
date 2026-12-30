@@ -6,9 +6,14 @@ import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 class ActionBarEmojiButton extends ConsumerStatefulWidget {
-  const ActionBarEmojiButton({required this.onEmojiSelected, super.key});
+  const ActionBarEmojiButton({
+    required this.onEmojiSelected,
+    this.breadcrumbControl,
+    super.key,
+  });
 
   final ValueChanged<String> onEmojiSelected;
+  final String? breadcrumbControl;
 
   @override
   ConsumerState<ActionBarEmojiButton> createState() =>
@@ -43,13 +48,16 @@ class _ActionBarEmojiButtonState extends ConsumerState<ActionBarEmojiButton> {
         buttonKey: _buttonKey,
         onEmojiSelected: widget.onEmojiSelected,
         onDismissed: _dismiss,
+        breadcrumbControl: widget.breadcrumbControl == null ? null : 'reaction',
       ),
       child: ActionBarButton(
+        breadcrumbControl: widget.breadcrumbControl,
         key: _buttonKey,
         semanticsLabel: 'Send reaction',
         semanticsHint: 'Open emoji selection overlay',
         role: ActionBarButtonRole.sheet(open: _isOpen),
-        onPressed: _openPicker,
+        onPressed: widget.breadcrumbControl == null ? _openPicker : null,
+        onTrackedPressed: widget.breadcrumbControl == null ? null : _openPicker,
         child: const TotemIcon(TotemIcons.reaction),
       ),
     );

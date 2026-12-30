@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/core/config/app_config.dart';
@@ -464,6 +465,14 @@ class SessionController extends _$SessionController {
 
   void _onDisconnected() {
     if (runtime.isLeaving) return;
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session connection disconnected',
+          category: 'session.connection',
+        ),
+      ),
+    );
 
     _dispatch(
       const ConnectionChanged(
@@ -736,6 +745,14 @@ class SessionController extends _$SessionController {
 
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) {
     _lastJoinFailure = null;
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session join requested',
+          category: 'session.lifecycle',
+        ),
+      ),
+    );
     return runtime.join(
       media: joinMedia,
       operation: (attempt) => _join(attempt, joinMedia),
@@ -771,6 +788,14 @@ class SessionController extends _$SessionController {
 
       attempt.requireCurrent();
       await _transport!.connect(AppConfig.instance.liveKitUrl, options.token);
+      unawaited(
+        Sentry.addBreadcrumb(
+          Breadcrumb(
+            message: 'Session transport connected',
+            category: 'session.connection',
+          ),
+        ),
+      );
       if (!ref.mounted || !attempt.isCurrent) {
         return SessionJoinResult.retryableFailure;
       }
@@ -781,6 +806,14 @@ class SessionController extends _$SessionController {
 
       return await _publishInitialMedia(joinMedia, attempt);
     } on SessionTransportFailure catch (error, stackTrace) {
+      unawaited(
+        Sentry.addBreadcrumb(
+          Breadcrumb(
+            message: 'Session join failed',
+            category: 'session.lifecycle',
+          ),
+        ),
+      );
       _lastJoinFailure = error;
       ErrorHandler.logError(
         error,
@@ -798,6 +831,14 @@ class SessionController extends _$SessionController {
       if (attempt.isCurrent) _onError(error);
       return SessionJoinResult.fatalFailure;
     } catch (error, stackTrace) {
+      unawaited(
+        Sentry.addBreadcrumb(
+          Breadcrumb(
+            message: 'Session join failed unexpectedly',
+            category: 'session.lifecycle',
+          ),
+        ),
+      );
       _lastJoinFailure = error;
       ErrorHandler.logError(
         error,
@@ -884,6 +925,14 @@ class SessionController extends _$SessionController {
 
   Future<void> leave() {
     final owner = runtime;
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session leave requested',
+          category: 'session.lifecycle',
+        ),
+      ),
+    );
     if (owner.leaving case final pending?) return pending;
     final entry = owner.entryIdentity;
     final leaving = owner.leave(disconnect: _disconnect);
@@ -924,6 +973,14 @@ class SessionController extends _$SessionController {
 
   Future<void> _performCleanup(SessionRuntime owner) async {
     if (!identical(runtime, owner)) return;
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session cleanup started',
+          category: 'session.cleanup',
+        ),
+      ),
+    );
     logger.d('Disposing SessionService and closing connections.');
 
     _admittedMediaRecipients = null;
@@ -949,6 +1006,14 @@ class SessionController extends _$SessionController {
         await devices.stopDeviceChangeListener();
       } catch (_) {}
     }
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session cleanup completed',
+          category: 'session.cleanup',
+        ),
+      ),
+    );
   }
 
   Future<SessionJoinResult> activateConnectedRoom({

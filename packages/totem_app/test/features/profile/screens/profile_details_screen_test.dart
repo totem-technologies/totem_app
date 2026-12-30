@@ -128,7 +128,9 @@ void main() {
       await tester.pump();
 
       check(calls).equals(1);
-      check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
+      check(
+        tester.widgetList(find.byType(TotemLoadingIndicator)),
+      ).length.equals(1);
       check(
         (tester.widget<mui.ElevatedButton>(
           find.byType(mui.ElevatedButton),

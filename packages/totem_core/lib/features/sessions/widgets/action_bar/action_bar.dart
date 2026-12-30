@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +24,7 @@ import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camer
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_emoji_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/features/sessions/widgets/session_dock_surface.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
@@ -146,22 +149,26 @@ bool _onLightBackground(BuildContext context) {
 class ActionBarButton extends StatefulWidget {
   const ActionBarButton({
     required this.child,
-    required this.onPressed,
+    this.onPressed,
     this.semanticsLabel,
     this.square = true,
     this.role = ActionBarButtonRole.ghost,
     this.semanticsHint,
+    this.breadcrumbControl,
+    this.onTrackedPressed,
     super.key,
   });
 
   final Widget child;
   final VoidCallback? onPressed;
+  final FutureOr<void> Function()? onTrackedPressed;
 
   final ActionBarButtonRole role;
   final bool square;
 
   final String? semanticsLabel;
   final String? semanticsHint;
+  final String? breadcrumbControl;
 
   @override
   State<ActionBarButton> createState() => _ActionBarButtonState();
@@ -171,7 +178,8 @@ class _ActionBarButtonState extends State<ActionBarButton> {
   var _hovered = false;
   var _pressed = false;
 
-  bool get _enabled => widget.onPressed != null;
+  bool get _enabled =>
+      widget.onPressed != null || widget.onTrackedPressed != null;
 
   @override
   void didUpdateWidget(covariant ActionBarButton oldWidget) {
@@ -187,6 +195,73 @@ class _ActionBarButtonState extends State<ActionBarButton> {
   void _setPressed(bool value) {
     if (_pressed == value) return;
     setState(() => _pressed = value);
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    SessionControlBreadcrumbs.pointer(
+      widget.breadcrumbControl!,
+      enabled: _enabled,
+    );
+  }
+
+  void _onPressed() {
+    if (!_enabled) return;
+    final callback = widget.onTrackedPressed;
+    if (callback != null) {
+      SessionControlBreadcrumbs.run(widget.breadcrumbControl!, callback);
+    } else {
+      widget.onPressed?.call();
+    }
+  }
+
+  Widget _buildButton(
+    double size,
+    _ActionBarMetrics metrics,
+    Color background,
+    Color foreground,
+  ) {
+    final button = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _enabled ? _onPressed : null,
+      onTapDown: _enabled ? (_) => _setPressed(true) : null,
+      onTapUp: _enabled ? (_) => _setPressed(false) : null,
+      onTapCancel: _enabled ? () => _setPressed(false) : null,
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 160),
+          opacity: _enabled ? 1 : 0.4,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: background,
+              shape: BoxShape.circle,
+            ),
+            child: Center(
+              child: IconTheme.merge(
+                data: IconThemeData(color: foreground, size: metrics.iconSize),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: foreground),
+                  child: SizedBox.square(
+                    dimension: widget.square ? metrics.iconSize : null,
+                    child: widget.child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final control = widget.breadcrumbControl;
+    return control == null
+        ? button
+        : Listener(onPointerDown: _onPointerDown, child: button);
   }
 
   @override
@@ -221,6 +296,7 @@ class _ActionBarButtonState extends State<ActionBarButton> {
 
     return Semantics(
       button: true,
+      onTap: _enabled ? _onPressed : null,
       label: widget.semanticsLabel,
       hint: widget.semanticsHint,
       enabled: _enabled,
@@ -232,48 +308,7 @@ class _ActionBarButtonState extends State<ActionBarButton> {
           _setHovered(false);
           _setPressed(false);
         },
-        child: GestureDetector(
-          // Unfilled ghost circles still need a hit target.
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onPressed,
-          onTapDown: _enabled ? (_) => _setPressed(true) : null,
-          onTapUp: _enabled ? (_) => _setPressed(false) : null,
-          onTapCancel: _enabled ? () => _setPressed(false) : null,
-          child: AnimatedScale(
-            scale: _pressed ? 0.96 : 1,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 160),
-              opacity: _enabled ? 1 : 0.4,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeInOut,
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  color: background,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: IconTheme.merge(
-                    data: IconThemeData(
-                      color: foreground,
-                      size: metrics.iconSize,
-                    ),
-                    child: DefaultTextStyle.merge(
-                      style: TextStyle(color: foreground),
-                      child: SizedBox.square(
-                        dimension: widget.square ? metrics.iconSize : null,
-                        child: widget.child,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        child: _buildButton(size, metrics, background, foreground),
       ),
     );
   }
@@ -639,6 +674,7 @@ class SessionActionBar extends ConsumerWidget {
     final microphoneButton = ActionBarShortcutTooltip(
       shortcut: ActionBarShortcut.microphone,
       child: ActionBarMicButton(
+        breadcrumbControl: 'microphone',
         microphoneLevel: roomMedia != null && deviceState.hasMicrophoneTrack
             ? (color, iconSize, barCount) => roomMedia.localMicrophoneLevel(
                 color: color,
@@ -680,8 +716,14 @@ class SessionActionBar extends ConsumerWidget {
     final emojiBarButton = ActionBarShortcutTooltip(
       shortcut: ActionBarShortcut.reactions,
       child: ActionBarEmojiButton(
+        breadcrumbControl: 'reaction_picker',
         onEmojiSelected: (emoji) {
-          session.messaging.sendReaction(emoji);
+          unawaited(
+            SessionControlBreadcrumbs.run(
+              'reaction',
+              () => session.messaging.sendReaction(emoji),
+            ),
+          );
         },
       ),
     );

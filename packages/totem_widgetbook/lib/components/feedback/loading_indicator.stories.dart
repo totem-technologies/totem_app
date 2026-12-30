@@ -4,7 +4,7 @@ import 'package:widgetbook/widgetbook.dart';
 
 part 'loading_indicator.stories.g.dart';
 
-const meta = Meta(LoadingIndicator.new);
+const meta = Meta(TotemLoadingIndicator.new);
 
 const component = ComponentMeta(path: 'Components/Feedback');
 

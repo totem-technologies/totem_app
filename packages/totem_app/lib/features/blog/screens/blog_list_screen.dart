@@ -68,7 +68,7 @@ class BlogListScreen extends ConsumerWidget {
           showHomeButton: false,
           onRetry: () => ref.refresh(listBlogPostsProvider.future),
         ),
-        loading: () => const LoadingIndicator(),
+        loading: () => const TotemLoadingIndicator(),
       ),
     );
   }

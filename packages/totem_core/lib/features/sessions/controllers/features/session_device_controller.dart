@@ -7,6 +7,7 @@ import 'package:audio_session/audio_session.dart' as audio;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'package:totem_core/core/errors/error_handler.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
@@ -297,6 +298,15 @@ class SessionDeviceController extends _$SessionDeviceController {
     }
     _permissions.recordCaptureSuccess(kind);
     _setProblem(kind, null);
+    unawaited(
+      Sentry.addBreadcrumb(
+        Breadcrumb(
+          message: 'Session media control enabled',
+          category: 'session.controls',
+          data: {'kind': kind.name},
+        ),
+      ),
+    );
     return const TurnedOn();
   }
 
@@ -321,6 +331,15 @@ class SessionDeviceController extends _$SessionDeviceController {
         }
       }
       if (!_disposed) _emitState();
+      unawaited(
+        Sentry.addBreadcrumb(
+          Breadcrumb(
+            message: 'Session media control disabled',
+            category: 'session.controls',
+            data: {'kind': kind.name},
+          ),
+        ),
+      );
     });
   }
 

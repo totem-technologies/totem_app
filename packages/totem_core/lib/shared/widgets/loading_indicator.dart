@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-class LoadingIndicator extends StatelessWidget {
-  const LoadingIndicator({
+class TotemLoadingIndicator extends StatelessWidget {
+  const TotemLoadingIndicator({
     super.key,
     this.size = 36.0,
     this.color,
@@ -41,6 +41,6 @@ class LoadingScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: LoadingIndicator());
+    return const Scaffold(body: TotemLoadingIndicator());
   }
 }

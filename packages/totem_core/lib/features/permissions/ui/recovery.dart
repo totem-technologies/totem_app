@@ -24,17 +24,27 @@ Future<void> turnOnMedia(
   WidgetRef ref,
   MediaControl control, {
   bool explain = true,
+  VoidCallback? onRecoveryNeeded,
+  VoidCallback? onSkipped,
 }) async {
   final permissions = ref.read(mediaPermissionControllerProvider.notifier);
-  final needsHelp = await _attemptTurnOn(permissions, control);
-  if (needsHelp && explain && context.mounted) {
+  final result = await _attemptTurnOn(permissions, control);
+  if (result == _TurnOnResult.skipped) {
+    onSkipped?.call();
+    return;
+  }
+  if (result != _TurnOnResult.needsHelp) return;
+  onRecoveryNeeded?.call();
+  if (explain && context.mounted) {
     await showMediaRecoveryDialog(context, control);
   }
 }
 
-/// Follows [userCaptureStep] and returns whether the user now needs help:
-/// decided from the actual outcome, not a guess made before it lands.
-Future<bool> _attemptTurnOn(
+enum _TurnOnResult { completed, skipped, needsHelp }
+
+/// Follows [userCaptureStep] and returns the actual outcome, not a guess made
+/// before the permission request or capture finishes.
+Future<_TurnOnResult> _attemptTurnOn(
   MediaPermissionController permissions,
   MediaControl control,
 ) async {
@@ -42,22 +52,24 @@ Future<bool> _attemptTurnOn(
   final platform = permissions.platform;
   switch (userCaptureStep(permissions.permissionOf(kind), platform)) {
     case UserCaptureStep.recover:
-      return true;
+      return _TurnOnResult.needsHelp;
     case UserCaptureStep.requestFirst:
       final result = await permissions.request(kind);
       if (result != MediaPermission.granted) {
-        return explainsRefusal(result, platform);
+        return explainsRefusal(result, platform)
+            ? _TurnOnResult.needsHelp
+            : _TurnOnResult.skipped;
       }
     case UserCaptureStep.capture:
       break;
   }
   return switch (await control.turnOn()) {
-    TurnedOn() || TurnOnSkipped() => false,
-    TurnOnFailed(:final failure) => needsAttention(
-      permissions.permissionOf(kind),
-      failure.problem,
-      platform,
-    ),
+    TurnedOn() => _TurnOnResult.completed,
+    TurnOnSkipped() => _TurnOnResult.skipped,
+    TurnOnFailed(:final failure) =>
+      needsAttention(permissions.permissionOf(kind), failure.problem, platform)
+          ? _TurnOnResult.needsHelp
+          : _TurnOnResult.skipped,
   };
 }
 

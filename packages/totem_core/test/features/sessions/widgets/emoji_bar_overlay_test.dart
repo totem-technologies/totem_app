@@ -2,7 +2,9 @@ import 'package:checks/checks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 
 void main() {
   Widget buildOverlay({
@@ -63,6 +65,58 @@ void main() {
       }
     },
   );
+
+  testWidgets('reaction choices breadcrumb pointer and callback separately', (
+    tester,
+  ) async {
+    SessionControlBreadcrumbs.reset();
+    addTearDown(SessionControlBreadcrumbs.reset);
+    SessionControlBreadcrumbs.beginSession();
+    final breadcrumbs = <Breadcrumb>[];
+    SessionControlBreadcrumbs.breadcrumbSink = breadcrumbs.add;
+    var selections = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: EmojiBar(
+            emojis: EmojiBar.defaultEmojis,
+            breadcrumbControl: 'reaction',
+            onEmojiSelected: (_) {
+              SessionControlBreadcrumbs.run<void>(
+                'reaction',
+                () => selections++,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    final choice = find.bySemanticsLabel(
+      RegExp('Send ${EmojiBar.defaultEmojis.first} reaction'),
+    );
+    final gesture = await tester.startGesture(tester.getCenter(choice));
+    check(selections).equals(0);
+    check(
+      breadcrumbs.map((item) => item.message).toList(),
+    ).deepEquals(['Session control pointer']);
+    check(breadcrumbs.single.data!['enabled']).equals(true);
+    await gesture.up();
+    await tester.pump();
+    await tester.tap(choice);
+    await tester.pump();
+
+    check(selections).equals(2);
+    check(breadcrumbs.map((item) => item.message).toList()).deepEquals([
+      'Session control pointer',
+      'Session control callback_started',
+      'Session control callback_completed',
+    ]);
+    check(
+      breadcrumbs.every((item) => !item.data!.containsKey('emoji')),
+    ).isTrue();
+    await unmount(tester);
+  });
 
   testWidgets('all reactions remain tappable in a narrow layout', (
     tester,

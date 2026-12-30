@@ -17,6 +17,7 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
+import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 class ActionBarCameraSwitcherButton extends StatefulWidget {
@@ -29,6 +30,7 @@ class ActionBarCameraSwitcherButton extends StatefulWidget {
     required this.onCameraFacingChanged,
     this.onCameraDeviceSelected,
     this.needsAttention = false,
+    this.breadcrumbControl,
     super.key,
   });
 
@@ -37,6 +39,7 @@ class ActionBarCameraSwitcherButton extends StatefulWidget {
 
   final bool isCameraOn;
   final VoidCallback? onToggle;
+  final String? breadcrumbControl;
 
   final CameraFacing cameraFacing;
   final List<MediaDeviceInfo> availableCameraDevices;
@@ -91,6 +94,7 @@ class _ActionBarCameraSwitcherButtonState
     final isDesktopPicker = usesMediaDevicePicker;
     if (widget.availableCameraDevices.length <= 1) {
       return ActionBarButton(
+        breadcrumbControl: widget.breadcrumbControl,
         semanticsLabel: _cameraLabel(widget.isCameraOn, widget.needsAttention),
         // Off is pinkTint, not cream — that's the muted media treatment.
         role: ActionBarButtonRole.media(enabled: widget.isCameraOn),
@@ -132,6 +136,7 @@ class _ActionBarCameraSwitcherButtonState
             ? null
             : _showCameraPositionOptions,
         camera: ActionBarButton(
+          breadcrumbControl: widget.breadcrumbControl,
           semanticsLabel: _cameraLabel(
             widget.isCameraOn,
             widget.needsAttention,
@@ -604,6 +609,7 @@ class _SessionActionBarCameraButtonState
       sessionDeviceControllerProvider(widget.session).notifier,
     );
     setState(() => _busy = true);
+    SessionControlBreadcrumbs.callbackStarted('camera');
 
     try {
       if (isCameraOn) {
@@ -611,9 +617,26 @@ class _SessionActionBarCameraButtonState
       } else {
         // Asks for permission where the platform needs it, and explains
         // what to do when the camera can't turn on (X6, X7).
-        await turnOnMedia(context, ref, devices.control(MediaKind.camera));
+        var handledWithoutActivation = false;
+        await turnOnMedia(
+          context,
+          ref,
+          devices.control(MediaKind.camera),
+          onRecoveryNeeded: () => handledWithoutActivation = true,
+          onSkipped: () => handledWithoutActivation = true,
+        );
+        if (handledWithoutActivation) return;
+      }
+      if (devices.isCameraEnabled == isCameraOn) {
+        SessionControlBreadcrumbs.callbackFailedWithReason(
+          'camera',
+          'requested_state_not_reached',
+        );
+      } else {
+        SessionControlBreadcrumbs.callbackCompleted('camera');
       }
     } catch (error, stackTrace) {
+      SessionControlBreadcrumbs.callbackFailed('camera', error);
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -638,6 +661,7 @@ class _SessionActionBarCameraButtonState
 
     if (!usesMediaDevicePicker) {
       return ActionBarButton(
+        breadcrumbControl: 'camera',
         semanticsLabel: _cameraLabel(isCameraOn, needsFix),
         role: ActionBarButtonRole.media(enabled: isCameraOn),
         onPressed: onToggle,
@@ -646,6 +670,7 @@ class _SessionActionBarCameraButtonState
     }
     final cameraDevices = ref.watch(cameraDevicesProvider);
     return ActionBarCameraSwitcherButton(
+      breadcrumbControl: 'camera',
       isCameraOn: isCameraOn,
       onToggle: onToggle,
       cameraFacing: deviceState.cameraFacing ?? CameraFacing.front,
