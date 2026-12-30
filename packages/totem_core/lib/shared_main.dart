@@ -94,6 +94,11 @@ void _configureSentry(SentryFlutterOptions options) {
     ..enableTombstone = true;
   if (_sentryRelease.isNotEmpty) options.release = _sentryRelease;
   if (_sentryDist.isNotEmpty) options.dist = _sentryDist;
+  if (kIsWeb) {
+    options
+      ..enableUserInteractionBreadcrumbs = false
+      ..enableUserInteractionTracing = false;
+  }
 }
 
 void _initializeBestEffortServices() {
