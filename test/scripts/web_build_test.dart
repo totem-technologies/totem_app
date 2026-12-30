@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../web_build.dart';
+import '../../scripts/web_build.dart';
 
 void main() {
   test('selects Flutter from the Dart SDK rather than PATH', () {

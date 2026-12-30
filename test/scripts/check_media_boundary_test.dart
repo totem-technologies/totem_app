@@ -1,7 +1,7 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../check_media_boundary.dart';
+import '../../scripts/check_media_boundary.dart';
 
 void main() {
   const screen = 'packages/totem_core/lib/features/sessions/screens/room.dart';

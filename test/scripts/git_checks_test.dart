@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../git_checks.dart';
+import '../../scripts/git_checks.dart';
 
 void main() {
   final workspace = Workspace([
@@ -139,6 +139,7 @@ dependencies:
     test('validation scripts run their script tests', () {
       final plan = planValidation(workspace, [
         changed('scripts/check_omittable_interpolation.dart'),
+        changed('test/scripts/git_checks_test.dart'),
       ]);
 
       check(plan.runScriptTests).isTrue();
@@ -230,7 +231,10 @@ dependencies:
       check(commands.first.arguments).deepEquals(['pub', 'get']);
       check(
         commands.where((command) => command.executable == 'flutter'),
-      ).length.equals(2);
+      ).length.equals(1);
+      check(
+        commands.where((command) => command.arguments.contains('analyze')),
+      ).length.equals(1);
     });
 
     test('a failed command blocks remaining validation', () async {
@@ -269,7 +273,9 @@ dependencies:
       );
 
       check(
-        runner.commands.where((command) => command.executable == 'flutter'),
+        runner.commands.where(
+          (command) => command.arguments.contains('analyze'),
+        ),
       ).length.equals(2);
       check(
         runner.commands.where((command) => command.executable == 'make'),

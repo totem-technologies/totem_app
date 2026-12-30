@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../web_preview.dart';
+import '../../scripts/web_preview.dart';
 
 void main() {
   test('preview aliases are unique DNS labels for unusual branches', () {

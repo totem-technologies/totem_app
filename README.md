@@ -48,7 +48,22 @@ make test
 ```
 
 Maintain the single root `pubspec.lock` with `flutter pub get`. `make test`
-runs the shared/native suites and Chrome web tests.
+runs the core, app, benchmark, Widgetbook, repository-script, Node benchmark
+metrics, and Chrome web suites through Very Good CLI. Make ensures pinned Very
+Good CLI 1.8.0 is globally installed before running.
+
+Very Good's optimization applies to core, app, benchmark, and root script tests
+when no specific files or platform are selected. Four isolation-sensitive core
+test files and all Widgetbook test files run separately, outside the optimized
+bundle. The Chrome suite also runs through Very Good with optimization
+automatically disabled. Node benchmark metrics remain a separate Node test.
+
+Run an individual package suite with `make test-core`, `make test-app`,
+`make test-web`, `make test-benchmark`, or `make test-widgetbook`; run repository
+script tests with `make test-scripts`. Run one file with, for example,
+`make test-core TEST_ARGS=test/core/services/cache_service_test.dart`; targeted
+Very Good runs use the unoptimized path. Test targets use `--no-pub` by default,
+so resolve workspace dependencies once with `flutter pub get`.
 
 The [Makefile](Makefile) contains additional commands. The codebase has a
 [mobile app](packages/totem_app), [web client](packages/totem_web), and
@@ -96,10 +111,14 @@ the working tree to the merge base with the remote default branch, analyzes
 affected packages and core dependents, and tests directly affected packages.
 Shared configuration or an unavailable comparison base selects full validation.
 
-Run `make lint` and `make test` for complete local validation; they remain the
-full-repository commands used by CI. Formatting is manual (`make format`) and
-is not part of hooks or CI. `make lint-changed` and `make test-changed` expose
-the local staged checks and optional incremental validation respectively.
+Run `make lint` and `make test` for complete local validation. Very Good CLI
+handles test execution; the bundled Dart analyzer handles linting because Very
+Good CLI has no analyze command. `make lint` runs both custom checks and analyzes
+all workspace packages; for focused analysis, run `dart analyze --fatal-infos`
+from the relevant package. `make lint-staged-custom` runs only the applicable
+custom checks on staged files, not Dart analysis. Formatting is manual (`make
+format`) and is not part of hooks or CI. `make test-changed` provides optional
+incremental validation.
 
 ### Useful development commands
 

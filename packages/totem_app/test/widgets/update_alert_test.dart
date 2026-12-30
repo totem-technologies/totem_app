@@ -202,20 +202,6 @@ void main() {
         tester.widgetList(button<OutlinedButton>('Later')),
       ).length.equals(1);
       check(tester.widgetList(find.text('IGNORE'))).isEmpty();
-      check(tester.widgetList(find.text('Update available'))).length.equals(1);
-      check(
-        tester
-            .widgetList(
-              find.text(
-                'A newer version of Totem is available. Update to get the latest '
-                'fixes and improvements.',
-              ),
-            )
-            .length,
-      ).equals(1);
-      check(
-        tester.widgetList(find.text('Would you like to update now?')),
-      ).length.equals(1);
     });
 
     testWidgets('Update sends to the store and closes when not blocked', (

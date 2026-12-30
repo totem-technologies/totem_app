@@ -28,4 +28,4 @@ jobs:
         run: make lint PREPARE_PUB=false
 
       - name: Run tests
-        run: make test PREPARE_PUB=false TEST_PUB=--no-pub
+        run: make test PREPARE_PUB=false

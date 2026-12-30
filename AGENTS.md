@@ -85,8 +85,8 @@ package and are intended for comprehensive local verification and CI.
 3. Run the focused test file first after a lifecycle or timing fix.
 4. Run the affected package suite only when the focused test is insufficient:
    `make test-core`, `make test-app`, `make test-web`, `make test-benchmark`,
-   `make test-widgetbook`, or `make test-scripts` with `TEST_PUB=--no-pub`
-   when the workspace is already resolved.
+   `make test-widgetbook`, or `make test-scripts` when the workspace is already
+   resolved. These targets run Very Good CLI without resolving dependencies.
 
 Run `make lint` and `make test` at most once, only for cross-package,
 workspace/configuration, dependency, or explicitly requested full validation.
