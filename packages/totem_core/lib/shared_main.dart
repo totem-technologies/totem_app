@@ -84,12 +84,11 @@ void _configureSentry(SentryFlutterOptions options) {
     ..navigatorKey = TotemRouter.instance.navigatorKey
     ..sendDefaultPii = false
     ..tracesSampleRate = config.isDevelopment ? 1.0 : 0.1
-    ..attachScreenshot = true
-    ..attachViewHierarchy = true
+    ..attachScreenshot = false
+    ..attachViewHierarchy = false
     ..enableAutoPerformanceTracing = true
     ..enableTimeToFullDisplayTracing = true
     ..enableTombstone = true
-    ..attachScreenshot = false
     ..enableUserInteractionBreadcrumbs = false
     ..enableUserInteractionTracing = false;
   if (_sentryRelease.isNotEmpty) options.release = _sentryRelease;

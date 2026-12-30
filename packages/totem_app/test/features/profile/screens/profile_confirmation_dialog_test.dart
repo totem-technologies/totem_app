@@ -111,12 +111,12 @@ void main() {
     await tester.tap(find.text('Sign out'));
     await tester.pump();
 
-    check(tester.widgetList(find.byType(TotemLoadingIndicator))).length.equals(1);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
     check(tester.widgetList(find.text('Sign out'))).length.equals(0);
 
     logout.complete();
     await tester.pump();
-    check(tester.widgetList(find.byType(TotemLoadingIndicator))).length.equals(0);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(0);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
   });

@@ -10,7 +10,6 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
-import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 
 class SessionKeyboardShortcuts extends ConsumerStatefulWidget {
   const SessionKeyboardShortcuts({
@@ -18,7 +17,6 @@ class SessionKeyboardShortcuts extends ConsumerStatefulWidget {
     this.navigatorKey,
     this.enableEmojiReactions = true,
     this.enableChatShortcut = true,
-    this.enableControlBreadcrumbs = false,
     this.onToggleMicrophone,
     this.onToggleCamera,
     this.onEscape,
@@ -29,7 +27,6 @@ class SessionKeyboardShortcuts extends ConsumerStatefulWidget {
   final GlobalKey<NavigatorState>? navigatorKey;
   final bool enableEmojiReactions;
   final bool enableChatShortcut;
-  final bool enableControlBreadcrumbs;
   final AsyncCallback? onToggleMicrophone;
   final AsyncCallback? onToggleCamera;
 
@@ -110,12 +107,12 @@ class _SessionKeyboardShortcutsState
 
     if (event.logicalKey == ActionBarShortcut.microphoneKey &&
         widget.onToggleMicrophone != null) {
-      _activateControl('microphone', widget.onToggleMicrophone!);
+      unawaited(widget.onToggleMicrophone!());
       return true;
     }
     if (event.logicalKey == ActionBarShortcut.cameraKey &&
         widget.onToggleCamera != null) {
-      _activateControl('camera', widget.onToggleCamera!);
+      unawaited(widget.onToggleCamera!());
       return true;
     }
 
@@ -129,32 +126,19 @@ class _SessionKeyboardShortcutsState
 
     final reaction = _reactionForKey(event.logicalKey);
     if (reaction != null) {
-      _activateControl(
-        'reaction',
-        () => session.messaging.sendReaction(reaction),
-      );
+      unawaited(session.messaging.sendReaction(reaction));
       return true;
     }
 
     if (event.logicalKey == ActionBarShortcut.microphoneKey) {
-      _activateControl('microphone', () => _toggleMicrophone(session));
+      unawaited(_toggleMicrophone(session));
       return true;
     }
     if (event.logicalKey == ActionBarShortcut.cameraKey) {
-      _activateControl('camera', () => _toggleCamera(session));
+      unawaited(_toggleCamera(session));
       return true;
     }
     return false;
-  }
-
-  void _activateControl(String control, AsyncCallback callback) {
-    if (widget.enableControlBreadcrumbs) {
-      unawaited(
-        SessionControlBreadcrumbs.run(control, callback, source: 'keyboard'),
-      );
-    } else {
-      unawaited(callback());
-    }
   }
 
   bool _supportsShortcutsForScreen(RoomScreen screen) {

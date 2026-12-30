@@ -562,16 +562,12 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pump();
 
-    check(
-      tester.widgetList(find.byType(TotemLoadingIndicator)),
-    ).length.equals(1);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
     reorderCompleter.complete();
     await tester.pumpAndSettle();
 
-    check(
-      tester.widgetList(find.byType(TotemLoadingIndicator)),
-    ).length.equals(0);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(0);
     verify(() => harness.keeper.reorder(any())).called(1);
   });
 
@@ -606,9 +602,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pump();
 
-    check(
-      tester.widgetList(find.byType(TotemLoadingIndicator)),
-    ).length.equals(1);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
     check(_selectedPanel(container)).equals(SessionPanel.reorder);
 

@@ -103,14 +103,12 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pump();
     check(profile.calls).equals(1);
-    check(
-      tester.widgetList(find.byType(TotemLoadingIndicator)),
-    ).length.equals(1);
+    check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
 
     profile.firstUpdate.completeError(Exception('save failed'));
     await tester.pump();
     check(tester.takeException()).isNull();
-    check(tester.widgetList(find.byType(TotemLoadingIndicator))).isEmpty();
+    check(tester.widgetList(find.byType(LoadingIndicator))).isEmpty();
     check(tester.widgetList(find.text('Save'))).length.equals(1);
 
     await tester.tap(find.text('Save'));

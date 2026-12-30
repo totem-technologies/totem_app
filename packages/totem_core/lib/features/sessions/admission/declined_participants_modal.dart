@@ -145,7 +145,7 @@ class _DeclinedParticipantsState extends ConsumerState<DeclinedParticipants> {
           loading: () => const Center(
             child: Padding(
               padding: sessionPanelBodyPadding,
-              child: TotemLoadingIndicator(
+              child: LoadingIndicator(
                 semanticsLabel: 'Loading declined participants',
               ),
             ),

@@ -116,7 +116,7 @@ class _ErrorScreenState extends State<ErrorScreen> {
                   },
                   child: Center(
                     child: _loading
-                        ? TotemLoadingIndicator(
+                        ? LoadingIndicator(
                             size: 24,
                             color: theme.colorScheme.onPrimary,
                           )

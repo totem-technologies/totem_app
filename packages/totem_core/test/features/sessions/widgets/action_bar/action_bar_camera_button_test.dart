@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/model.dart';
@@ -16,7 +15,6 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
-import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 import '../../../permissions/fake_media_permission_adapter.dart';
@@ -522,10 +520,6 @@ void main() {
     testWidgets('X7: a refused camera explains the fix instead of capturing', (
       tester,
     ) async {
-      SessionControlBreadcrumbs.reset();
-      addTearDown(SessionControlBreadcrumbs.reset);
-      final breadcrumbs = <Breadcrumb>[];
-      SessionControlBreadcrumbs.breadcrumbSink = breadcrumbs.add;
       final media = sessionController.mockLocalMedia;
       final adapter = FakeMediaPermissionAdapter(
         camera: MediaPermission.blocked,
@@ -549,20 +543,6 @@ void main() {
       await tester.tap(find.text('Open Settings'));
       await tester.pumpAndSettle();
       check(adapter.settingsOpened).equals(1);
-      await tester.tapAt(const Offset(4, 4));
-      await tester.pumpAndSettle();
-      check(
-        breadcrumbs.any(
-          (breadcrumb) =>
-              breadcrumb.message == 'Session control callback_failed',
-        ),
-      ).isFalse();
-      check(
-        breadcrumbs.any(
-          (breadcrumb) =>
-              breadcrumb.message == 'Session control callback_completed',
-        ),
-      ).isFalse();
     });
 
     testWidgets("the dialog's Allow button never stacks another dialog", (
@@ -597,36 +577,6 @@ void main() {
       check(media.cameraCommands).deepEquals([true]);
       check(find.byType(MediaRecoveryDialog).evaluate()).length.equals(1);
       check(find.text('No camera found').evaluate()).length.equals(1);
-    });
-
-    testWidgets('a skipped camera turn-on is not breadcrumbed as failure', (
-      tester,
-    ) async {
-      SessionControlBreadcrumbs.reset();
-      addTearDown(SessionControlBreadcrumbs.reset);
-      final breadcrumbs = <Breadcrumb>[];
-      SessionControlBreadcrumbs.breadcrumbSink = breadcrumbs.add;
-      final media = sessionController.mockLocalMedia..isAvailable = false;
-      await pumpCameraButton(
-        tester,
-        adapter: FakeMediaPermissionAdapter(camera: MediaPermission.granted),
-      );
-      await tester.tap(find.byType(ActionBarButton));
-      await tester.pumpAndSettle();
-
-      check(media.cameraCommands).isEmpty();
-      check(
-        breadcrumbs.any(
-          (breadcrumb) =>
-              breadcrumb.message == 'Session control callback_failed',
-        ),
-      ).isFalse();
-      check(
-        breadcrumbs.any(
-          (breadcrumb) =>
-              breadcrumb.message == 'Session control callback_completed',
-        ),
-      ).isFalse();
     });
 
     testWidgets('X7: a capture refused by the OS explains the fix', (

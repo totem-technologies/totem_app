@@ -150,9 +150,7 @@ class _ProfileDetailsScreenState extends ConsumerState<ProfileDetailsScreen> {
         const SizedBox(height: 24),
         ElevatedButton(
           onPressed: _loading ? null : _save,
-          child: _loading
-              ? const TotemLoadingIndicator()
-              : const Text('Update'),
+          child: _loading ? const LoadingIndicator() : const Text('Update'),
         ),
       ],
     );

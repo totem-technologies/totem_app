@@ -231,7 +231,7 @@ class _UserFeedbackState extends ConsumerState<UserFeedback> {
                     child: ElevatedButton(
                       onPressed: _loading ? null : _onSubmitFeedback,
                       child: _loading
-                          ? const TotemLoadingIndicator()
+                          ? const LoadingIndicator()
                           : const Text('Submit Feedback'),
                     ),
                   ),

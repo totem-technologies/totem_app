@@ -312,10 +312,7 @@ class _UpcomingSessionCardState extends ConsumerState<UpcomingSessionCard> {
             child: _loading
                 ? const SizedBox(
                     width: 40,
-                    child: TotemLoadingIndicator(
-                      size: 16,
-                      color: AppTheme.mauve,
-                    ),
+                    child: LoadingIndicator(size: 16, color: AppTheme.mauve),
                   )
                 : const Text(
                     'Attend',

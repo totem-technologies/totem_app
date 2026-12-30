@@ -188,7 +188,7 @@ class _SubscribedSpaceTileState extends ConsumerState<_SubscribedSpaceTile> {
                 ),
                 child: Center(
                   child: _loading
-                      ? TotemLoadingIndicator(
+                      ? LoadingIndicator(
                           size: IconTheme.of(context).size ?? 24.0,
                         )
                       : TotemIcon(

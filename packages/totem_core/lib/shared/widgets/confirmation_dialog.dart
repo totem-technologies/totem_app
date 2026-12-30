@@ -275,7 +275,7 @@ class _ConfirmationDialogButtonState extends State<ConfirmationDialogButton> {
     final child = _isLoading
         ? Builder(
             builder: (context) {
-              return TotemLoadingIndicator(
+              return LoadingIndicator(
                 color:
                     DefaultTextStyle.of(context).style.color ?? foregroundColor,
                 size: 24,

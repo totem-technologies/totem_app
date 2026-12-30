@@ -6,6 +6,7 @@ import 'package:totem_core/features/sessions/controllers/features/session_messag
     show SessionChatMessage;
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
+import 'package:totem_core/shared/session_breadcrumb.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/notifications.dart';
 
@@ -64,6 +65,9 @@ class _ActionBarChatButtonState extends ConsumerState<ActionBarChatButton> {
 
     final chat = ref.read(sessionPresentationProvider.notifier);
     if (fromUnread || !ref.read(sessionChatSelectedProvider)) {
+      if (!fromUnread) {
+        addSessionBreadcrumb('session.controls', 'Chat panel opened');
+      }
       chat.openPanel(SessionPanel.chat);
     } else {
       chat.closePanel(expectedPanel: SessionPanel.chat);

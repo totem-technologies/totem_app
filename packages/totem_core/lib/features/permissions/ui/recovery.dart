@@ -11,6 +11,7 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/policy.dart';
 import 'package:totem_core/features/permissions/ui/recovery_content.dart';
+import 'package:totem_core/shared/session_breadcrumb.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
 /// Turns a device on at the user's request, asking for permission first
@@ -24,27 +25,17 @@ Future<void> turnOnMedia(
   WidgetRef ref,
   MediaControl control, {
   bool explain = true,
-  VoidCallback? onRecoveryNeeded,
-  VoidCallback? onSkipped,
 }) async {
   final permissions = ref.read(mediaPermissionControllerProvider.notifier);
-  final result = await _attemptTurnOn(permissions, control);
-  if (result == _TurnOnResult.skipped) {
-    onSkipped?.call();
-    return;
-  }
-  if (result != _TurnOnResult.needsHelp) return;
-  onRecoveryNeeded?.call();
-  if (explain && context.mounted) {
+  final needsHelp = await _attemptTurnOn(permissions, control);
+  if (needsHelp && explain && context.mounted) {
     await showMediaRecoveryDialog(context, control);
   }
 }
 
-enum _TurnOnResult { completed, skipped, needsHelp }
-
-/// Follows [userCaptureStep] and returns the actual outcome, not a guess made
-/// before the permission request or capture finishes.
-Future<_TurnOnResult> _attemptTurnOn(
+/// Follows [userCaptureStep] and returns whether the user now needs help:
+/// decided from the actual outcome, not a guess made before it lands.
+Future<bool> _attemptTurnOn(
   MediaPermissionController permissions,
   MediaControl control,
 ) async {
@@ -52,24 +43,22 @@ Future<_TurnOnResult> _attemptTurnOn(
   final platform = permissions.platform;
   switch (userCaptureStep(permissions.permissionOf(kind), platform)) {
     case UserCaptureStep.recover:
-      return _TurnOnResult.needsHelp;
+      return true;
     case UserCaptureStep.requestFirst:
       final result = await permissions.request(kind);
       if (result != MediaPermission.granted) {
-        return explainsRefusal(result, platform)
-            ? _TurnOnResult.needsHelp
-            : _TurnOnResult.skipped;
+        return explainsRefusal(result, platform);
       }
     case UserCaptureStep.capture:
       break;
   }
   return switch (await control.turnOn()) {
-    TurnedOn() => _TurnOnResult.completed,
-    TurnOnSkipped() => _TurnOnResult.skipped,
-    TurnOnFailed(:final failure) =>
-      needsAttention(permissions.permissionOf(kind), failure.problem, platform)
-          ? _TurnOnResult.needsHelp
-          : _TurnOnResult.skipped,
+    TurnedOn() || TurnOnSkipped() => false,
+    TurnOnFailed(:final failure) => needsAttention(
+      permissions.permissionOf(kind),
+      failure.problem,
+      platform,
+    ),
   };
 }
 
@@ -87,6 +76,13 @@ Future<void> recoverMedia(
     ref.read(control.problem),
     permissions.platform,
   );
+  if (action != RecoveryAction.none) {
+    addSessionBreadcrumb(
+      'session.permissions',
+      'recovery_requested',
+      data: {'kind': control.kind.name, 'action': action.name},
+    );
+  }
   switch (action) {
     case RecoveryAction.none:
       return;

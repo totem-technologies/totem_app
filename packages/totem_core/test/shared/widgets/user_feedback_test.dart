@@ -105,9 +105,7 @@ void main() {
       await tester.tap(find.text('Submit Feedback'));
       await tester.pump();
 
-      check(
-        tester.widgetList(find.byType(TotemLoadingIndicator)),
-      ).length.equals(1);
+      check(tester.widgetList(find.byType(LoadingIndicator))).length.equals(1);
       check(tester.widgetList(find.byType(UserFeedback))).length.equals(1);
 
       submission.complete();

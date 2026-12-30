@@ -17,7 +17,6 @@ class ActionBarMicButton extends StatefulWidget {
     this.microphoneLevel,
     this.requiresUnmuteConfirmation = false,
     this.needsAttention = false,
-    this.breadcrumbControl,
     super.key,
   });
 
@@ -32,7 +31,6 @@ class ActionBarMicButton extends StatefulWidget {
 
   /// Whether the microphone can't turn on until the user fixes its access.
   final bool needsAttention;
-  final String? breadcrumbControl;
 
   @override
   State<ActionBarMicButton> createState() => _ActionBarMicButtonState();
@@ -83,17 +81,11 @@ class _ActionBarMicButtonState extends State<ActionBarMicButton> {
     final isEnabled = widget.isMicOn;
 
     return ActionBarButton(
-      breadcrumbControl: widget.breadcrumbControl,
       semanticsLabel:
           'Microphone ${isEnabled ? 'on' : 'off'}'
           '${widget.needsAttention ? ', needs attention' : ''}',
       role: ActionBarButtonRole.media(enabled: isEnabled),
-      onPressed: _busy || widget.breadcrumbControl != null
-          ? null
-          : _toggleMicrophone,
-      onTrackedPressed: _busy || widget.breadcrumbControl == null
-          ? null
-          : _toggleMicrophone,
+      onPressed: _busy ? null : _toggleMicrophone,
       child: isEnabled
           ? Builder(
               builder: (context) {

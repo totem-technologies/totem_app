@@ -323,7 +323,6 @@ class _GenericTransitionCard extends StatelessWidget {
     this.keyboardShortcutText,
     this.keepActionLoadingOnSuccess = false,
     this.isActionLoading,
-    this.breadcrumbControl,
     this.margin = const EdgeInsetsDirectional.symmetric(horizontal: 30),
   });
 
@@ -334,7 +333,6 @@ class _GenericTransitionCard extends StatelessWidget {
   final String? keyboardShortcutText;
   final bool keepActionLoadingOnSuccess;
   final bool? isActionLoading;
-  final String? breadcrumbControl;
   final EdgeInsetsGeometry margin;
 
   @override
@@ -357,7 +355,6 @@ class _GenericTransitionCard extends StatelessWidget {
                   onActionCompleted: onActionPressed!,
                   keepLoadingOnSuccess: keepActionLoadingOnSuccess,
                   isLoading: isActionLoading,
-                  breadcrumbControl: breadcrumbControl,
                   height: actionHeight,
                   labelStyle: _dockedActionLabelStyle,
                 ),
@@ -488,7 +485,6 @@ class PassTransitionCard extends StatelessWidget {
       // Keep the control busy after a successful pass so it can't be
       // double-triggered while the room transitions.
       keepActionLoadingOnSuccess: true,
-      breadcrumbControl: 'talking_piece_pass',
       isActionLoading: isActionLoading,
       margin: margin,
     );
@@ -520,7 +516,6 @@ class ReceiveTransitionCard extends StatelessWidget {
       instructionTextTap: 'The Totem is being passed to you.',
       keyboardShortcutText: 'press space bar to receive',
       keepActionLoadingOnSuccess: keepActionLoadingOnSuccess,
-      breadcrumbControl: 'talking_piece_receive',
       isActionLoading: isActionLoading,
       margin: margin,
     );

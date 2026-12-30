@@ -258,7 +258,7 @@ class _ParticipantReorderWidgetState
                       style: SessionButtonStyle.filled(),
                       onPressed: _loading || !canSave ? null : _save,
                       child: _loading
-                          ? const TotemLoadingIndicator(
+                          ? const LoadingIndicator(
                               color: AppTheme.white,
                               size: 24,
                             )
@@ -388,7 +388,7 @@ class _ParticipantInfo extends ConsumerWidget {
               ),
               error: (error, stackTrace) =>
                   const Text('Error loading user info'),
-              loading: () => const TotemLoadingIndicator(),
+              loading: () => const LoadingIndicator(),
             ),
           ),
         ),

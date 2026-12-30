@@ -383,7 +383,7 @@ class _ProfileImagePickerState extends ConsumerState<ProfileImagePicker> {
               ElevatedButton(
                 onPressed: _loading || _picking ? () {} : _onSave,
                 child: _loading || _picking
-                    ? const TotemLoadingIndicator(size: 24, color: Colors.white)
+                    ? const LoadingIndicator(size: 24, color: Colors.white)
                     : const Text('Save'),
               ),
             ],

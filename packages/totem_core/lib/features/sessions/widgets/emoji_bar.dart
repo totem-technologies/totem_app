@@ -5,7 +5,6 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/core/errors/error_handler.dart';
-import 'package:totem_core/features/sessions/widgets/session_control_breadcrumbs.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
 typedef Emoji = String;
@@ -15,14 +14,12 @@ class EmojiBarOverlay extends StatefulWidget {
     required this.buttonKey,
     required this.onEmojiSelected,
     required this.onDismissed,
-    this.breadcrumbControl,
     super.key,
   });
 
   final GlobalKey buttonKey;
   final ValueChanged<Emoji> onEmojiSelected;
   final VoidCallback onDismissed;
-  final String? breadcrumbControl;
 
   @override
   State<EmojiBarOverlay> createState() => EmojiBarOverlayState();
@@ -95,8 +92,9 @@ class EmojiBarOverlayState extends State<EmojiBarOverlay>
             child: FadeTransition(
               opacity: _animationController,
               child: EmojiBar(
-                onEmojiSelected: widget.onEmojiSelected,
-                breadcrumbControl: widget.breadcrumbControl,
+                onEmojiSelected: (emoji) {
+                  widget.onEmojiSelected(emoji);
+                },
                 emojis: EmojiBar.defaultEmojis,
               ),
             ),
@@ -111,13 +109,11 @@ class EmojiBar extends StatelessWidget {
   const EmojiBar({
     required this.emojis,
     required this.onEmojiSelected,
-    this.breadcrumbControl,
     super.key,
   });
 
   final List<Emoji> emojis;
   final ValueChanged<Emoji> onEmojiSelected;
-  final String? breadcrumbControl;
 
   static const defaultEmojis = ['🫰', '💖', '😢', '🔥', '👏', '🎉', '😂'];
 
@@ -147,7 +143,6 @@ class EmojiBar extends StatelessWidget {
                       size: buttonSize,
                       buttonExtent: isCompact ? 40 : 44,
                       onPressed: () => onEmojiSelected(emoji),
-                      breadcrumbControl: breadcrumbControl,
                     ),
                 ],
               ),
@@ -165,14 +160,12 @@ class _EmojiReactionButton extends StatefulWidget {
     required this.size,
     required this.buttonExtent,
     required this.onPressed,
-    this.breadcrumbControl,
   });
 
   final Emoji emoji;
   final double size;
   final double buttonExtent;
   final VoidCallback onPressed;
-  final String? breadcrumbControl;
 
   @override
   State<_EmojiReactionButton> createState() => _EmojiReactionButtonState();
@@ -203,7 +196,7 @@ class _EmojiReactionButtonState extends State<_EmojiReactionButton> {
       scale = 1;
     }
 
-    final button = Semantics(
+    return Semantics(
       button: true,
       label: 'Send ${widget.emoji} reaction',
       child: Material(
@@ -239,14 +232,6 @@ class _EmojiReactionButtonState extends State<_EmojiReactionButton> {
         ),
       ),
     );
-    final control = widget.breadcrumbControl;
-    return control == null
-        ? button
-        : Listener(
-            onPointerDown: (_) =>
-                SessionControlBreadcrumbs.pointer(control, enabled: true),
-            child: button,
-          );
   }
 }
 
