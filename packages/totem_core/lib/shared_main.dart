@@ -42,15 +42,15 @@ Future<void> sharedMain(
       runApp(UncontrolledProviderScope(container: container, child: rootChild));
     }
 
-    final dsn = AppConfig.instance.sentryDsn;
-    if (dsn != null && dsn.isNotEmpty) {
-      await SentryFlutter.init(
-        _configureSentry,
-        appRunner: () => launch(SentryWidget(child: app)),
-      );
-    } else {
-      await launch(app);
-    }
+    // final dsn = AppConfig.instance.sentryDsn;
+    // if (dsn != null && dsn.isNotEmpty) {
+    //   await SentryFlutter.init(
+    //     _configureSentry,
+    //     appRunner: () => launch(SentryWidget(child: app)),
+    //   );
+    // } else {
+    await launch(app);
+    // }
   } catch (error, stackTrace) {
     ErrorHandler.logError(
       error,
