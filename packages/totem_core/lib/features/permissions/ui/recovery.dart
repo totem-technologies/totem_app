@@ -11,7 +11,7 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/policy.dart';
 import 'package:totem_core/features/permissions/ui/recovery_content.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
 /// Turns a device on at the user's request, asking for permission first
@@ -77,7 +77,7 @@ Future<void> recoverMedia(
     permissions.platform,
   );
   if (action != RecoveryAction.none) {
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.permissions',
       'recovery_requested',
       data: {'kind': control.kind.name, 'action': action.name},

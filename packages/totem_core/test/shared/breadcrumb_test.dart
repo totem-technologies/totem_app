@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 String _runOperationWithFailingBreadcrumb(
-  Future<void> Function(Breadcrumb) addBreadcrumb,
+  Future<void> Function(Breadcrumb) recordBreadcrumb,
 ) {
-  addSessionBreadcrumb('test', 'failure', addBreadcrumb: addBreadcrumb);
+  addBreadcrumb('test', 'failure', sendBreadcrumb: recordBreadcrumb);
   return 'operation completed';
 }
 

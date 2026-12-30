@@ -15,8 +15,8 @@ import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/logger.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
 
 part 'session_device_controller.g.dart';
 
@@ -251,7 +251,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   /// the way of is announced through [turnOnBlocked].
   Future<TurnOnOutcome> turnOn(MediaKind kind) {
     final request = _request(kind);
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.media',
       'turn_on_requested',
       data: {'kind': kind.name},
@@ -261,7 +261,7 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<TurnOnOutcome> _turnOn(MediaKind kind, int request) async {
     if (_disposed || !_isLatest(kind, request)) {
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.media',
         'turn_on_skipped',
         data: {'kind': kind.name, 'reason': 'superseded_or_disposed'},
@@ -270,7 +270,7 @@ class SessionDeviceController extends _$SessionDeviceController {
     }
     if (!_media.isAvailable) {
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.media',
         'turn_on_skipped',
         data: {'kind': kind.name, 'reason': 'unavailable'},
@@ -280,7 +280,7 @@ class SessionDeviceController extends _$SessionDeviceController {
     if (_isOn(kind)) {
       // Already capturing, so any earlier problem no longer holds.
       _setProblem(kind, null);
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.media',
         'turn_on_result',
         data: {'kind': kind.name, 'result': 'already_on'},
@@ -299,7 +299,7 @@ class SessionDeviceController extends _$SessionDeviceController {
       if (!_isLatest(kind, request)) return const TurnOnSkipped();
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
       _emitState();
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.media',
         'turn_on_skipped',
         data: {'kind': kind.name, 'reason': 'publish_blocked'},
@@ -307,6 +307,11 @@ class SessionDeviceController extends _$SessionDeviceController {
       return const TurnOnSkipped();
     } catch (error, stackTrace) {
       if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
+      addBreadcrumb(
+        'session.media',
+        'turn_on_failed',
+        data: {'kind': kind.name, 'result': 'capture_failed'},
+      );
       final failure = await _permissions.recordCaptureFailure(
         kind,
         error,
@@ -315,18 +320,13 @@ class SessionDeviceController extends _$SessionDeviceController {
       // The user changed their mind while it started: the failure is moot.
       if (!_isLatest(kind, request)) return const TurnOnSkipped();
       _setProblem(kind, failure.problem);
-      addSessionBreadcrumb(
-        'session.media',
-        'turn_on_failed',
-        data: {'kind': kind.name, 'result': 'capture_failed'},
-      );
       return TurnOnFailed(failure);
     }
     if (_disposed || !_isLatest(kind, request)) return const TurnOnSkipped();
     // The room went away meanwhile, so nothing was captured.
     if (!_isOn(kind)) {
       _turnOnBlocked.add((kind, TurnOnBlocker.connection));
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.media',
         'turn_on_skipped',
         data: {'kind': kind.name, 'reason': 'capture_not_active'},
@@ -335,7 +335,7 @@ class SessionDeviceController extends _$SessionDeviceController {
     }
     _permissions.recordCaptureSuccess(kind);
     _setProblem(kind, null);
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.media',
       'turn_on_result',
       data: {'kind': kind.name, 'result': 'on'},
@@ -345,14 +345,14 @@ class SessionDeviceController extends _$SessionDeviceController {
 
   Future<void> _turnOff(MediaKind kind) {
     final request = _request(kind);
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.media',
       'turn_off_requested',
       data: {'kind': kind.name},
     );
     return _enqueue(kind, () async {
       if (_disposed || !_isLatest(kind, request)) {
-        addSessionBreadcrumb(
+        addBreadcrumb(
           'session.media',
           'turn_off_skipped',
           data: {'kind': kind.name, 'reason': 'superseded_or_disposed'},
@@ -370,7 +370,7 @@ class SessionDeviceController extends _$SessionDeviceController {
           await _setEnabled(kind, false);
         } catch (error, stackTrace) {
           failed = true;
-          addSessionBreadcrumb(
+          addBreadcrumb(
             'session.media',
             'turn_off_failed',
             data: {'kind': kind.name},
@@ -386,7 +386,7 @@ class SessionDeviceController extends _$SessionDeviceController {
       if (!failed) {
         try {
           if (_media.isAvailable && !_isOn(kind)) {
-            addSessionBreadcrumb(
+            addBreadcrumb(
               'session.media',
               'turn_off_result',
               data: {'kind': kind.name, 'is_on': false},
@@ -427,7 +427,7 @@ class SessionDeviceController extends _$SessionDeviceController {
   /// refresh learns whether its permission was revoked.
   void _onCaptureLost(CaptureLost lost) {
     if (_disposed) return;
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.media',
       'capture_lost',
       data: {'kind': lost.kind.name, 'was_on': lost.wasOn},
@@ -667,7 +667,7 @@ class SessionDeviceController extends _$SessionDeviceController {
       await _media.selectAudioOutput(device);
       _emitState();
     } catch (error, stackTrace) {
-      addSessionBreadcrumb('session.media', 'audio_output_selection_failed');
+      addBreadcrumb('session.media', 'audio_output_selection_failed');
       logger.w(
         'Failed to select audio output.',
         error: error,
@@ -684,7 +684,7 @@ class SessionDeviceController extends _$SessionDeviceController {
       ref.invalidate(mediaDevicesProvider);
       _emitState();
     } catch (error, stackTrace) {
-      addSessionBreadcrumb('session.media', 'audio_output_request_failed');
+      addBreadcrumb('session.media', 'audio_output_request_failed');
       logger.w(
         'Failed to open the browser audio-output chooser.',
         error: error,
@@ -718,7 +718,7 @@ class SessionDeviceController extends _$SessionDeviceController {
         await change();
       } catch (error, stackTrace) {
         if (_disposed) return;
-        addSessionBreadcrumb('session.media', 'camera_switch_failed');
+        addBreadcrumb('session.media', 'camera_switch_failed');
         final failure = await _permissions.recordCaptureFailure(
           kind,
           error,

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/emoji_bar.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 class ActionBarEmojiButton extends ConsumerStatefulWidget {
@@ -23,7 +23,7 @@ class _ActionBarEmojiButtonState extends ConsumerState<ActionBarEmojiButton> {
 
   void _openPicker() {
     if (_isOpen) return;
-    addSessionBreadcrumb('session.controls', 'Reaction picker opened');
+    addBreadcrumb('session.controls', 'Reaction picker opened');
     setState(() => _isOpen = true);
     _portalController.show();
   }

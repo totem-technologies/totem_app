@@ -205,23 +205,30 @@ class SessionRuntime {
     operation,
     SessionJoinMedia? media,
     ConnectedSessionLease? offer,
+    void Function(SessionJoinResult? result)? onComplete,
   }) {
     lastFailure = null;
     if (_disposed) {
-      return this.media.retain(media).dispose().then((_) async {
-        await offer?.dispose();
-        return SessionJoinResult.retryableFailure;
-      });
+      return _withJoinOutcome(
+        this.media.retain(media).dispose().then((_) async {
+          await offer?.dispose();
+          return SessionJoinResult.retryableFailure;
+        }),
+        onComplete,
+      );
     }
     final current = _joining;
     if (current != null &&
         offer != null &&
         !identical(offer.identity, _offer?.identity) &&
         !identical(offer.identity, _transport)) {
-      return this.media.retain(media).dispose().then((_) async {
-        await offer.dispose();
-        return SessionJoinResult.retryableFailure;
-      });
+      return _withJoinOutcome(
+        this.media.retain(media).dispose().then((_) async {
+          await offer.dispose();
+          return SessionJoinResult.retryableFailure;
+        }),
+        onComplete,
+      );
     }
     if (current != null) {
       return this.media.retain(media).dispose().then((_) => current);
@@ -229,22 +236,29 @@ class SessionRuntime {
     if ((phase == SessionRuntimePhase.connected ||
             phase == SessionRuntimePhase.reconnecting) &&
         !isLeaving) {
-      return this.media.retain(media).dispose().then((_) async {
-        if (offer != null && identical(offer.identity, _transport)) {
-          offer.claim();
-          return SessionJoinResult.success;
-        }
-        await offer?.dispose();
-        return offer == null
-            ? SessionJoinResult.success
-            : SessionJoinResult.retryableFailure;
-      });
+      return _withJoinOutcome(
+        this.media.retain(media).dispose().then((_) async {
+          final result = offer == null || identical(offer.identity, _transport)
+              ? SessionJoinResult.success
+              : SessionJoinResult.retryableFailure;
+          if (offer != null && identical(offer.identity, _transport)) {
+            offer.claim();
+          } else {
+            await offer?.dispose();
+          }
+          return result;
+        }),
+        onComplete,
+      );
     }
     if (phase == SessionRuntimePhase.terminalFailure) {
-      return this.media.retain(media).dispose().then((_) async {
-        await offer?.dispose();
-        return SessionJoinResult.fatalFailure;
-      });
+      return _withJoinOutcome(
+        this.media.retain(media).dispose().then((_) async {
+          await offer?.dispose();
+          return SessionJoinResult.fatalFailure;
+        }),
+        onComplete,
+      );
     }
     if (phase == SessionRuntimePhase.recoverableFailure && _cleaning == null) {
       unawaited(cleanup().catchError(onError));
@@ -253,12 +267,16 @@ class SessionRuntime {
     final completion = Completer<SessionJoinResult>();
     _joining = completion.future;
     unawaited(
-      _run(
-        operation,
-        media,
-        offer,
-        completion.future,
-      ).then(completion.complete, onError: completion.completeError),
+      _run(operation, media, offer, completion.future).then(
+        (result) {
+          _notifyJoinComplete(onComplete, result);
+          completion.complete(result);
+        },
+        onError: (Object error, StackTrace stack) {
+          _notifyJoinComplete(onComplete, null);
+          completion.completeError(error, stack);
+        },
+      ),
     );
     return completion.future;
   }
@@ -342,6 +360,31 @@ class SessionRuntime {
         _offer = null;
         await offer?.dispose();
       }
+    }
+  }
+
+  Future<SessionJoinResult> _withJoinOutcome(
+    Future<SessionJoinResult> future,
+    void Function(SessionJoinResult? result)? onComplete,
+  ) => future.then(
+    (result) {
+      _notifyJoinComplete(onComplete, result);
+      return result;
+    },
+    onError: (Object error, StackTrace stack) {
+      _notifyJoinComplete(onComplete, null);
+      Error.throwWithStackTrace(error, stack);
+    },
+  );
+
+  void _notifyJoinComplete(
+    void Function(SessionJoinResult? result)? onComplete,
+    SessionJoinResult? result,
+  ) {
+    try {
+      onComplete?.call(result);
+    } catch (_) {
+      // Join instrumentation must not change the runtime outcome.
     }
   }
 

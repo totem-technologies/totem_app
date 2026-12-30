@@ -8,7 +8,7 @@ import 'package:totem_core/features/permissions/classify.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/policy.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 part 'media_permission_controller.g.dart';
 
@@ -121,7 +121,7 @@ class MediaPermissionController extends _$MediaPermissionController {
       });
 
   Future<MediaPermission> _request(MediaKind kind) async {
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.permissions',
       'request_started',
       data: {'kind': kind.name},
@@ -132,22 +132,22 @@ class MediaPermissionController extends _$MediaPermissionController {
       result = await _adapter.request(kind);
     } catch (error, stackTrace) {
       failed = true;
+      addBreadcrumb(
+        'session.permissions',
+        'request_failed',
+        data: {'kind': kind.name},
+      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
         message: 'Failed to request ${kind.name} permission',
-      );
-      addSessionBreadcrumb(
-        'session.permissions',
-        'request_failed',
-        data: {'kind': kind.name},
       );
     }
     if (!ref.mounted) return result ?? MediaPermission.unknown;
     if (result != null) _set(kind, result);
     final permission = _current[kind];
     if (!failed) {
-      addSessionBreadcrumb(
+      addBreadcrumb(
         'session.permissions',
         'request_result',
         data: {'kind': kind.name, 'permission': permission.name},
@@ -178,15 +178,7 @@ class MediaPermissionController extends _$MediaPermissionController {
       platform,
       deviceListed: deviceListed,
     );
-    ErrorHandler.report(
-      error,
-      stackTrace: stackTrace,
-      message: 'Failed to capture ${kind.name}',
-      disposition: failure == null
-          ? ErrorDisposition.unexpected
-          : ErrorDisposition.expected,
-    );
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.permissions',
       'capture_result',
       data: {
@@ -197,6 +189,14 @@ class MediaPermissionController extends _$MediaPermissionController {
           null => 'unknown_failure',
         },
       },
+    );
+    ErrorHandler.report(
+      error,
+      stackTrace: stackTrace,
+      message: 'Failed to capture ${kind.name}',
+      disposition: failure == null
+          ? ErrorDisposition.unexpected
+          : ErrorDisposition.expected,
     );
     switch (failure) {
       case PermissionRefused(:final permission):

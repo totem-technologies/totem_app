@@ -4,7 +4,7 @@ import 'package:totem_core/core/api/api_client/api_client.dart';
 import 'package:totem_core/features/permissions/media_control.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart';
 import 'package:totem_core/features/sessions/services/session_commands.dart';
-import 'package:totem_core/shared/session_breadcrumb.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 enum TurnAcceptance { accepted, acceptedDeviceUnavailable }
 
@@ -135,7 +135,7 @@ class SessionTurnService {
 
   Future<void> passTotem({String? customPrompt, int? sessionPromptId}) =>
       _commands.run((current) async {
-        addSessionBreadcrumb(
+        addBreadcrumb(
           'session.state',
           'Talking piece command requested',
           data: {'operation': 'pass'},
@@ -175,7 +175,7 @@ class SessionTurnService {
       });
 
   Future<TurnAcceptance> acceptTotem() => _commands.run((current) async {
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.state',
       'Talking piece command requested',
       data: {'operation': 'accept'},
@@ -222,7 +222,7 @@ class SessionTurnService {
     _commit(await backend.reorder(state().roomState.version, order), current);
   });
   Future<void> forcePassTotem() => _commands.run((current) async {
-    addSessionBreadcrumb(
+    addBreadcrumb(
       'session.state',
       'Talking piece command requested',
       data: {'operation': 'force_pass'},
