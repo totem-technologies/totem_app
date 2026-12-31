@@ -256,11 +256,6 @@ class SessionController extends _$SessionController {
       );
     }
 
-    if (previous.connectionState != state.connectionState &&
-        state.connectionState == RoomConnectionState.connecting) {
-      addBreadcrumb('session.connection', 'Session connection connecting');
-    }
-
     final previousRound = previous.roomState.roundNumber;
     final currentRound = state.roomState.roundNumber;
     if (previousRound != currentRound) {
@@ -338,6 +333,10 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Previous session runtime cleanup failed before rebuild',
+        diagnostics: {
+          'feature': 'session',
+          'operation': 'runtime_cleanup_before_rebuild',
+        },
       );
     });
     late final SessionRuntime ownedRuntime;
@@ -361,6 +360,7 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Session runtime operation failed',
+        diagnostics: {'feature': 'session', 'operation': 'runtime_operation'},
       ),
       onJoined: () {
         if (!ref.mounted || !identical(runtime, ownedRuntime)) return;
@@ -424,6 +424,7 @@ class SessionController extends _$SessionController {
             error,
             stackTrace: stackTrace,
             message: 'Failed to dispose session runtime',
+            diagnostics: {'feature': 'session', 'operation': 'runtime_dispose'},
           );
         }),
       );
@@ -480,6 +481,7 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Error updating participants list',
+        diagnostics: {'feature': 'session', 'operation': 'update_participants'},
       );
     }
   }
@@ -697,6 +699,7 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Failed to disconnect after session ended',
+        diagnostics: {'feature': 'session', 'operation': 'leave_after_end'},
       );
     }
   }
@@ -799,6 +802,10 @@ class SessionController extends _$SessionController {
         error,
         stackTrace: stackTrace,
         message: 'Error publishing initial session media',
+        diagnostics: {
+          'stage': 'initial_media_publication',
+          'error_type': error.runtimeType.toString(),
+        },
       );
       return SessionJoinResult.retryableFailure;
     }
@@ -830,6 +837,8 @@ class SessionController extends _$SessionController {
           'failure_kind': failure.kind.name,
           if (failure.connectionFailure case final connectionFailure?)
             'connection_failure': connectionFailure.name,
+        } else if (failure case final Object error) ...{
+          'error_type': error.runtimeType.toString(),
         },
       },
     );
@@ -875,15 +884,16 @@ class SessionController extends _$SessionController {
       return await _publishInitialMedia(joinMedia, attempt);
     } on SessionTransportFailure catch (error, stackTrace) {
       _lastJoinFailure = error;
-      addBreadcrumb(
-        'session.lifecycle',
-        'Session join error',
-        data: {'failure_kind': error.kind.name},
-      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
         message: 'Session transport connection failed',
+        diagnostics: {
+          'stage': 'session_transport_connection',
+          'failure_kind': error.kind.name,
+          if (error.connectionFailure case final connectionFailure?)
+            'connection_failure': connectionFailure.name,
+        },
       );
       if (error.connectionFailure ==
               SessionTransportConnectionFailure.timeout ||
@@ -897,15 +907,14 @@ class SessionController extends _$SessionController {
       return SessionJoinResult.fatalFailure;
     } catch (error, stackTrace) {
       _lastJoinFailure = error;
-      addBreadcrumb(
-        'session.lifecycle',
-        'Session join error',
-        data: {'error_type': error.runtimeType.toString()},
-      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
         message: 'Unexpected error occurred',
+        diagnostics: {
+          'stage': 'session_join',
+          'error_type': error.runtimeType.toString(),
+        },
       );
       return SessionJoinResult.retryableFailure;
     }

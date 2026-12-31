@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -22,10 +23,7 @@ Future<void> sharedMain(
   AsyncCallback init, {
   List<Override> providerOverrides = const [],
 }) async {
-  // Install Sentry's binding before anything else triggers binding init
-  // (e.g. AppConfig.build via rootBundle). SentryWidgetsFlutterBinding is
-  // a no-op if a different WidgetsBinding has already been created, so
-  // its frame-timing instrumentation requires being first.
+  // Sentry must install its binding first to collect frame timings.
   SentryWidgetsFlutterBinding.ensureInitialized();
   AppConfig.instance = await AppConfig.build();
 

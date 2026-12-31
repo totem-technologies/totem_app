@@ -198,6 +198,11 @@ class _ProfileImagePickerState extends ConsumerState<ProfileImagePicker> {
         error,
         stackTrace: stackTrace,
         message: 'Failed to update profile avatar',
+        diagnostics: {
+          'avatar_type': __state?.value,
+          'has_selected_image': _pickedImage != null,
+          'has_tie_dye_seed': _tieDyeSeed != null,
+        },
       );
     } finally {
       _uploadInProgress = false;
