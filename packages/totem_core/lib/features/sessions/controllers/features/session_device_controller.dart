@@ -663,9 +663,21 @@ class SessionDeviceController extends _$SessionDeviceController {
   String? get selectedAudioOutputDeviceId => _media.audioOutputDeviceId;
 
   Future<void> selectAudioOutputDevice(MediaDeviceInfo device) async {
+    String? previousDeviceId;
+    var previousDeviceKnown = false;
+    try {
+      previousDeviceId = selectedAudioOutputDeviceId;
+      previousDeviceKnown = true;
+    } catch (_) {}
     try {
       await _media.selectAudioOutput(device);
       _emitState();
+      try {
+        if (previousDeviceKnown &&
+            previousDeviceId != selectedAudioOutputDeviceId) {
+          addBreadcrumb('session.media', 'audio_output_selection_succeeded');
+        }
+      } catch (_) {}
     } catch (error, stackTrace) {
       addBreadcrumb('session.media', 'audio_output_selection_failed');
       logger.w(
@@ -716,9 +728,20 @@ class SessionDeviceController extends _$SessionDeviceController {
       final wasOn = _isOn(kind);
       try {
         await change();
+        if (!_disposed && _isLatest(kind, request)) {
+          addBreadcrumb(
+            'session.media',
+            'camera_switch_completed',
+            data: {'kind': kind.name},
+          );
+        }
       } catch (error, stackTrace) {
         if (_disposed) return;
-        addBreadcrumb('session.media', 'camera_switch_failed');
+        addBreadcrumb(
+          'session.media',
+          'camera_switch_failed',
+          data: {'kind': kind.name},
+        );
         final failure = await _permissions.recordCaptureFailure(
           kind,
           error,

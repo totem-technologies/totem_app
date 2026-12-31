@@ -96,17 +96,6 @@ class AnalyticsService {
       );
 
       await scope.setTag('user_type', user.isStaff == true ? 'staff' : 'user');
-      await scope.addBreadcrumb(
-        Breadcrumb(
-          message: 'User identified: ${user.email}',
-          level: SentryLevel.info,
-          category: 'user',
-          data: {
-            'user_id': user.slug.value,
-            'is_staff': user.isStaffOrDefault.toString(),
-          },
-        ),
-      );
     });
   }
 

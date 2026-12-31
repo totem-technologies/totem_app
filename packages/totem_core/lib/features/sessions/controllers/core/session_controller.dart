@@ -256,11 +256,6 @@ class SessionController extends _$SessionController {
       );
     }
 
-    if (previous.connectionState != state.connectionState &&
-        state.connectionState == RoomConnectionState.connecting) {
-      addBreadcrumb('session.connection', 'Session connection connecting');
-    }
-
     final previousRound = previous.roomState.roundNumber;
     final currentRound = state.roomState.roundNumber;
     if (previousRound != currentRound) {
@@ -830,6 +825,8 @@ class SessionController extends _$SessionController {
           'failure_kind': failure.kind.name,
           if (failure.connectionFailure case final connectionFailure?)
             'connection_failure': connectionFailure.name,
+        } else if (failure case final Object error) ...{
+          'error_type': error.runtimeType.toString(),
         },
       },
     );
@@ -875,11 +872,7 @@ class SessionController extends _$SessionController {
       return await _publishInitialMedia(joinMedia, attempt);
     } on SessionTransportFailure catch (error, stackTrace) {
       _lastJoinFailure = error;
-      addBreadcrumb(
-        'session.lifecycle',
-        'Session join error',
-        data: {'failure_kind': error.kind.name},
-      );
+
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -897,11 +890,7 @@ class SessionController extends _$SessionController {
       return SessionJoinResult.fatalFailure;
     } catch (error, stackTrace) {
       _lastJoinFailure = error;
-      addBreadcrumb(
-        'session.lifecycle',
-        'Session join error',
-        data: {'error_type': error.runtimeType.toString()},
-      );
+
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,

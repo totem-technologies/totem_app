@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import 'package:thermal/thermal.dart';
 import 'package:totem_app/features/auth/controllers/auth_controller.dart';
 import 'package:totem_app/features/auth/services/firebase_messaging_service.dart';
 import 'package:totem_app/features/auth/services/notifications_service.dart';
@@ -14,8 +17,10 @@ import 'package:totem_app/widgets/update_alert.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/core/config/app_config.dart';
 import 'package:totem_core/core/config/theme.dart';
+
 import 'package:totem_core/features/permissions/notification_permissions.dart';
 import 'package:totem_core/shared/assets.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared_main.dart';
 
@@ -58,6 +63,7 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
   late final GoRouter _router;
   late final AppTotemRouter _appRouter;
   late final NotificationInteractionHandler _notificationHandler;
+  StreamSubscription<ThermalStatus>? _thermalSubscription;
   bool _imagesPrecached = false;
 
   @override
@@ -67,6 +73,7 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
     _appRouter = TotemRouter.instance as AppTotemRouter;
     _router = _appRouter.createRouter(ref);
     _notificationHandler = _appRouter.handleSessionNotification;
+    _startThermalDiagnostics();
     NotificationsService.instance.attachInteractionHandler(
       _notificationHandler,
     );
@@ -77,6 +84,27 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
           .request()
           .whenComplete(notifications.refreshPermissionStatus),
     );
+  }
+
+  void _startThermalDiagnostics() {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+
+    try {
+      _thermalSubscription = Thermal().onThermalStatusChanged.distinct().listen(
+        (status) => addBreadcrumb(
+          'device.thermal',
+          'Thermal status changed',
+          data: {'status': status.name},
+        ),
+        onError: (Object _, StackTrace _) {},
+      );
+    } catch (_) {
+      // Device diagnostics must never affect app startup.
+    }
   }
 
   @override
@@ -99,6 +127,11 @@ class _AppState extends ConsumerState<TotemApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    try {
+      unawaited(_thermalSubscription?.cancel().catchError((Object _) {}));
+    } catch (_) {
+      // Device diagnostics must not affect app teardown.
+    }
     WidgetsBinding.instance.removeObserver(this);
     NotificationsService.instance.detachInteractionHandler(
       _notificationHandler,

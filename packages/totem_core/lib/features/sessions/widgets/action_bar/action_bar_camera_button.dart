@@ -17,6 +17,7 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/media/media_platform.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/totem_icons.dart';
 
 class ActionBarCameraSwitcherButton extends StatefulWidget {
@@ -614,6 +615,7 @@ class _SessionActionBarCameraButtonState
         await turnOnMedia(context, ref, devices.control(MediaKind.camera));
       }
     } catch (error, stackTrace) {
+      addBreadcrumb('session.controls', 'Camera control failed');
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
