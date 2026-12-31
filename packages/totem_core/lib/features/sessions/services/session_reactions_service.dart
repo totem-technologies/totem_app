@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:totem_core/features/sessions/services/session_packet_router.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 /// Typed protocol adapter; the existing reactions owner retains its throttle
 /// and bounded presentation state.
@@ -46,6 +47,7 @@ class SessionReactionsService {
             SessionTransportConnectionState.connected) {
       return;
     }
+    addBreadcrumb('session.controls', 'Reaction send requested');
     final generation = _generation;
     try {
       if (!await emit(connection.localIdentity!, emoji)) return;
@@ -63,6 +65,7 @@ class SessionReactionsService {
           )
           .timeout(const Duration(seconds: 5));
     } catch (error, stack) {
+      addBreadcrumb('session.controls', 'Reaction send failed');
       onError(error, stack);
     }
   }

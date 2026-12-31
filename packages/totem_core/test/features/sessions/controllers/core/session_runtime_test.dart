@@ -3,11 +3,18 @@ import 'dart:async';
 import 'package:checks/checks.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_poll_scheduler.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_runtime.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 import '../../transport/fake_session_transport.dart';
+
+class _FailingDisposeTransport extends FakeSessionTransport {
+  @override
+  Future<void> dispose() async => throw StateError('dispose failed');
+}
 
 class _Harness {
   _Harness({this.previousEntryCleanup});
@@ -91,6 +98,129 @@ void main() {
       await h.runtime.dispose();
     });
   }
+
+  test(
+    'join breadcrumbs reflect the completed single-flight outcome',
+    () async {
+      await Sentry.init((options) {
+        options.dsn = 'https://public@example.com/1';
+      });
+      try {
+        void record(SessionJoinResult? result) => addBreadcrumb(
+          'session.lifecycle',
+          result == SessionJoinResult.success
+              ? 'Session join succeeded'
+              : 'Session join failed',
+          data: {if (result case final result?) 'result': result.name},
+        );
+        List<Breadcrumb> outcomes() => Sentry.currentHub.scope.breadcrumbs
+            .where((breadcrumb) => breadcrumb.category == 'session.lifecycle')
+            .toList();
+        Future<void> clear() async {
+          await Sentry.configureScope((scope) => scope.clearBreadcrumbs());
+        }
+
+        final h = _Harness();
+        final gate = Completer<SessionJoinResult>();
+        final first = h.runtime.join(
+          operation: (_) => gate.future,
+          onComplete: record,
+        );
+        final second = h.runtime.join(
+          operation: (_) async => SessionJoinResult.fatalFailure,
+          onComplete: record,
+        );
+        gate.complete(SessionJoinResult.success);
+        check(await first).equals(SessionJoinResult.success);
+        check(await second).equals(SessionJoinResult.success);
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.message).equals('Session join succeeded');
+        await h.runtime.dispose();
+
+        await clear();
+        final early = _Harness();
+        await early.runtime.dispose();
+        check(
+          await early.runtime.join(
+            operation: (_) async => SessionJoinResult.success,
+            onComplete: record,
+          ),
+        ).equals(SessionJoinResult.retryableFailure);
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.data?['result']).equals('retryableFailure');
+
+        await clear();
+        final failed = _Harness();
+        await failed.runtime.dispose();
+        final failingTransport = _FailingDisposeTransport();
+        await failingTransport.connect('url', 'token');
+        final failedFuture = failed.runtime.join(
+          offer: ConnectedSessionLease(failingTransport),
+          operation: (_) async => SessionJoinResult.success,
+          onComplete: record,
+        );
+        await check(failedFuture).throws<StateError>();
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.message).equals('Session join failed');
+        check(outcomes().single.data?.containsKey('result')).equals(false);
+
+        await clear();
+        final adopted = _Harness();
+        final connection = FakeSessionTransport();
+        await connection.connect('url', 'token');
+        final lease = ConnectedSessionLease(connection);
+        check(
+          await adopted.runtime.join(
+            offer: lease,
+            operation: (_) async => SessionJoinResult.success,
+            onComplete: record,
+          ),
+        ).equals(SessionJoinResult.success);
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.message).equals('Session join succeeded');
+        await adopted.runtime.dispose();
+
+        await clear();
+        final cancelled = _Harness();
+        final pending = Completer<SessionJoinResult>();
+        final joining = cancelled.runtime.join(
+          operation: (_) => pending.future,
+          onComplete: record,
+        );
+        await cancelled.leave();
+        pending.complete(SessionJoinResult.success);
+        check(await joining).equals(SessionJoinResult.retryableFailure);
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.message).equals('Session join failed');
+        check(outcomes().single.data?['result']).equals('retryableFailure');
+        await cancelled.runtime.dispose();
+
+        await clear();
+        final finalized = _Harness();
+        var retainedAtCompletion = -1;
+        final finalResult = await finalized.runtime.join(
+          operation: (_) async => SessionJoinResult.success,
+          onComplete: (result) {
+            retainedAtCompletion = finalized.retained;
+            record(result);
+          },
+        );
+        check(finalResult).equals(SessionJoinResult.success);
+        check(retainedAtCompletion).equals(0);
+        await pumpEventQueue();
+        check(outcomes()).length.equals(1);
+        check(outcomes().single.data?['result']).equals(finalResult.name);
+        await finalized.runtime.dispose();
+      } finally {
+        await Sentry.close();
+      }
+    },
+  );
 
   test(
     'leave cancels pending connect; its late completion cannot affect a new entry',

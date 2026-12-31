@@ -34,6 +34,7 @@ import 'package:totem_core/features/sessions/services/session_packet_router.dart
 import 'package:totem_core/features/sessions/services/session_reaction_buffer.dart';
 import 'package:totem_core/features/sessions/services/session_reactions_service.dart';
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 import 'package:totem_core/shared/logger.dart';
 
 export 'package:totem_core/features/sessions/controllers/core/session_runtime.dart'
@@ -241,7 +242,51 @@ class SessionController extends _$SessionController {
   Future<void> disconnectFromRoom() => leave();
 
   void _dispatch(SessionEvent event) {
-    state = _stateReducer.reduceState(state, event);
+    final previous = state;
+    state = _stateReducer.reduceState(previous, event);
+
+    if (previous.phase != state.phase) {
+      addBreadcrumb(
+        'session.state',
+        'Session phase changed',
+        data: {
+          'previous_phase': previous.phase.name,
+          'current_phase': state.phase.name,
+        },
+      );
+    }
+
+    if (previous.connectionState != state.connectionState &&
+        state.connectionState == RoomConnectionState.connecting) {
+      addBreadcrumb('session.connection', 'Session connection connecting');
+    }
+
+    final previousRound = previous.roomState.roundNumber;
+    final currentRound = state.roomState.roundNumber;
+    if (previousRound != currentRound) {
+      addBreadcrumb(
+        'session.state',
+        'Session round changed',
+        data: {'previous_round': previousRound, 'current_round': currentRound},
+      );
+    }
+
+    try {
+      if (transport?.localIdentity case final localIdentity?) {
+        final wasLocalKeeper = previous.isKeeper(localIdentity);
+        final isLocalKeeper = state.isKeeper(localIdentity);
+        if (wasLocalKeeper != isLocalKeeper) {
+          addBreadcrumb(
+            'session.state',
+            'Local keeper role changed',
+            data: {
+              'was_local_keeper': wasLocalKeeper,
+              'is_local_keeper': isLocalKeeper,
+            },
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -475,6 +520,18 @@ class SessionController extends _$SessionController {
   }
 
   void _onError(SessionTransportFailure error) {
+    if (error.kind == SessionTransportFailureKind.connection ||
+        error.kind == SessionTransportFailureKind.mediaConnection) {
+      addBreadcrumb(
+        'session.connection',
+        'Session connection failed',
+        data: {
+          'kind': error.kind.name,
+          if (error.connectionFailure case final failure?)
+            'connection_failure': failure.name,
+        },
+      );
+    }
     _dispatch(SessionErrorChanged(compatibility.legacyCompatibleError(error)));
   }
 
@@ -574,6 +631,18 @@ class SessionController extends _$SessionController {
       final isUnexpected = error is AppDataException || error is StateError;
       if (isUnexpected ||
           _consecutivePollFailures >= _pollFailureReportThreshold) {
+        if ((isUnexpected && _consecutivePollFailures == 1) ||
+            _consecutivePollFailures == _pollFailureReportThreshold) {
+          addBreadcrumb(
+            'session.state',
+            'Session state sync failed',
+            data: {
+              'operation': 'poll_room_state',
+              'attempt_reconcile': attemptReconcile,
+              'consecutive_failures': _consecutivePollFailures,
+            },
+          );
+        }
         ErrorHandler.report(
           error,
           stackTrace: stackTrace,
@@ -619,6 +688,7 @@ class SessionController extends _$SessionController {
       identity == state.roomState.keeper;
 
   Future<void> _onSessionEnd() async {
+    addBreadcrumb('session.lifecycle', 'Session ended');
     logger.d('Session has ended. Cleaning up and disconnecting.');
     try {
       await leave();
@@ -736,9 +806,32 @@ class SessionController extends _$SessionController {
 
   Future<SessionJoinResult> join({SessionJoinMedia? joinMedia}) {
     _lastJoinFailure = null;
-    return runtime.join(
+    final owner = runtime;
+    if (!owner.isJoining) {
+      addBreadcrumb('session.lifecycle', 'Session join requested');
+    }
+    return owner.join(
       media: joinMedia,
       operation: (attempt) => _join(attempt, joinMedia),
+      onComplete: (result) =>
+          _recordJoinOutcome(result, failure: lastJoinFailure),
+    );
+  }
+
+  void _recordJoinOutcome(SessionJoinResult? result, {Object? failure}) {
+    addBreadcrumb(
+      'session.lifecycle',
+      result == SessionJoinResult.success
+          ? 'Session join succeeded'
+          : 'Session join failed',
+      data: {
+        if (result case final result?) 'result': result.name,
+        if (failure case final SessionTransportFailure failure) ...{
+          'failure_kind': failure.kind.name,
+          if (failure.connectionFailure case final connectionFailure?)
+            'connection_failure': connectionFailure.name,
+        },
+      },
     );
   }
 
@@ -782,6 +875,11 @@ class SessionController extends _$SessionController {
       return await _publishInitialMedia(joinMedia, attempt);
     } on SessionTransportFailure catch (error, stackTrace) {
       _lastJoinFailure = error;
+      addBreadcrumb(
+        'session.lifecycle',
+        'Session join error',
+        data: {'failure_kind': error.kind.name},
+      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -799,6 +897,11 @@ class SessionController extends _$SessionController {
       return SessionJoinResult.fatalFailure;
     } catch (error, stackTrace) {
       _lastJoinFailure = error;
+      addBreadcrumb(
+        'session.lifecycle',
+        'Session join error',
+        data: {'error_type': error.runtimeType.toString()},
+      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -885,8 +988,15 @@ class SessionController extends _$SessionController {
   Future<void> leave() {
     final owner = runtime;
     if (owner.leaving case final pending?) return pending;
+    addBreadcrumb('session.lifecycle', 'Session departure started');
     final entry = owner.entryIdentity;
     final leaving = owner.leave(disconnect: _disconnect);
+    unawaited(
+      leaving.then<void>(
+        (_) => addBreadcrumb('session.lifecycle', 'Session departure finished'),
+        onError: (Object _, StackTrace _) {},
+      ),
+    );
     unawaited(
       leaving
           .whenComplete(() {
@@ -924,6 +1034,7 @@ class SessionController extends _$SessionController {
 
   Future<void> _performCleanup(SessionRuntime owner) async {
     if (!identical(runtime, owner)) return;
+
     logger.d('Disposing SessionService and closing connections.');
 
     _admittedMediaRecipients = null;
@@ -996,6 +1107,7 @@ class SessionController extends _$SessionController {
   }) => runtime.join(
     media: joinMedia,
     offer: lease,
+    onComplete: _recordJoinOutcome,
     operation: (attempt) async {
       _dispatch(
         const ConnectionChanged(
@@ -1053,14 +1165,40 @@ class SessionController extends _$SessionController {
         switch (state) {
           case SessionTransportConnectionState.connected:
             if (!reconnected) {
+              if (this.state.connectionState != RoomConnectionState.connected) {
+                addBreadcrumb(
+                  'session.connection',
+                  'Session connection connected',
+                );
+              }
               _onConnected();
             } else {
+              if (this.state.connection.isReconnecting) {
+                addBreadcrumb(
+                  'session.connection',
+                  'Session connection reconnected',
+                );
+              }
               _setReconnecting(isReconnecting: false);
               _applyMediaSubscriptionPermissions(force: true);
             }
           case SessionTransportConnectionState.reconnecting:
+            if (!this.state.connection.isReconnecting) {
+              addBreadcrumb(
+                'session.connection',
+                'Session connection reconnecting',
+              );
+            }
             _setReconnecting(isReconnecting: true);
           case SessionTransportConnectionState.disconnected:
+            if (this.state.connectionState !=
+                RoomConnectionState.disconnected) {
+              addBreadcrumb(
+                'session.connection',
+                'Session connection disconnected',
+                data: {if (reason != null) 'reason': reason.name},
+              );
+            }
             if (reason != null) {
               _dispatch(
                 SessionErrorChanged(
