@@ -193,6 +193,7 @@ class SessionAdmissionService extends ChangeNotifier {
         error,
         stackTrace: stack,
         message: 'Admission shutdown failed',
+        diagnostics: {'feature': 'session_admission', 'operation': 'shutdown'},
       );
     }
 
@@ -322,6 +323,10 @@ class SessionAdmissionService extends ChangeNotifier {
           failure,
           stackTrace: stackTrace,
           message: 'Could not synchronize admission',
+          diagnostics: {
+            'feature': 'session_admission',
+            'operation': 'sync_admitted_identities',
+          },
         );
       }),
     );

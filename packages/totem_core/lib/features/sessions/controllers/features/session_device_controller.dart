@@ -379,6 +379,7 @@ class SessionDeviceController extends _$SessionDeviceController {
             error,
             stackTrace: stackTrace,
             message: 'Failed to turn off the ${kind.name}',
+            diagnostics: {'kind': kind.name, 'operation': 'turn_off'},
           );
         }
       }
@@ -560,6 +561,7 @@ class SessionDeviceController extends _$SessionDeviceController {
         error,
         stackTrace: stackTrace,
         message: 'Failed to setup device change listener',
+        diagnostics: {'operation': 'setup_device_change_listener'},
       );
     } finally {
       if (_isDeviceListenerSetupCurrent(generation)) {
@@ -726,14 +728,27 @@ class SessionDeviceController extends _$SessionDeviceController {
     return _enqueue(kind, () async {
       if (_disposed) return;
       final wasOn = _isOn(kind);
+      CameraFacing? previousFacing;
+      try {
+        previousFacing = _media.cameraFacing;
+      } catch (_) {}
       try {
         await change();
         if (!_disposed && _isLatest(kind, request)) {
-          addBreadcrumb(
-            'session.media',
-            'camera_switch_completed',
-            data: {'kind': kind.name},
-          );
+          try {
+            final facing = _media.cameraFacing;
+            if (previousFacing != null &&
+                facing != null &&
+                facing != previousFacing) {
+              addBreadcrumb(
+                'session.media',
+                'camera_switch_completed',
+                data: {'kind': kind.name, 'facing': facing.name},
+              );
+            }
+          } catch (_) {
+            // Telemetry must not change the result of the media operation.
+          }
         }
       } catch (error, stackTrace) {
         if (_disposed) return;
@@ -760,6 +775,7 @@ class SessionDeviceController extends _$SessionDeviceController {
             error,
             stackTrace: stackTrace,
             message: 'Failed to turn off the camera after a failed switch',
+            diagnostics: {'kind': kind.name, 'operation': 'switch_cleanup'},
           );
         }
       } finally {

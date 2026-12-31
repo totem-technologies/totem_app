@@ -104,6 +104,7 @@ class MediaPermissionController extends _$MediaPermissionController {
         error,
         stackTrace: stackTrace,
         message: 'Failed to query ${kind.name} permission',
+        diagnostics: {'kind': kind.name, 'operation': 'query'},
       );
       return null;
     }
@@ -141,6 +142,7 @@ class MediaPermissionController extends _$MediaPermissionController {
         error,
         stackTrace: stackTrace,
         message: 'Failed to request ${kind.name} permission',
+        diagnostics: {'kind': kind.name, 'operation': 'request'},
       );
     }
     if (!ref.mounted) return result ?? MediaPermission.unknown;
@@ -197,6 +199,21 @@ class MediaPermissionController extends _$MediaPermissionController {
       disposition: failure == null
           ? ErrorDisposition.unexpected
           : ErrorDisposition.expected,
+      diagnostics: {
+        'kind': kind.name,
+        'platform': switch (platform) {
+          IosApp() => 'ios',
+          AndroidApp() => 'android',
+          WebPlatform() => 'web',
+          OtherPlatform() => 'other',
+        },
+        'result': switch (failure) {
+          PermissionRefused() => 'refused',
+          DeviceFailed() => 'device_failed',
+          null => 'unknown_failure',
+        },
+        if (needsDeviceList) 'device_listed': deviceListed,
+      },
     );
     switch (failure) {
       case PermissionRefused(:final permission):
@@ -239,6 +256,7 @@ class MediaPermissionController extends _$MediaPermissionController {
         error,
         stackTrace: stackTrace,
         message: 'Failed to open app settings',
+        diagnostics: {'operation': 'open_settings'},
       );
       return false;
     }

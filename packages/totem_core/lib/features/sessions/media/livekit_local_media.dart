@@ -433,6 +433,7 @@ class LiveKitLocalMedia implements LocalMedia {
             error,
             stackTrace: stackTrace,
             message: 'Failed to $step a camera that could not be published',
+            diagnostics: {'kind': 'camera', 'operation': step},
           );
         }
       }

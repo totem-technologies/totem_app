@@ -23,7 +23,8 @@ Future<void> sharedMain(
   AsyncCallback init, {
   List<Override> providerOverrides = const [],
 }) async {
-  WidgetsFlutterBinding.ensureInitialized();
+  // Sentry must install its binding first to collect frame timings.
+  SentryWidgetsFlutterBinding.ensureInitialized();
   AppConfig.instance = await AppConfig.build();
 
   try {

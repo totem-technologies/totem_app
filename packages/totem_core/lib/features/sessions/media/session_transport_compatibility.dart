@@ -73,6 +73,7 @@ Future<void> releaseRejectedLegacyRoom(LegacySessionRoom room) async {
       error,
       stackTrace: stackTrace,
       message: 'Failed to disconnect rejected session room',
+      diagnostics: {'operation': 'disconnect_rejected_room'},
     );
   }
   try {
@@ -82,6 +83,7 @@ Future<void> releaseRejectedLegacyRoom(LegacySessionRoom room) async {
       error,
       stackTrace: stackTrace,
       message: 'Failed to dispose rejected session room',
+      diagnostics: {'operation': 'dispose_rejected_room'},
     );
   }
 }

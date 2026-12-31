@@ -12,6 +12,7 @@ import 'package:livekit_client/livekit_client.dart'
 import 'package:livekit_client/livekit_client.dart'
     hide ConnectionState, SessionOptions;
 import 'package:mocktail/mocktail.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:totem_core/auth/controllers/auth_controller.dart';
 import 'package:totem_core/auth/models/auth_state.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
@@ -350,6 +351,116 @@ void main() {
   });
 
   group('SessionController', () {
+    test(
+      'join error diagnostics are attached to the captured Sentry event',
+      () async {
+        final capturedEvents = <SentryEvent>[];
+        await Sentry.init((options) {
+          options
+            ..dsn = 'https://public@example.com/1'
+            ..beforeSend = (event, hint) {
+              capturedEvents.add(event);
+              return null;
+            };
+        });
+        try {
+          const options = SessionOptions(
+            sessionSlug: 'diagnostic-session',
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: false,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+            speakerEnabled: true,
+          );
+          final factory = FakeSessionTransportFactory(
+            configure: (transport) {
+              transport.connectFailure = Exception('connect failed');
+            },
+          );
+          final controller = _transportController(options, factory);
+
+          check(
+            await controller.join(),
+          ).equals(SessionJoinResult.retryableFailure);
+          await pumpEventQueue();
+
+          var diagnostics =
+              capturedEvents.single.contexts['diagnostics']
+                  as Map<String, dynamic>;
+          check(diagnostics['stage']).equals('session_join');
+          check(diagnostics['error_type']).equals('_Exception');
+
+          capturedEvents.clear();
+          const connectionOptions = SessionOptions(
+            sessionSlug: 'typed-connection-diagnostic-session',
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: false,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+            speakerEnabled: true,
+          );
+          final connectionFactory = FakeSessionTransportFactory(
+            configure: (transport) {
+              transport.connectFailure = const SessionTransportFailure(
+                SessionTransportFailureKind.connection,
+                'connection rejected',
+                cause: 'test rejection',
+                stackTrace: StackTrace.empty,
+                connectionFailure: SessionTransportConnectionFailure.internal,
+              );
+            },
+          );
+          final connectionController = _transportController(
+            connectionOptions,
+            connectionFactory,
+          );
+
+          check(
+            await connectionController.join(),
+          ).equals(SessionJoinResult.fatalFailure);
+          await pumpEventQueue();
+
+          diagnostics =
+              capturedEvents.single.contexts['diagnostics']
+                  as Map<String, dynamic>;
+          check(diagnostics['stage']).equals('session_transport_connection');
+          check(diagnostics['failure_kind']).equals('connection');
+          check(diagnostics['connection_failure']).equals('internal');
+
+          capturedEvents.clear();
+          const mediaOptions = SessionOptions(
+            sessionSlug: 'initial-media-diagnostic-session',
+            token: 'test-token',
+            cameraEnabled: false,
+            microphoneEnabled: true,
+            cameraOptions: SessionController.defaultCameraCaptureOptions,
+            speakerEnabled: true,
+          );
+          final mediaFactory = FakeSessionTransportFactory();
+          mediaFactory.localMedia.onMicrophoneCommand = (_) async {
+            throw Exception('initial microphone publication failed');
+          };
+          final mediaController = _transportController(
+            mediaOptions,
+            mediaFactory,
+          );
+
+          check(
+            await mediaController.join(),
+          ).equals(SessionJoinResult.retryableFailure);
+          await pumpEventQueue();
+
+          diagnostics =
+              capturedEvents.single.contexts['diagnostics']
+                  as Map<String, dynamic>;
+          check(diagnostics['stage']).equals('initial_media_publication');
+          check(diagnostics['error_type']).equals('_Exception');
+        } finally {
+          await Sentry.close();
+        }
+      },
+    );
+
     group('Connection Lifecycle', () {
       test(
         'production join uses the injected transport factory and typed lifecycle events',
