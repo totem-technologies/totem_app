@@ -49,6 +49,8 @@ jobs:
         with:
           firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
           flavor: staging
+      - name: Verify core tests exist
+        run: find packages/totem_core/test -type f -name '*_test.dart' -print -quit | grep -q .
       - run: make test-core TEST_ARGS='--shard-index=${{ matrix.shard }} --total-shards=4'
 
   web:
@@ -65,6 +67,8 @@ jobs:
         with:
           firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
           flavor: staging
+      - name: Verify web tests exist
+        run: find packages/totem_web/test -type f -name '*_test.dart' -print -quit | grep -q .
       # Very Good's optimizer-based sharding cannot be used with Chrome.
       - name: Run Chrome tests
         working-directory: packages/totem_web
@@ -78,16 +82,18 @@ jobs:
       fail-fast: false
       matrix:
         suite:
-          - {name: App, target: test-app}
-          - {name: Widgetbook, target: test-widgetbook}
-          - {name: Benchmark, target: test-benchmark}
-          - {name: Scripts, target: test-scripts}
+          - {name: App, target: test-app, tests: packages/totem_app/test}
+          - {name: Widgetbook, target: test-widgetbook, tests: packages/totem_widgetbook/test}
+          - {name: Benchmark, target: test-benchmark, tests: packages/totem_benchmark/test}
+          - {name: Scripts, target: test-scripts, tests: test}
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-environment
         with:
           firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
           flavor: staging
+      - name: Verify suite tests exist
+        run: find ${{ matrix.suite.tests }} -type f -name '*_test.dart' -print -quit | grep -q .
       - run: make ${{ matrix.suite.target }}
       - name: Test Google Play upload helper
         if: ${{ matrix.suite.target == 'test-scripts' }}
