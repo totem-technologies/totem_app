@@ -11,21 +11,106 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  package-analysis:
-    name: Flutter analysis and tests
+  analysis:
+    name: Workspace analysis
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-
-      - name: Setup build environment
-        uses: ./.github/actions/setup-environment
+      - uses: ./.github/actions/setup-environment
         with:
           firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
           flavor: staging
+      - run: dart analyze --fatal-infos packages
 
-      - name: Run lint
-        run: make lint PREPARE_PUB=false
+  custom-checks:
+    name: Custom lint checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-environment
+        with:
+          firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
+          flavor: staging
+      - run: make lint-custom
 
-      - name: Run tests
-        run: make test PREPARE_PUB=false
+  core:
+    name: Core tests (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-environment
+        with:
+          firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
+          flavor: staging
+      - run: make test-core TEST_ARGS='--shard-index=${{ matrix.shard }} --total-shards=4'
+
+  web:
+    name: Chrome tests (shard ${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-environment
+        with:
+          firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
+          flavor: staging
+      # Very Good's optimizer-based sharding cannot be used with Chrome.
+      - name: Run Chrome tests
+        working-directory: packages/totem_web
+        run: flutter test --no-pub --platform=chrome --total-shards=2 --shard-index=${{ matrix.shard }}
+
+  native:
+    name: ${{ matrix.suite.name }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - {name: App, target: test-app}
+          - {name: Widgetbook, target: test-widgetbook}
+          - {name: Benchmark, target: test-benchmark}
+          - {name: Scripts, target: test-scripts}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-environment
+        with:
+          firebase_options: ${{ secrets.FIREBASE_OPTIONS_B64 }}
+          flavor: staging
+      - run: make ${{ matrix.suite.target }}
+      - name: Test Google Play upload helper
+        if: ${{ matrix.suite.target == 'test-scripts' }}
+        run: node --test .github/scripts/google-play-upload.test.mjs
+
+  required-validation:
+    name: Required validation
+    if: ${{ always() }}
+    needs: [analysis, custom-checks, core, web, native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          ANALYSIS: ${{ needs.analysis.result }}
+          CUSTOM_CHECKS: ${{ needs['custom-checks'].result }}
+          CORE: ${{ needs.core.result }}
+          WEB: ${{ needs.web.result }}
+          NATIVE: ${{ needs.native.result }}
+        run: |
+          for result in "$ANALYSIS" "$CUSTOM_CHECKS" "$CORE" "$WEB" "$NATIVE"; do
+            if [ "$result" != success ]; then
+              echo "A required validation job did not succeed: $result"
+              exit 1
+            fi
+          done

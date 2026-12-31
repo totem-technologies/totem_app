@@ -1,4 +1,4 @@
-.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-scripts lint lint-native lint-web lint-custom format lint-staged-custom test-changed ensure-very-good generate_api_models githooks flutterfire release
+.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-core-flutter test-scripts lint lint-native lint-web lint-custom format lint-staged-custom test-changed ensure-very-good generate_api_models githooks flutterfire release
 
 APP_DIR := packages/totem_app
 CORE_DIR := packages/totem_core
@@ -179,6 +179,10 @@ test-app: ensure-very-good
 test-core: ensure-very-good
 	@echo "Running core tests..."
 	cd $(CORE_DIR) && $(TEST_COMMAND) $(TEST_CORE_VERY_GOOD_EXCLUDES) $(TEST_ARGS)
+
+# Plain Flutter remains available when it is faster on a developer's machine.
+test-core-flutter:
+	cd $(CORE_DIR) && $(FLUTTER) test --no-pub $(TEST_ARGS)
 
 test-scripts: ensure-very-good
 	$(TEST_COMMAND) $(TEST_ARGS)

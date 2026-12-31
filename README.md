@@ -63,7 +63,13 @@ Run an individual package suite with `make test-core`, `make test-app`,
 script tests with `make test-scripts`. Run one file with, for example,
 `make test-core TEST_ARGS=test/core/services/cache_service_test.dart`; targeted
 Very Good runs use the unoptimized path. Test targets use `--no-pub` by default,
-so resolve workspace dependencies once with `flutter pub get`.
+so resolve workspace dependencies once with `flutter pub get`. For a plain
+Flutter core run, use `make test-core-flutter` (also accepts `TEST_ARGS`).
+
+CI runs workspace analysis, custom checks, four Very Good core shards, two
+Flutter Chrome shards, and the remaining package/script suites in parallel.
+The `Required validation` check succeeds only when every validation job succeeds;
+configure branch rules to require that check.
 
 The [Makefile](Makefile) contains additional commands. The codebase has a
 [mobile app](packages/totem_app), [web client](packages/totem_web), and
