@@ -6,6 +6,31 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../scripts/web_build.dart';
 
 void main() {
+  test('patches the bootstrap script and its inline HTML copy', () {
+    const marker = 'r.type="application/javascript",s&&(r.nonce=s);let t=e;';
+    const replacement =
+        'r.type="application/javascript",r.crossOrigin="anonymous",'
+        's&&(r.nonce=s);let t=e;';
+    check(
+      patchCrossOriginScriptTag('bootstrap: $marker'),
+    ).equals('bootstrap: $replacement');
+    check(
+      patchCrossOriginScriptTag('<script>$marker</script>'),
+    ).equals('<script>$replacement</script>');
+  });
+
+  test('fails closed when the generated Flutter loader shape changes', () {
+    for (final generatedLoader in [
+      'no loader marker',
+      'r.type="application/javascript",s&&(r.nonce=s);let t=e; '
+          'r.type="application/javascript",s&&(r.nonce=s);let t=e;',
+    ]) {
+      check(
+        () => patchCrossOriginScriptTag(generatedLoader),
+      ).throws<StateError>();
+    }
+  });
+
   test('selects Flutter from the Dart SDK rather than PATH', () {
     final separator = Platform.pathSeparator;
     for (final root in ['/ci/flutter', '/home/user/custom/versions/3.50.0']) {

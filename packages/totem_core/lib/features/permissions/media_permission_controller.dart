@@ -8,6 +8,7 @@ import 'package:totem_core/features/permissions/classify.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/policy.dart';
+import 'package:totem_core/shared/breadcrumb.dart';
 
 part 'media_permission_controller.g.dart';
 
@@ -120,10 +121,22 @@ class MediaPermissionController extends _$MediaPermissionController {
       });
 
   Future<MediaPermission> _request(MediaKind kind) async {
+    addBreadcrumb(
+      'session.permissions',
+      'request_started',
+      data: {'kind': kind.name},
+    );
     MediaPermission? result;
+    var failed = false;
     try {
       result = await _adapter.request(kind);
     } catch (error, stackTrace) {
+      failed = true;
+      addBreadcrumb(
+        'session.permissions',
+        'request_failed',
+        data: {'kind': kind.name},
+      );
       ErrorHandler.logError(
         error,
         stackTrace: stackTrace,
@@ -132,7 +145,15 @@ class MediaPermissionController extends _$MediaPermissionController {
     }
     if (!ref.mounted) return result ?? MediaPermission.unknown;
     if (result != null) _set(kind, result);
-    return _current[kind];
+    final permission = _current[kind];
+    if (!failed) {
+      addBreadcrumb(
+        'session.permissions',
+        'request_result',
+        data: {'kind': kind.name, 'permission': permission.name},
+      );
+    }
+    return permission;
   }
 
   /// A capture of [kind] started, which proves it's allowed, whatever a
@@ -156,6 +177,18 @@ class MediaPermissionController extends _$MediaPermissionController {
       error,
       platform,
       deviceListed: deviceListed,
+    );
+    addBreadcrumb(
+      'session.permissions',
+      'capture_result',
+      data: {
+        'kind': kind.name,
+        'result': switch (failure) {
+          PermissionRefused() => 'refused',
+          DeviceFailed() => 'device_failed',
+          null => 'unknown_failure',
+        },
+      },
     );
     ErrorHandler.report(
       error,

@@ -1,4 +1,4 @@
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 import 'package:checks/checks.dart';
 import 'package:flutter/foundation.dart';
@@ -50,6 +50,31 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Unavailable action'));
     await tester.pump();
     check(taps).equals(1);
+  });
+
+  testWidgets('semantic activation invokes the enabled action', (tester) async {
+    var taps = 0;
+    final semantics = tester.ensureSemantics();
+    await pumpBar(
+      tester,
+      child: ActionBarButton(
+        semanticsLabel: 'Activate action',
+        onPressed: () => taps++,
+        child: const Icon(Icons.message),
+      ),
+    );
+
+    final action = find.semantics.byLabel('Activate action');
+    check(
+      action.evaluate().single.getSemanticsData().hasAction(
+        SemanticsAction.tap,
+      ),
+    ).isTrue();
+    tester.semantics.tap(action);
+    await tester.pump();
+
+    check(taps).equals(1);
+    semantics.dispose();
   });
 
   testWidgets('disabling a pressed action cancels it and allows later taps', (

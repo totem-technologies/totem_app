@@ -23,6 +23,7 @@ import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_chat_
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_emoji_button.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_mic_button.dart';
 import 'package:totem_core/features/sessions/widgets/session_dock_surface.dart';
+
 import 'package:totem_core/shared/totem_icons.dart';
 import 'package:totem_core/shared/widgets/viewport_resolver.dart';
 
@@ -221,6 +222,7 @@ class _ActionBarButtonState extends State<ActionBarButton> {
 
     return Semantics(
       button: true,
+      onTap: _enabled ? widget.onPressed : null,
       label: widget.semanticsLabel,
       hint: widget.semanticsHint,
       enabled: _enabled,

@@ -23,6 +23,10 @@ const _assetBase = {
 };
 
 const _sourceMapMarker = '//# sourceMappingURL=flutter.js.map';
+const _crossOriginScriptTagMarker =
+    'r.type="application/javascript",s&&(r.nonce=s);let t=e;';
+const _crossOriginScriptTagReplacement =
+    'r.type="application/javascript",r.crossOrigin="anonymous",s&&(r.nonce=s);let t=e;';
 const _cloudflareStaticAssetLimit = 25 * 1024 * 1024;
 
 Future<void> main() async {
@@ -98,7 +102,33 @@ Future<void> main() async {
 
   final buildDirectory = Directory('$webDir/build/web');
   if (hasSentryRelease) _verifyAndReportSourceMaps(buildDirectory);
+  // index.html embeds flutter_bootstrap.js; patch both deployable forms. Leave
+  // flutter.js untouched because changing it would invalidate flutter.js.map.
+  for (final loader in ['flutter_bootstrap.js', 'index.html']) {
+    final file = File('${buildDirectory.path}/$loader');
+    try {
+      file.writeAsStringSync(
+        patchCrossOriginScriptTag(file.readAsStringSync()),
+      );
+    } on StateError catch (error) {
+      stderr.writeln('web_build: ${error.message}');
+      exit(1);
+    }
+  }
   _stripInlinedSourceMap(File('${buildDirectory.path}/index.html'));
+}
+
+String patchCrossOriginScriptTag(String source) {
+  final matches = _crossOriginScriptTagMarker.allMatches(source).length;
+  if (matches != 1) {
+    throw StateError(
+      'expected exactly one Flutter loader script-tag marker, found $matches.',
+    );
+  }
+  return source.replaceFirst(
+    _crossOriginScriptTagMarker,
+    _crossOriginScriptTagReplacement,
+  );
 }
 
 String? assetBaseForEnvironment(String? environment) => _assetBase[environment];
