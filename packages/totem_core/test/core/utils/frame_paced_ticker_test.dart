@@ -1,37 +1,45 @@
 import 'package:checks/checks.dart';
-import 'package:flutter/scheduler.dart';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/core/utils/frame_paced_ticker.dart';
 
 void main() {
-  testWidgets(
-    'staggered tickers share at most 15 requested frames per second',
-    (tester) async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      final frames = <Duration>{};
-      final tickers = <Ticker>[];
-      for (var i = 0; i < 6; i++) {
-        tickers.add(
-          FramePacedTicker(
-            (_) => frames.add(tester.binding.currentFrameTimeStamp),
-          )..start(),
-        );
-        await tester.pump(const Duration(milliseconds: 3));
-      }
-      for (var i = 0; i < 120; i++) {
-        await tester.pump(const Duration(microseconds: 8333));
-      }
-      check(frames.length).isGreaterOrEqual(14);
-      check(frames.length).isLessOrEqual(16);
-      for (final ticker in tickers) {
-        ticker.dispose();
-      }
-      await tester.pump();
-      check(tester.binding.hasScheduledFrame).isFalse();
-      check(tester.binding.transientCallbackCount).equals(0);
-    },
-  );
+  testWidgets('tickers share pacing and stop scheduling after disposal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    final firstFrames = <Duration>[];
+    final secondFrames = <Duration>[];
+    final first = FramePacedTicker(
+      (_) => firstFrames.add(tester.binding.currentFrameTimeStamp),
+    )..start();
+    final second = FramePacedTicker(
+      (_) => secondFrames.add(tester.binding.currentFrameTimeStamp),
+    )..start();
+
+    await tester.pump(
+      FramePacedTicker.interval - const Duration(microseconds: 1),
+    );
+    check(firstFrames).isEmpty();
+    check(secondFrames).isEmpty();
+    await tester.pump(const Duration(microseconds: 1));
+    check(firstFrames.length).equals(1);
+    check(secondFrames).deepEquals(firstFrames);
+    await tester.pump(const Duration(milliseconds: 10));
+    check(firstFrames.length).equals(1);
+
+    first.dispose();
+    final firstTickCount = firstFrames.length;
+    await tester.pump(FramePacedTicker.interval);
+    check(firstFrames.length).equals(firstTickCount);
+    check(secondFrames.length).isGreaterThan(firstTickCount);
+
+    second.dispose();
+    await tester.pump();
+    check(tester.binding.hasScheduledFrame).isFalse();
+    check(tester.binding.transientCallbackCount).equals(0);
+  });
 
   testWidgets('mute, resume and disposal cancel deferred work', (tester) async {
     await tester.pumpWidget(const SizedBox.shrink());

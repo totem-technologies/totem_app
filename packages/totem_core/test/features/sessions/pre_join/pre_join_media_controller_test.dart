@@ -570,13 +570,7 @@ void main() {
 
       foreground.emit(false);
       factory.gate.complete();
-      for (
-        var attempt = 0;
-        attempt < 20 && factory.videoTracks.isEmpty;
-        attempt++
-      ) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await pumpEventQueue();
 
       final staleTrack = factory.videoTracks.single;
       verify(staleTrack.stop).called(1);
@@ -717,13 +711,7 @@ void main() {
     final factory = _DelayedMicrophoneFactory();
     final container = _createContainer(factory);
     addTearDown(container.dispose);
-    for (
-      var attempt = 0;
-      attempt < 20 && !factory.microphoneRequested;
-      attempt++
-    ) {
-      await Future<void>.delayed(Duration.zero);
-    }
+    await pumpEventQueue();
 
     final controller = container.read(
       preJoinMediaControllerProvider(_sessionSlug).notifier,

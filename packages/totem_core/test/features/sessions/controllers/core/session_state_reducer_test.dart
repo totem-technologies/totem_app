@@ -299,16 +299,22 @@ void main() {
             );
             check(speaking.turnStartedAt).isNotNull();
 
-            for (final status in [RoomStatus.waitingRoom, RoomStatus.ended]) {
-              final inactive = reducer.reduceState(
-                speaking,
-                RoomStateChanged(
-                  active.copyWith(version: 2, status: status),
-                  observedAt: DateTime.utc(2026),
-                ),
-              );
-              check(inactive.turnStartedAt).isNull();
-            }
+            final waitingRoom = reducer.reduceState(
+              speaking,
+              RoomStateChanged(
+                active.copyWith(version: 2, status: RoomStatus.waitingRoom),
+                observedAt: DateTime.utc(2026),
+              ),
+            );
+            check(waitingRoom.turnStartedAt).isNull();
+            final ended = reducer.reduceState(
+              speaking,
+              RoomStateChanged(
+                active.copyWith(version: 2, status: RoomStatus.ended),
+                observedAt: DateTime.utc(2026),
+              ),
+            );
+            check(ended.turnStartedAt).isNull();
           });
 
           test('keeps existing stamp when same speaker continues', () {
@@ -425,16 +431,22 @@ void main() {
           observedAt: DateTime.utc(2026),
         ),
       );
-      for (final version in [4, 5]) {
-        final rejected = reducer.reduceState(
-          accepted,
-          RoomStateChanged(
-            _roomState().copyWith(version: version),
-            observedAt: DateTime.utc(2027),
-          ),
-        );
-        check(rejected).identicalTo(accepted);
-      }
+      final stale = reducer.reduceState(
+        accepted,
+        RoomStateChanged(
+          _roomState().copyWith(version: 4),
+          observedAt: DateTime.utc(2027),
+        ),
+      );
+      check(stale).identicalTo(accepted);
+      final duplicate = reducer.reduceState(
+        accepted,
+        RoomStateChanged(
+          _roomState().copyWith(version: 5),
+          observedAt: DateTime.utc(2027),
+        ),
+      );
+      check(duplicate).identicalTo(accepted);
       final ended = reducer.reduceState(
         accepted,
         RoomStateChanged(

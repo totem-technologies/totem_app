@@ -249,7 +249,8 @@ void main() {
           ..elapse(const Duration(seconds: 2))
           ..flushMicrotasks();
         check(connection.publications).length.equals(5);
-        for (final publication in connection.publications) {
+        void checkJoinOutcomeAt(int index) {
+          final publication = connection.publications[index];
           final packet = AdmissionProtocol.decode(
             publication.bytes,
             senderIdentity: 'guest',
@@ -260,6 +261,12 @@ void main() {
           check(packet?.recipientIdentity).equals('keeper');
           check(publication.recipients).deepEquals(['keeper']);
         }
+
+        checkJoinOutcomeAt(0);
+        checkJoinOutcomeAt(1);
+        checkJoinOutcomeAt(2);
+        checkJoinOutcomeAt(3);
+        checkJoinOutcomeAt(4);
         unawaited(channel.dispose());
         unawaited(connection.dispose());
         clock.flushMicrotasks();

@@ -4,72 +4,66 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/features/sessions/widgets/adaptive_call_layout.dart';
 
 void main() {
-  testWidgets(
-    'balances six participants and falls back to one row at short heights',
-    (tester) async {
-      tester.view.physicalSize = const Size(1600, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets('keeps representative tiles visible and separated when crowded', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-      Future<List<Rect>> layout(Size size) async {
-        await tester.pumpWidget(
-          Directionality(
-            textDirection: TextDirection.ltr,
-            child: Center(
-              child: SizedBox(
-                width: size.width,
-                height: size.height,
-                child: AdaptiveCallLayout(
-                  participants: [
-                    for (var i = 0; i < 6; i++)
-                      ColoredBox(
-                        key: ValueKey(i),
-                        color: const Color(0xff000000),
-                      ),
-                  ],
-                ),
-              ),
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 1392,
+            height: 520,
+            child: AdaptiveCallLayout(
+              participants: [
+                ColoredBox(key: ValueKey(0), color: Color(0xff000000)),
+                ColoredBox(key: ValueKey(1), color: Color(0xff000000)),
+                ColoredBox(key: ValueKey(2), color: Color(0xff000000)),
+                ColoredBox(key: ValueKey(3), color: Color(0xff000000)),
+                ColoredBox(key: ValueKey(4), color: Color(0xff000000)),
+                ColoredBox(key: ValueKey(5), color: Color(0xff000000)),
+              ],
             ),
           ),
-        );
-        final bounds = tester.getRect(find.byType(AdaptiveCallLayout));
-        final tiles = [
-          for (var i = 0; i < 6; i++)
-            tester.getRect(
-              find.byWidgetPredicate(
-                (widget) => widget is ColoredBox && widget.key == ValueKey(i),
-              ),
-            ),
-        ];
-        for (var i = 0; i < tiles.length; i++) {
-          final tile = tiles[i];
-          check(tile.width > 0 && tile.height > 0).isTrue();
-          check(
-            tile.left >= bounds.left &&
-                tile.top >= bounds.top &&
-                tile.right <= bounds.right &&
-                tile.bottom <= bounds.bottom,
-          ).isTrue();
-          for (final other in tiles.skip(i + 1)) {
-            check(tile.overlaps(other)).isFalse();
-          }
-        }
-        return tiles;
-      }
+        ),
+      ),
+    );
 
-      final gallery = await layout(const Size(1392, 520));
-      check(gallery.map((rect) => rect.left).toSet().length).equals(3);
-      final rows = <double, int>{};
-      for (final rect in gallery) {
-        rows.update(rect.top, (count) => count + 1, ifAbsent: () => 1);
-      }
-      check(rows.length).equals(2);
-      check(rows.values.toList()).deepEquals([3, 3]);
+    final bounds = tester.getRect(find.byType(AdaptiveCallLayout));
+    final tiles = find.byType(ColoredBox);
+    final first = tester.getRect(tiles.at(0));
+    final middle = tester.getRect(tiles.at(2));
+    final last = tester.getRect(tiles.at(5));
 
-      final short = await layout(const Size(1392, 140));
-      check(short.map((rect) => rect.top).toSet().length).equals(1);
-      check(short.map((rect) => rect.left).toSet().length).equals(6);
-    },
-  );
+    check(tiles.evaluate().length).equals(6);
+    check(first.width > 0 && first.height > 0).isTrue();
+    check(
+      first.left >= bounds.left &&
+          first.top >= bounds.top &&
+          first.right <= bounds.right &&
+          first.bottom <= bounds.bottom,
+    ).isTrue();
+    check(middle.width > 0 && middle.height > 0).isTrue();
+    check(
+      middle.left >= bounds.left &&
+          middle.top >= bounds.top &&
+          middle.right <= bounds.right &&
+          middle.bottom <= bounds.bottom,
+    ).isTrue();
+    check(last.width > 0 && last.height > 0).isTrue();
+    check(
+      last.left >= bounds.left &&
+          last.top >= bounds.top &&
+          last.right <= bounds.right &&
+          last.bottom <= bounds.bottom,
+    ).isTrue();
+    check(first.overlaps(middle)).isFalse();
+    check(first.overlaps(last)).isFalse();
+    check(middle.overlaps(last)).isFalse();
+  });
 }

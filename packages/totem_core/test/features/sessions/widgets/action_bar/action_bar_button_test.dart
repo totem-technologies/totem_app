@@ -52,6 +52,26 @@ void main() {
     check(taps).equals(1);
   });
 
+  testWidgets('disabled actions expose no semantic tap action', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpBar(
+      tester,
+      child: const ActionBarButton(
+        semanticsLabel: 'Unavailable action',
+        onPressed: null,
+        child: Icon(Icons.message),
+      ),
+    );
+
+    final action = find.semantics.byLabel('Unavailable action');
+    check(
+      action.evaluate().single.getSemanticsData().hasAction(
+        SemanticsAction.tap,
+      ),
+    ).isFalse();
+    semantics.dispose();
+  });
+
   testWidgets('semantic activation invokes the enabled action', (tester) async {
     var taps = 0;
     final semantics = tester.ensureSemantics();
@@ -152,95 +172,149 @@ void main() {
     check(tester.takeException()).isNull();
   });
 
-  for (final scenario in [
-    (name: 'phone', size: const Size(390, 844), constrained: false, row: false),
-    (
-      name: 'unbounded row',
-      size: const Size(390, 844),
-      constrained: false,
-      row: true,
-    ),
-    (
-      name: 'constrained phone',
-      size: const Size(390, 844),
-      constrained: true,
-      row: false,
-    ),
-    (
-      name: 'wide tablet',
-      size: const Size(1200, 900),
-      constrained: false,
-      row: false,
-    ),
-  ]) {
-    testWidgets('all actions fit and remain reachable in ${scenario.name}', (
+  testWidgets('actions fit and remain reachable on a phone', (tester) async {
+    var activated = 0;
+    const size = Size(390, 844);
+    await pumpBar(
       tester,
-    ) async {
-      final activated = <int>[];
-      Widget bar = ActionBar(
+      size: size,
+      child: ActionBar(
         children: [
-          for (var i = 0; i < 5; i++)
-            ActionBarButton(
-              semanticsLabel: 'Action $i',
-              onPressed: () => activated.add(i),
-              child: Text('$i'),
-            ),
+          ActionBarButton(
+            semanticsLabel: 'Mute microphone',
+            onPressed: () => activated++,
+            child: const Icon(Icons.mic_off),
+          ),
+          ActionBarButton(
+            semanticsLabel: 'Turn camera off',
+            onPressed: () => activated++,
+            child: const Icon(Icons.videocam_off),
+          ),
+          ActionBarButton(
+            semanticsLabel: 'Leave session',
+            onPressed: () => activated++,
+            child: const Icon(Icons.call_end),
+          ),
         ],
-      );
-      if (scenario.constrained) {
-        bar = SizedBox(width: 250, child: bar);
-      } else if (scenario.row) {
-        bar = Row(
-          children: [
-            const Expanded(child: Text('Next up')),
-            bar,
-            const Spacer(),
-          ],
-        );
-      }
-      await pumpBar(tester, size: scenario.size, child: bar);
-      Rect? previous;
-      for (var i = 0; i < 5; i++) {
-        final action = find.bySemanticsLabel('Action $i');
-        final rect = tester.getRect(action);
-        check(rect.left).isGreaterOrEqual(0);
-        check(rect.right).isLessOrEqual(scenario.size.width);
-        check(rect.top).isGreaterOrEqual(0);
-        check(rect.bottom).isLessOrEqual(scenario.size.height);
-        if (previous != null) check(previous.overlaps(rect)).isFalse();
-        previous = rect;
-        await tester.tap(action);
-      }
-      await tester.pump();
-      check(activated).deepEquals([0, 1, 2, 3, 4]);
-      check(tester.takeException()).isNull();
-    });
-  }
+      ),
+    );
 
-  testWidgets('shortcut help is discoverable only on desktop web', (
+    final mute = tester.getRect(find.bySemanticsLabel('Mute microphone'));
+    final camera = tester.getRect(find.bySemanticsLabel('Turn camera off'));
+    final leave = tester.getRect(find.bySemanticsLabel('Leave session'));
+    check(mute.left).isGreaterOrEqual(0);
+    check(mute.right).isLessOrEqual(size.width);
+    check(mute.top).isGreaterOrEqual(0);
+    check(mute.bottom).isLessOrEqual(size.height);
+    check(camera.left).isGreaterOrEqual(0);
+    check(camera.right).isLessOrEqual(size.width);
+    check(camera.top).isGreaterOrEqual(0);
+    check(camera.bottom).isLessOrEqual(size.height);
+    check(leave.left).isGreaterOrEqual(0);
+    check(leave.right).isLessOrEqual(size.width);
+    check(leave.top).isGreaterOrEqual(0);
+    check(leave.bottom).isLessOrEqual(size.height);
+    check(mute.overlaps(camera)).isFalse();
+    check(camera.overlaps(leave)).isFalse();
+
+    await tester.tap(find.bySemanticsLabel('Mute microphone'));
+    await tester.tap(find.bySemanticsLabel('Turn camera off'));
+    await tester.tap(find.bySemanticsLabel('Leave session'));
+    await tester.pump();
+    check(activated).equals(3);
+    check(tester.takeException()).isNull();
+  });
+
+  testWidgets('actions fit in a constrained bar beside row content', (
     tester,
   ) async {
-    for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
-      debugDefaultTargetPlatformOverride = platform;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-      await pumpBar(
-        tester,
-        child: const ActionBarShortcutTooltip(
-          shortcut: ActionBarShortcut.microphone,
-          child: SizedBox(width: 48, height: 48, child: Text('Microphone')),
-        ),
-      );
-      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await pointer.addPointer(
-        location: tester.getCenter(find.text('Microphone')),
-      );
-      await tester.pump(const Duration(seconds: 1));
-      check(
-        find.text('Toggle microphone (M)').evaluate(),
-      ).length.equals(kIsWeb && platform == TargetPlatform.windows ? 1 : 0);
-      await pointer.removePointer();
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    }
+    var activated = 0;
+    const size = Size(1200, 900);
+    await pumpBar(
+      tester,
+      size: size,
+      child: Row(
+        children: [
+          const Expanded(child: Text('Next up')),
+          SizedBox(
+            width: 250,
+            child: ActionBar(
+              children: [
+                ActionBarButton(
+                  semanticsLabel: 'Mute microphone',
+                  onPressed: () => activated++,
+                  child: const Icon(Icons.mic_off),
+                ),
+                ActionBarButton(
+                  semanticsLabel: 'Turn camera off',
+                  onPressed: () => activated++,
+                  child: const Icon(Icons.videocam_off),
+                ),
+                ActionBarButton(
+                  semanticsLabel: 'Leave session',
+                  onPressed: () => activated++,
+                  child: const Icon(Icons.call_end),
+                ),
+              ],
+            ),
+          ),
+          const Spacer(),
+        ],
+      ),
+    );
+
+    final mute = tester.getRect(find.bySemanticsLabel('Mute microphone'));
+    final camera = tester.getRect(find.bySemanticsLabel('Turn camera off'));
+    final leave = tester.getRect(find.bySemanticsLabel('Leave session'));
+    check(mute.overlaps(camera)).isFalse();
+    check(camera.overlaps(leave)).isFalse();
+    await tester.tap(find.bySemanticsLabel('Leave session'));
+    await tester.pump();
+    check(activated).equals(1);
+    check(tester.takeException()).isNull();
+  });
+
+  testWidgets('shortcut help appears on desktop web', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await pumpBar(
+      tester,
+      child: const ActionBarShortcutTooltip(
+        shortcut: ActionBarShortcut.microphone,
+        child: SizedBox(width: 48, height: 48, child: Text('Microphone')),
+      ),
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(
+      location: tester.getCenter(find.text('Microphone')),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    check(
+      find.text('Toggle microphone (M)').evaluate(),
+    ).length.equals(kIsWeb ? 1 : 0);
+    await pointer.removePointer();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('shortcut help is not shown on Android', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await pumpBar(
+      tester,
+      child: const ActionBarShortcutTooltip(
+        shortcut: ActionBarShortcut.microphone,
+        child: SizedBox(width: 48, height: 48, child: Text('Microphone')),
+      ),
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(
+      location: tester.getCenter(find.text('Microphone')),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    check(find.text('Toggle microphone (M)').evaluate()).isEmpty();
+    await pointer.removePointer();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

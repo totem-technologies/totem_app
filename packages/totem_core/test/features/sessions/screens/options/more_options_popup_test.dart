@@ -411,11 +411,11 @@ void main() {
       await tester.pump();
     });
 
-    for (final (label, expectedResult, endsSession) in [
-      ('Cancel', null, false),
-      ('Leave session', SessionExitAction.leave, false),
-      ('End session for everyone', SessionExitAction.end, true),
-    ]) {
+    void testLeaveDialogAction(
+      String label,
+      SessionExitAction? expectedResult,
+      bool endsSession,
+    ) {
       testWidgets('leave dialog: $label', (tester) async {
         TotemRouter.instance = FakeTotemRouter();
         when(() => keeper.endSession()).thenAnswer((_) async => true);
@@ -450,6 +450,14 @@ void main() {
         await tester.pump();
       });
     }
+
+    testLeaveDialogAction('Cancel', null, false);
+    testLeaveDialogAction('Leave session', SessionExitAction.leave, false);
+    testLeaveDialogAction(
+      'End session for everyone',
+      SessionExitAction.end,
+      true,
+    );
   });
 
   group('_onForcePass', () {

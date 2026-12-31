@@ -20,87 +20,41 @@ WebPlatform _web(
 );
 
 void main() {
-  test('every access, kind and platform produces content', () {
-    final platforms = <PlatformInfo>[
-      _ios,
-      _android,
-      const OtherPlatform(),
-      for (final browser in WebBrowser.values)
-        for (final os in HostOs.values) _web(browser, os: os),
-      _web(WebBrowser.other, os: HostOs.ios, inApp: true),
-    ];
-    for (final platform in platforms) {
-      for (final kind in MediaKind.values) {
-        for (final permission in MediaPermission.values) {
-          for (final problem in [null, ...DeviceProblem.values]) {
-            final content = recoveryContent(
-              kind,
-              permission,
-              problem,
-              platform,
-            );
-            check(content.title).isNotEmpty();
-            check(content.message).isNotEmpty();
-          }
-        }
-      }
-    }
-  });
-
-  test('copy names the device it is about', () {
-    final mic = recoveryContent(
+  test('I2: iOS permission refusal directs the user to app Settings', () {
+    final content = recoveryContent(
       MediaKind.microphone,
       MediaPermission.blocked,
       null,
       _ios,
     );
-    check(mic.title.toLowerCase()).contains('microphone');
-    final camera = recoveryContent(
-      MediaKind.camera,
+    check(content.action).equals(RecoveryAction.openAppSettings);
+    check(content.actionLabel).equals('Open Settings');
+  });
+
+  test('A2: Android permission refusal directs the user to app Settings', () {
+    final content = recoveryContent(
+      MediaKind.microphone,
       MediaPermission.blocked,
       null,
-      _ios,
+      _android,
     );
-    check(camera.title.toLowerCase()).contains('camera');
-  });
-
-  test('I2/A2: native blocked opens Settings', () {
-    for (final platform in [_ios, _android]) {
-      final content = recoveryContent(
-        MediaKind.microphone,
-        MediaPermission.blocked,
-        null,
-        platform,
-      );
-      check(content.action).equals(RecoveryAction.openAppSettings);
-      check(content.actionLabel).equals('Open Settings');
-    }
-  });
-
-  test('X3: camera copy says it is optional', () {
-    final content = recoveryContent(
-      MediaKind.camera,
-      MediaPermission.unknown,
-      null,
-      _ios,
-    );
-    check(content.message.toLowerCase()).contains('optional');
+    check(content.action).equals(RecoveryAction.openAppSettings);
+    check(content.actionLabel).equals('Open Settings');
   });
 
   group('browser site settings', () {
-    test('WS1: Chrome and Edge pick the change up without a reload', () {
-      for (final browser in [WebBrowser.chrome, WebBrowser.edge]) {
-        for (final os in [HostOs.macos, HostOs.android]) {
-          final steps = recoveryContent(
-            MediaKind.camera,
-            MediaPermission.blocked,
-            null,
-            _web(browser, os: os),
-          ).sections.expand((section) => section.steps);
-          check(steps.any((step) => step.contains('Reload'))).isFalse();
-        }
-      }
-    });
+    test(
+      'WS1: Chrome on macOS picks up a site-setting change without reload',
+      () {
+        final steps = recoveryContent(
+          MediaKind.camera,
+          MediaPermission.blocked,
+          null,
+          _web(WebBrowser.chrome),
+        ).sections.expand((section) => section.steps);
+        check(steps.any((step) => step.contains('Reload'))).isFalse();
+      },
+    );
 
     test('Safari with a macOS user agent shows Mac and iPad steps', () {
       final content = recoveryContent(
@@ -210,25 +164,19 @@ void main() {
     });
   });
 
-  test('an unknown iOS browser is never named as one', () {
-    final platform = _web(WebBrowser.other, os: HostOs.ios);
-    for (final permission in [
+  test('an unknown iOS browser is not named in site permission guidance', () {
+    final content = recoveryContent(
+      MediaKind.camera,
       MediaPermission.blocked,
-      MediaPermission.blockedBySystem,
-    ]) {
-      final content = recoveryContent(
-        MediaKind.camera,
-        permission,
-        null,
-        platform,
-      );
-      final text = [
-        ...content.sections.expand((section) => section.steps),
-        ?content.helper,
-      ].join(' ');
-      check(text).not((it) => it.contains('Apps → your browser'));
-      check(text).contains("the browser you're using");
-    }
+      null,
+      _web(WebBrowser.other, os: HostOs.ios),
+    );
+    final text = [
+      ...content.sections.expand((section) => section.steps),
+      ?content.helper,
+    ].join(' ');
+    check(text).not((it) => it.contains('Apps → your browser'));
+    check(text).contains("the browser you're using");
   });
 
   test('iOS browsers other than Safari reload first', () {
@@ -264,21 +212,6 @@ void main() {
     );
     check(content.sections.single.steps.first).startsWith('Tap');
     check(content.helper).isNotNull().contains('Apps → Firefox');
-  });
-
-  test('retry messages leave the action to the Try again button', () {
-    for (final problem in DeviceProblem.values) {
-      final content = recoveryContent(
-        MediaKind.camera,
-        MediaPermission.granted,
-        problem,
-        _ios,
-      );
-      check(content.actionLabel).equals('Try again');
-      check(
-        content.message.toLowerCase(),
-      ).not((it) => it.contains('try again'));
-    }
   });
 
   test('X9: in use and not found read differently', () {

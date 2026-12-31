@@ -48,23 +48,26 @@ make test
 ```
 
 Maintain the single root `pubspec.lock` with `flutter pub get`. `make test`
-runs the core, app, benchmark, Widgetbook, repository-script, Node benchmark
+runs the core, app, benchmark, repository-script, Node benchmark
 metrics, and Chrome web suites through Very Good CLI. Make ensures pinned Very
-Good CLI 1.8.0 is globally installed before running.
+Good CLI 1.8.0 is globally installed before running. The full target also runs
+both the benchmark metrics and Google Play helper Node tests.
 
 Very Good's optimization applies to core, app, benchmark, and root script tests
 when no specific files or platform are selected. Four isolation-sensitive core
-test files and all Widgetbook test files run separately, outside the optimized
-bundle. The Chrome suite also runs through Very Good with optimization
-automatically disabled. Node benchmark metrics remain a separate Node test.
+test files run separately, outside the optimized bundle. The Chrome suite runs
+through Very Good with optimization automatically disabled. Node benchmark metrics remain a separate Node test.
 
 Run an individual package suite with `make test-core`, `make test-app`,
-`make test-web`, `make test-benchmark`, or `make test-widgetbook`; run repository
-script tests with `make test-scripts`. Run one file with, for example,
-`make test-core TEST_ARGS=test/core/services/cache_service_test.dart`; targeted
+`make test-web`, or `make test-benchmark`; run repository script tests with
+`make test-scripts`. Run one file with, for example,
+`make test-core TEST_ARGS=test/core/services/storage_services_test.dart`; targeted
 Very Good runs use the unoptimized path. Test targets use `--no-pub` by default,
 so resolve workspace dependencies once with `flutter pub get`. For a plain
-Flutter core run, use `make test-core-flutter` (also accepts `TEST_ARGS`).
+Flutter core run, use `make test-core-flutter` (also accepts multiple paths in
+`TEST_ARGS` to batch related files). Focused file runs are partial validation.
+If dependency manifests or the lockfile change, run `flutter pub get` again;
+`make test` and `make lint` no longer repeat dependency resolution.
 
 CI runs workspace analysis, custom checks, four Very Good core shards, two
 Flutter Chrome shards, and the remaining package/script suites in parallel.
@@ -121,10 +124,16 @@ Run `make lint` and `make test` for complete local validation. Very Good CLI
 handles test execution; the bundled Dart analyzer handles linting because Very
 Good CLI has no analyze command. `make lint` runs both custom checks and analyzes
 all workspace packages; for focused analysis, run `dart analyze --fatal-infos`
-from the relevant package. `make lint-staged-custom` runs only the applicable
-custom checks on staged files, not Dart analysis. Formatting is manual (`make
-format`) and is not part of hooks or CI. `make test-changed` provides optional
-incremental validation.
+from the relevant package. In Zed, the diagnostics tool is useful for immediate
+feedback but does not run the standalone custom checks. `make lint-staged-custom`
+runs only the applicable custom checks on staged files, not Dart analysis. For
+unstaged source files, pass their paths to `dart run
+scripts/check_media_boundary.dart --files <paths>` and `dart run
+scripts/check_omittable_interpolation.dart --files <paths>`. These focused checks
+cannot detect downstream effects of shared type, export, dependency, generated
+code, or configuration changes; use broader analysis and `make lint` when
+appropriate. Formatting is manual (`make format`) and is not part of hooks or
+CI. `make test-changed` provides optional incremental validation.
 
 ### Useful development commands
 

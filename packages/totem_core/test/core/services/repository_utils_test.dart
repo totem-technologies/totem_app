@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:checks/checks.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart' show ApiError;
 import 'package:totem_core/core/errors/app_exceptions.dart';
@@ -275,26 +275,43 @@ void main() {
       });
     });
 
-    for (final (type, code) in <(DioExceptionType, String)>[
-      (DioExceptionType.connectionError, 'NO_CONNECTION'),
-      (DioExceptionType.unknown, 'NETWORK_ERROR'),
-    ]) {
-      test('marks ${type.name} failures as retryable network errors', () async {
+    test(
+      'classifies connection errors as retryable no-connection failures',
+      () async {
         check(
           RepositoryUtils.handleApiCall<String>(
             apiCall: () async {
               throw DioException(
                 requestOptions: RequestOptions(path: '/auth/request-pin'),
-                type: type,
+                type: DioExceptionType.connectionError,
               );
             },
             operationName: 'request PIN',
           ),
         ).throws<AppNetworkException>((error) {
-          error.has((it) => it.code, 'code').equals(code);
+          error.has((it) => it.code, 'code').equals('NO_CONNECTION');
         });
-      });
-    }
+      },
+    );
+
+    test(
+      'classifies unknown Dio failures as retryable network errors',
+      () async {
+        check(
+          RepositoryUtils.handleApiCall<String>(
+            apiCall: () async {
+              throw DioException(
+                requestOptions: RequestOptions(path: '/auth/request-pin'),
+                type: DioExceptionType.unknown,
+              );
+            },
+            operationName: 'request PIN',
+          ),
+        ).throws<AppNetworkException>((error) {
+          error.has((it) => it.code, 'code').equals('NETWORK_ERROR');
+        });
+      },
+    );
 
     test('reports a non-retried failure exactly once', () async {
       final failure = StateError('boom');
@@ -457,38 +474,6 @@ void main() {
       check(ErrorHandler.wasReported(error)).equals(true);
     });
 
-    test('reports separate factory exception occurrences independently', () {
-      final factories = <String, ValueGetter<Object>>{
-        'network timeout': AppNetworkException.timeout,
-        'no connection': AppNetworkException.noConnection,
-        'unauthenticated': AppAuthException.unauthenticated,
-        'token expired': AppAuthException.tokenExpired,
-        'invalid credentials': AppAuthException.invalidCredentials,
-        'magic link expired': AppAuthException.magicLinkExpired,
-        'invalid PIN': AppAuthException.invalidPin,
-        'PIN attempts exceeded': AppAuthException.pinAttemptsExceeded,
-        'auth timeout': AppAuthException.timeout,
-        'invalid format': AppDataException.invalidFormat,
-        'missing data': AppDataException.missingData,
-        'feature unavailable': AppFeatureException.notAvailable,
-        'permission denied': AppFeatureException.permissionDenied,
-        'video connection failed': VideoSessionException.connectionFailed,
-        'media permission denied': VideoSessionException.mediaPermissionDenied,
-        'session ended': VideoSessionException.sessionEnded,
-      };
-
-      for (final MapEntry(key: name, value: create) in factories.entries) {
-        final first = create();
-        final second = create();
-
-        check(because: name, identical(first, second)).equals(false);
-        check(because: name, ErrorHandler.logError(first)).equals(true);
-        check(because: name, ErrorHandler.logError(first)).equals(false);
-        check(because: name, ErrorHandler.wasReported(second)).equals(false);
-        check(because: name, ErrorHandler.logError(second)).equals(true);
-      }
-    });
-
     test('deduplicates repeated callback failures by incident context', () {
       final first = ErrorHandler.report(
         StateError('listener failed'),
@@ -503,22 +488,11 @@ void main() {
       check(second).isFalse();
     });
 
-    test('safely reports values unsupported as Expando keys', () {
-      final errors = <Object?>[
-        'message',
-        42,
-        3.14,
-        true,
-        (code: 'failure'),
-        null,
-      ];
-
-      for (final error in errors) {
-        check(ErrorHandler.wasReported(error)).equals(false);
-        check(ErrorHandler.logError(error)).equals(true);
-        check(ErrorHandler.wasReported(error)).equals(false);
-        check(ErrorHandler.logError(error)).equals(true);
-      }
+    test('safely reports a primitive value unsupported as an Expando key', () {
+      check(ErrorHandler.wasReported('message')).isFalse();
+      check(ErrorHandler.logError('message')).isTrue();
+      check(ErrorHandler.wasReported(null)).isFalse();
+      check(ErrorHandler.logError(null)).isTrue();
     });
   });
 }

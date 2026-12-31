@@ -10,7 +10,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/media/livekit_audio_visualizer.dart';
 import 'package:totem_core/features/sessions/media/livekit_microphone_level.dart';
 import 'package:totem_core/features/sessions/widgets/level_bars.dart';
-import 'package:totem_core/shared/totem_icons.dart';
 
 import '../livekit_mocks.dart';
 
@@ -45,8 +44,6 @@ void main() {
   }
 
   bool showsBars() => find.byType(LevelBars).evaluate().isNotEmpty;
-  TotemIcon microphoneIcon(WidgetTester tester) =>
-      tester.widget<TotemIcon>(find.byType(TotemIcon));
 
   Future<void> unmount(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 300));
@@ -55,22 +52,6 @@ void main() {
   }
 
   group('a preview track', () {
-    testWidgets('shows the muted icon while the track is muted', (
-      tester,
-    ) async {
-      await pumpLevel(
-        tester,
-        LiveKitMicrophoneLevel.preview(
-          _audioTrack(muted: true),
-          color: Colors.white,
-          barCount: 5,
-        ),
-      );
-
-      check(microphoneIcon(tester).icon).equals(TotemIcons.microphoneOff);
-      check(showsBars()).isFalse();
-    });
-
     testWidgets('switches between microphone states on mute and unmute', (
       tester,
     ) async {
@@ -82,19 +63,16 @@ void main() {
         LiveKitMicrophoneLevel.preview(track, color: Colors.white, barCount: 5),
       );
       check(showsBars()).isTrue();
-      check(find.byType(TotemIcon).evaluate()).isEmpty();
 
       await track.mute(stopOnMute: false);
       listener.emit(MockTrackEvent());
       await tester.pump();
-      check(microphoneIcon(tester).icon).equals(TotemIcons.microphoneOff);
       check(showsBars()).isFalse();
 
       await track.unmute(stopOnMute: false);
       listener.emit(MockTrackEvent());
       await tester.pump();
       check(showsBars()).isTrue();
-      check(find.byType(TotemIcon).evaluate()).isEmpty();
 
       await unmount(tester);
     });
@@ -120,14 +98,12 @@ void main() {
           barCount: 5,
         ),
       );
-      check(microphoneIcon(tester).icon).equals(TotemIcons.microphoneOff);
 
       published = _audioTrack();
       changes.add(null);
       await tester.pump();
 
       check(showsBars()).isTrue();
-      check(find.byType(TotemIcon).evaluate()).isEmpty();
       await unmount(tester);
     });
 

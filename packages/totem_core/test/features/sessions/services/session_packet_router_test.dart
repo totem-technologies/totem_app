@@ -17,30 +17,41 @@ void main() {
       removal: removals.add,
       admission: admission.add,
     );
-    final packets = [
-      for (final topic in [
-        SessionCommunicationTopics.chat.topic,
-        SessionCommunicationTopics.emoji.topic,
-        SessionCommunicationTopics.participantRemoved.topic,
-        AdmissionProtocol.topic,
-        SessionCommunicationTopics.chatUnsend.topic,
-      ])
-        SessionTransportPacket(bytes: [1, 2], topic: topic),
-    ];
+    final chatPacket = SessionTransportPacket(
+      bytes: [1, 2],
+      topic: SessionCommunicationTopics.chat.topic,
+    );
+    final reactionPacket = SessionTransportPacket(
+      bytes: [1, 2],
+      topic: SessionCommunicationTopics.emoji.topic,
+    );
+    final removalPacket = SessionTransportPacket(
+      bytes: [1, 2],
+      topic: SessionCommunicationTopics.participantRemoved.topic,
+    );
+    final admissionPacket = SessionTransportPacket(
+      bytes: [1, 2],
+      topic: AdmissionProtocol.topic,
+    );
+    final unsendPacket = SessionTransportPacket(
+      bytes: [1, 2],
+      topic: SessionCommunicationTopics.chatUnsend.topic,
+    );
 
-    for (final packet in packets) {
-      router.handle(TransportPacketReceived(packet));
-    }
+    router
+      ..handle(TransportPacketReceived(chatPacket))
+      ..handle(TransportPacketReceived(reactionPacket))
+      ..handle(TransportPacketReceived(removalPacket))
+      ..handle(TransportPacketReceived(admissionPacket))
+      ..handle(TransportPacketReceived(unsendPacket));
 
-    check(chat).deepEquals([packets[0], packets[4]]);
-    check(reactions).length.equals(1);
-    check(reactions.single).identicalTo(packets[1]);
-    check(removals).length.equals(1);
-    check(removals.single).identicalTo(packets[2]);
+    check(chat).deepEquals([chatPacket, unsendPacket]);
+    check(reactions).deepEquals([reactionPacket]);
+    check(removals).deepEquals([removalPacket]);
     check(admission).length.equals(1);
     check(
       (admission.single as TransportPacketReceived).packet,
-    ).identicalTo(packets[3]);
+    ).identicalTo(admissionPacket);
   });
 
   test(
@@ -91,7 +102,12 @@ void main() {
         ),
       ];
 
-      events.forEach(router.handle);
+      router
+        ..handle(events[0])
+        ..handle(events[1])
+        ..handle(events[2])
+        ..handle(events[3])
+        ..handle(events[4]);
 
       check(handledMessages).isEmpty();
       check(admission).deepEquals(events);

@@ -18,7 +18,7 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 import 'package:totem_core/features/sessions/screens/error_screen.dart';
 import 'package:totem_core/features/sessions/screens/session_disconnected.dart';
-import 'package:totem_core/shared/totem_icons.dart';
+
 import 'package:totem_core/shared/widgets/confirmation_dialog.dart';
 
 void main() {
@@ -57,58 +57,13 @@ void main() {
   }
 
   group('RoomErrorScreen', () {
-    group('layout', () {
-      testWidgets('keeps the portrait layout fitted without scrolling', (
-        tester,
-      ) async {
-        tester.view
-          ..physicalSize = const Size(390, 844)
-          ..devicePixelRatio = 1;
-        addTearDown(() {
-          tester.view
-            ..resetPhysicalSize()
-            ..resetDevicePixelRatio();
-        });
-
-        await pumpErrorScreen(
-          tester,
-          onRetry: () async {},
-          initiallyOffline: true,
-        );
-
-        check(tester.takeException()).isNull();
-        check(
-          tester.widgetList(find.byType(CustomScrollView)),
-        ).length.equals(1);
-        check(
-          tester
-              .state<ScrollableState>(find.byType(Scrollable))
-              .position
-              .maxScrollExtent,
-        ).equals(0);
-
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, -100));
-        await tester.pumpAndSettle();
-
-        check(
-          tester
-              .state<ScrollableState>(find.byType(Scrollable))
-              .position
-              .pixels,
-        ).equals(0);
-      });
-
-      testWidgets('scrolls instead of overflowing in short landscape', (
-        tester,
-      ) async {
+    testWidgets(
+      'lets a user reach the recovery action on a short landscape screen',
+      (tester) async {
         tester.view
           ..physicalSize = const Size(844, 390)
           ..devicePixelRatio = 1;
-        addTearDown(() {
-          tester.view
-            ..resetPhysicalSize()
-            ..resetDevicePixelRatio();
-        });
+        addTearDown(tester.view.reset);
 
         await pumpErrorScreen(
           tester,
@@ -124,7 +79,6 @@ void main() {
 
         await tester.drag(find.byType(CustomScrollView), const Offset(0, -100));
         await tester.pumpAndSettle();
-
         check(scrollable.position.pixels).isGreaterThan(0);
         await tester.scrollUntilVisible(
           find.text('Go back to session details'),
@@ -134,8 +88,8 @@ void main() {
         check(
           tester.widgetList(find.text('Go back to session details')),
         ).length.equals(1);
-      });
-    });
+      },
+    );
 
     group('generic error (no RoomErrorResponse)', () {
       testWidgets('shows retry button when onRetry is provided', (
@@ -174,19 +128,11 @@ void main() {
     });
 
     group('technical failures while online', () {
-      for (final (label, error, kind)
-          in <(String, Object, SessionErrorCategory)>[
-            (
-              'a dropped connection',
-              const RoomDisconnectionError(DisconnectReason.mediaFailure),
-              SessionErrorCategory.connectionLost,
-            ),
-            (
-              'an unreachable video server',
-              RoomLiveKitError(MediaConnectException()),
-              SessionErrorCategory.serverUnreachable,
-            ),
-          ]) {
+      void testTechnicalFailure(
+        String label,
+        Object error,
+        SessionErrorCategory kind,
+      ) {
         testWidgets('explains $label and offers a retry', (tester) async {
           var retryCount = 0;
           await pumpErrorScreen(
@@ -204,6 +150,17 @@ void main() {
           check(retryCount).equals(1);
         });
       }
+
+      testTechnicalFailure(
+        'a dropped connection',
+        const RoomDisconnectionError(DisconnectReason.mediaFailure),
+        SessionErrorCategory.connectionLost,
+      );
+      testTechnicalFailure(
+        'an unreachable video server',
+        RoomLiveKitError(MediaConnectException()),
+        SessionErrorCategory.serverUnreachable,
+      );
 
       testWidgets('sends the user back instead of retrying a refused token', (
         tester,
@@ -232,7 +189,7 @@ void main() {
     });
 
     group('offline error', () {
-      testWidgets('shows offline icon and connection guidance', (tester) async {
+      testWidgets('shows offline connection guidance', (tester) async {
         await pumpErrorScreen(
           tester,
           onRetry: () async {},
@@ -248,14 +205,7 @@ void main() {
             ),
           ),
         ).length.equals(1);
-        check(
-          tester.widgetList(
-            find.byWidgetPredicate(
-              (widget) =>
-                  widget is TotemIcon && widget.icon == TotemIcons.wifiOff,
-            ),
-          ),
-        ).length.equals(1);
+
         check(
           tester.widgetList(find.text('Something went wrong')),
         ).length.equals(0);

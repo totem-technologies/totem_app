@@ -523,12 +523,12 @@ void main() {
     );
     await tester.pump();
 
-    for (final name in ['Keeper', 'User 1', 'User 2']) {
-      check(tester.widgetList(find.text(name))).length.equals(1);
-    }
-    for (final identity in ['keeper-1', 'user-1', 'user-2']) {
-      check(tester.widgetList(find.text(identity))).isEmpty();
-    }
+    check(tester.widgetList(find.text('Keeper'))).length.equals(1);
+    check(tester.widgetList(find.text('User 1'))).length.equals(1);
+    check(tester.widgetList(find.text('User 2'))).length.equals(1);
+    check(tester.widgetList(find.text('keeper-1'))).isEmpty();
+    check(tester.widgetList(find.text('user-1'))).isEmpty();
+    check(tester.widgetList(find.text('user-2'))).isEmpty();
   });
 
   testWidgets('save shows loading until reorder completes', (tester) async {

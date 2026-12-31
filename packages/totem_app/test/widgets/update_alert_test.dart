@@ -79,19 +79,20 @@ class _HostState extends State<_Host> {
 
 void main() {
   group('hasVersionUpdate', () {
-    test('staging prompts for patch, minor, or major changes', () {
-      for (final version in ['1.4.3', '1.5.0', '2.0.0']) {
-        check(hasVersionUpdate('1.4.2', version, Environment.staging)).isTrue();
-      }
+    test('staging prompts for patch, minor, and major changes', () {
+      check(hasVersionUpdate('1.4.2', '1.4.3', Environment.staging)).isTrue();
+      check(hasVersionUpdate('1.4.2', '1.5.0', Environment.staging)).isTrue();
+      check(hasVersionUpdate('1.4.2', '2.0.0', Environment.staging)).isTrue();
       check(hasVersionUpdate('1.4.2', '1.4.2', Environment.staging)).isFalse();
     });
 
     test('production prompts only for major changes', () {
-      for (final version in ['1.4.3', '1.5.0']) {
-        check(
-          hasVersionUpdate('1.4.2', version, Environment.production),
-        ).isFalse();
-      }
+      check(
+        hasVersionUpdate('1.4.2', '1.4.3', Environment.production),
+      ).isFalse();
+      check(
+        hasVersionUpdate('1.4.2', '1.5.0', Environment.production),
+      ).isFalse();
       check(
         hasVersionUpdate('1.4.2', '2.0.0', Environment.production),
       ).isTrue();

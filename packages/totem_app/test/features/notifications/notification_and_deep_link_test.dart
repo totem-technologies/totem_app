@@ -32,7 +32,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'false/null initialization results are silent and not retried',
+    'Android false initialization result is silent and not retried',
     () async {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -41,51 +41,84 @@ void main() {
       );
       final previousPlatform = debugDefaultTargetPlatformOverride;
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
       addTearDown(() {
         messenger.setMockMethodCallHandler(channel, null);
         debugDefaultTargetPlatformOverride = previousPlatform;
       });
 
-      for (final result in <bool?>[false, null]) {
-        debugDefaultTargetPlatformOverride = result == null
-            ? TargetPlatform.iOS
-            : TargetPlatform.android;
-        if (result == null) {
-          IOSFlutterLocalNotificationsPlugin.registerWith();
-        } else {
-          AndroidFlutterLocalNotificationsPlugin.registerWith();
+      var initializeCalls = 0;
+      final initializeStarted = Completer<void>();
+      final initializationResult = Completer<bool?>();
+      final reported = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'initialize') {
+          initializeCalls++;
+          if (!initializeStarted.isCompleted) initializeStarted.complete();
+          return initializationResult.future;
         }
-        var initializeCalls = 0;
-        final initializeStarted = Completer<void>();
-        final initializationResult = Completer<bool?>();
-        final reported = <String>[];
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'initialize') {
-            initializeCalls++;
-            if (!initializeStarted.isCompleted) initializeStarted.complete();
-            return initializationResult.future;
-          }
-          return null;
-        });
-        SharedPreferences.setMockInitialValues({});
-        final service = NotificationsService.forTesting(
-          permissionReader: () async => AuthorizationStatus.denied,
-          errorReporter: (_, _, message) => reported.add(message),
-        );
+        return null;
+      });
+      SharedPreferences.setMockInitialValues({});
+      final service = NotificationsService.forTesting(
+        permissionReader: () async => AuthorizationStatus.denied,
+        errorReporter: (_, _, message) => reported.add(message),
+      );
 
-        final firstInitialization = service.initialize();
-        final concurrentInitialization = service.initialize();
-        await initializeStarted.future;
-        check(initializeCalls).equals(1);
-        initializationResult.complete(result);
-        await Future.wait([firstInitialization, concurrentInitialization]);
-        await service.initialize();
+      final firstInitialization = service.initialize();
+      final concurrentInitialization = service.initialize();
+      await initializeStarted.future;
+      check(initializeCalls).equals(1);
+      initializationResult.complete(false);
+      await Future.wait([firstInitialization, concurrentInitialization]);
+      await service.initialize();
 
-        check(initializeCalls).equals(1);
-        check(reported).isEmpty();
-      }
+      check(initializeCalls).equals(1);
+      check(reported).isEmpty();
     },
   );
+
+  test('iOS null initialization result is silent and not retried', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final previousPlatform = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    IOSFlutterLocalNotificationsPlugin.registerWith();
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = previousPlatform;
+    });
+
+    var initializeCalls = 0;
+    final initializeStarted = Completer<void>();
+    final initializationResult = Completer<bool?>();
+    final reported = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'initialize') {
+        initializeCalls++;
+        if (!initializeStarted.isCompleted) initializeStarted.complete();
+        return initializationResult.future;
+      }
+      return null;
+    });
+    SharedPreferences.setMockInitialValues({});
+    final service = NotificationsService.forTesting(
+      permissionReader: () async => AuthorizationStatus.denied,
+      errorReporter: (_, _, message) => reported.add(message),
+    );
+
+    final firstInitialization = service.initialize();
+    final concurrentInitialization = service.initialize();
+    await initializeStarted.future;
+    check(initializeCalls).equals(1);
+    initializationResult.complete(null);
+    await Future.wait([firstInitialization, concurrentInitialization]);
+    await service.initialize();
+
+    check(initializeCalls).equals(1);
+    check(reported).isEmpty;
+  });
 
   testWidgets(
     'permission grant on resume retries local init and enables display',
@@ -405,7 +438,7 @@ void main() {
   });
 
   testWidgets(
-    'a malformed session deep link shows an error with home recovery',
+    'a malformed session deep link shows an error without redirecting home',
     (tester) async {
       final router = _RouterFake();
       TotemRouter.instance = router;

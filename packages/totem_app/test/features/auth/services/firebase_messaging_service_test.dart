@@ -339,15 +339,7 @@ void main() {
           reported.add(error);
         },
       );
-      for (final code in [
-        'apns-token-not-set',
-        'network-request-failed',
-        'permission-denied',
-        'network-error',
-        'not-implemented',
-        'unsupported',
-        'unavailable',
-      ]) {
+      Future<void> expectLocalFailure(String code) async {
         final error = FirebaseException(
           plugin: 'firebase_messaging',
           code: code,
@@ -360,20 +352,20 @@ void main() {
 
         check(ErrorHandler.wasReported(error)).isFalse();
       }
+
+      await expectLocalFailure('apns-token-not-set');
+      await expectLocalFailure('network-request-failed');
+      await expectLocalFailure('permission-denied');
+      await expectLocalFailure('network-error');
+      await expectLocalFailure('not-implemented');
+      await expectLocalFailure('unsupported');
+      await expectLocalFailure('unavailable');
       check(reported).isEmpty();
     },
   );
 
   test('reports missing FID configuration and unknown failures', () async {
-    for (final error in [
-      FirebaseException(plugin: 'firebase_messaging', code: 'missing-fid'),
-      FirebaseException(
-        plugin: 'firebase_installations',
-        code: 'network-request-failed',
-      ),
-      AppNetworkException('Backend HTTP failure', code: 'HTTP_ERROR_503'),
-      StateError('unexpected programming failure'),
-    ]) {
+    Future<void> expectReported(Object error) async {
       when(
         () => messaging.requestPermission(provisional: true),
       ).thenThrow(error);
@@ -383,5 +375,19 @@ void main() {
       check(ErrorHandler.wasReported(error)).isTrue();
       check(ErrorHandler.logError(error)).isFalse();
     }
+
+    await expectReported(
+      FirebaseException(plugin: 'firebase_messaging', code: 'missing-fid'),
+    );
+    await expectReported(
+      FirebaseException(
+        plugin: 'firebase_installations',
+        code: 'network-request-failed',
+      ),
+    );
+    await expectReported(
+      AppNetworkException('Backend HTTP failure', code: 'HTTP_ERROR_503'),
+    );
+    await expectReported(StateError('unexpected programming failure'));
   });
 }

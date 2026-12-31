@@ -632,10 +632,7 @@ void main() {
       },
     );
 
-    for (final failingKey in [
-      removalRosterKey,
-      'session_admission_declined_participants:session:keeper',
-    ]) {
+    void testEndClearingFailure(String failingKey) {
       test(
         'end clearing attempts every store and reports failure for $failingKey',
         () async {
@@ -667,6 +664,11 @@ void main() {
         },
       );
     }
+
+    testEndClearingFailure(removalRosterKey);
+    testEndClearingFailure(
+      'session_admission_declined_participants:session:keeper',
+    );
 
     test(
       'disconnect followed by close releases one controller and rejects stale packets',
@@ -885,9 +887,11 @@ void main() {
     check(preferences.values.containsKey(removalJournalKey)).isFalse();
   });
 
-  for (final cleanupFails in [false, true]) {
+  void testBackendRejectionPreservesAdmission({required bool cleanupFails}) {
     test(
-      'backend rejection preserves admission even when journal cleanup fails ($cleanupFails)',
+      cleanupFails
+          ? 'backend rejection preserves admission when journal cleanup fails'
+          : 'backend rejection preserves admission after journal cleanup',
       () async {
         final preferences = _AdmissionPreferences();
         final (harness, _, service) = await removalSession(preferences);
@@ -930,6 +934,9 @@ void main() {
     );
   }
 
+  testBackendRejectionPreservesAdmission(cleanupFails: false);
+  testBackendRejectionPreservesAdmission(cleanupFails: true);
+
   test(
     'confirmed removal restricts live media before final persistence completes',
     () async {
@@ -966,7 +973,7 @@ void main() {
     },
   );
 
-  for (final failure in ['roster', 'journal update', 'journal cleanup']) {
+  void testCommittedRemovalSurvivesStoreFailure(String failure) {
     test(
       'committed removal survives $failure failure and successful recovery retry',
       () async {
@@ -1009,18 +1016,8 @@ void main() {
           service.setApprovalRequired(false);
           await service.synchronized;
           final reconnecting = harness.request('revoked-reconnect');
-          for (final packet in [
-            reconnecting,
-            AdmissionProtocol.joined(reconnecting),
-          ]) {
-            await replacement.listener.trigger(
-              DataReceivedEvent(
-                data: AdmissionProtocol.encode(packet),
-                participant: _RemoteParticipant('guest'),
-                topic: AdmissionProtocol.topic,
-              ),
-            );
-          }
+          await harness.sendPacket(reconnecting);
+          await harness.sendPacket(AdmissionProtocol.joined(reconnecting));
           await container.pump();
           check(
             harness.sent.whereType<AdmissionDecision>().where(
@@ -1038,6 +1035,10 @@ void main() {
       },
     );
   }
+
+  testCommittedRemovalSurvivesStoreFailure('roster');
+  testCommittedRemovalSurvivesStoreFailure('journal update');
+  testCommittedRemovalSurvivesStoreFailure('journal cleanup');
 
   test(
     'unknown removal remains quarantined through recovery until explicitly reconciled',
@@ -1887,16 +1888,22 @@ void main() {
             )
             .evaluate(),
       ).length.equals(1);
-      for (final request in [first, second]) {
-        await harness.sendPacket(
-          AdmissionCancel(
-            id: request.id,
-            senderIdentity: request.senderIdentity,
-            recipientIdentity: request.recipientIdentity,
-            expiresAt: request.expiresAt,
-          ),
-        );
-      }
+      await harness.sendPacket(
+        AdmissionCancel(
+          id: first.id,
+          senderIdentity: first.senderIdentity,
+          recipientIdentity: first.recipientIdentity,
+          expiresAt: first.expiresAt,
+        ),
+      );
+      await harness.sendPacket(
+        AdmissionCancel(
+          id: second.id,
+          senderIdentity: second.senderIdentity,
+          recipientIdentity: second.recipientIdentity,
+          expiresAt: second.expiresAt,
+        ),
+      );
       await tester.pump();
       check(
         find.text('Are you sure you want to start the session?').evaluate(),
@@ -2059,98 +2066,112 @@ void main() {
     await tester.idle();
   });
 
-  for (final corruptStores in [
-    {'roster'},
-    {'declined'},
-    {'roster', 'declined'},
-  ]) {
-    testWidgets('reset restores admission with corrupt $corruptStores', (
-      tester,
-    ) async {
-      final preferences = _AdmissionPreferences();
-      await seedDeclined(preferences, 'blocked');
-      final declinedKey = preferences.values.keys.single;
-      await seedRoster(preferences, members: ['member'], revision: 2);
-      final rosterKey = preferences.values.keys.singleWhere(
-        (key) => key != declinedKey,
-      );
-      preferences.values['unrelated'] = 'keep';
-      final original = Map<String, String>.of(preferences.values);
-      if (corruptStores.contains('declined')) {
-        preferences.values[declinedKey] = '{';
-      }
-      if (corruptStores.contains('roster')) {
-        preferences.values[rosterKey] = '{';
-      }
-      final beforeReset = Map<String, String>.of(preferences.values);
-      final harness = _AdmissionHarness(preferences: preferences);
-      final videoBuilds = ValueNotifier(0);
-      addTearDown(videoBuilds.dispose);
+  Future<void> resetCorruptAdmissionStores(
+    WidgetTester tester, {
+    required bool corruptRoster,
+    required bool corruptDeclined,
+  }) async {
+    final preferences = _AdmissionPreferences();
+    await seedDeclined(preferences, 'blocked');
+    final declinedKey = preferences.values.keys.single;
+    await seedRoster(preferences, members: ['member'], revision: 2);
+    final rosterKey = preferences.values.keys.singleWhere(
+      (key) => key != declinedKey,
+    );
+    preferences.values['unrelated'] = 'keep';
+    final original = Map<String, String>.of(preferences.values);
+    if (corruptDeclined) preferences.values[declinedKey] = '{';
+    if (corruptRoster) preferences.values[rosterKey] = '{';
+    final beforeReset = Map<String, String>.of(preferences.values);
+    final harness = _AdmissionHarness(preferences: preferences);
+    final videoBuilds = ValueNotifier(0);
+    addTearDown(videoBuilds.dispose);
 
-      final container = await pumpHost(
-        tester,
-        harness,
-        videoBuilds: videoBuilds,
-      );
-      await tester.pump();
-      await tester.tap(find.byType(SessionWaitingQueueButton));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Reset admission data'));
-      await tester.pumpAndSettle();
+    final container = await pumpHost(tester, harness, videoBuilds: videoBuilds);
+    await tester.pump();
+    await tester.tap(find.byType(SessionWaitingQueueButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset admission data'));
+    await tester.pumpAndSettle();
 
-      check(find.byType(ConfirmationDialog).evaluate()).length.equals(1);
-      check(
-        find
-            .descendant(
-              of: find.byType(ConfirmationDialog),
-              matching: find.textContaining(
-                RegExp('lost|remov|delet|clear', caseSensitive: false),
-              ),
-            )
-            .evaluate(),
-      ).isNotEmpty();
-      check(preferences.values).deepEquals(beforeReset);
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      check(preferences.values).deepEquals(beforeReset);
-      check(find.byType(ConfirmationDialog).evaluate()).isEmpty();
+    check(find.byType(ConfirmationDialog).evaluate()).length.equals(1);
+    check(
+      find
+          .descendant(
+            of: find.byType(ConfirmationDialog),
+            matching: find.textContaining(
+              RegExp('lost|remov|delet|clear', caseSensitive: false),
+            ),
+          )
+          .evaluate(),
+    ).isNotEmpty();
+    check(preferences.values).deepEquals(beforeReset);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    check(preferences.values).deepEquals(beforeReset);
+    check(find.byType(ConfirmationDialog).evaluate()).isEmpty();
 
-      await tester.tap(find.text('Reset admission data'));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(ConfirmationDialog),
-          matching: find.text('Reset admission data'),
-        ),
-      );
-      await tester.pumpAndSettle();
-      check(preferences.values[declinedKey]).equals(
-        corruptStores.contains('declined') ? null : original[declinedKey],
-      );
-      check(
-        preferences.values[rosterKey],
-      ).equals(corruptStores.contains('roster') ? null : original[rosterKey]);
-      check(preferences.values['unrelated']).equals('keep');
-      final declined = await container.read(
-        declinedSessionParticipantsProvider('session', 'keeper').future,
-      );
-      final roster = await container.read(
-        keeperAdmissionRosterProvider('session', 'keeper').future,
-      );
-      check(
-        declined.contains('blocked'),
-      ).equals(!corruptStores.contains('declined'));
-      check(
-        roster.members.contains('member'),
-      ).equals(!corruptStores.contains('roster'));
-      check(find.text('Retry').evaluate()).isEmpty();
-      check(find.text('Reset admission data').evaluate()).isEmpty();
+    await tester.tap(find.text('Reset admission data'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ConfirmationDialog),
+        matching: find.text('Reset admission data'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    check(
+      preferences.values[declinedKey],
+    ).equals(corruptDeclined ? null : original[declinedKey]);
+    check(
+      preferences.values[rosterKey],
+    ).equals(corruptRoster ? null : original[rosterKey]);
+    check(preferences.values['unrelated']).equals('keep');
+    final declined = await container.read(
+      declinedSessionParticipantsProvider('session', 'keeper').future,
+    );
+    final roster = await container.read(
+      keeperAdmissionRosterProvider('session', 'keeper').future,
+    );
+    check(declined.contains('blocked')).equals(!corruptDeclined);
+    check(roster.members.contains('member')).equals(!corruptRoster);
+    check(find.text('Retry').evaluate()).isEmpty();
+    check(find.text('Reset admission data').evaluate()).isEmpty();
 
-      await closeHost(tester);
-      await tester.pump();
-      await tester.idle();
-    });
+    await closeHost(tester);
+    await tester.pump();
+    await tester.idle();
   }
+
+  testWidgets('reset recovers from a corrupt roster and preserves declines', (
+    tester,
+  ) async {
+    await resetCorruptAdmissionStores(
+      tester,
+      corruptRoster: true,
+      corruptDeclined: false,
+    );
+  });
+
+  testWidgets('reset recovers from corrupt declines and preserves roster', (
+    tester,
+  ) async {
+    await resetCorruptAdmissionStores(
+      tester,
+      corruptRoster: false,
+      corruptDeclined: true,
+    );
+  });
+
+  testWidgets('reset recovers when both admission stores are corrupt', (
+    tester,
+  ) async {
+    await resetCorruptAdmissionStores(
+      tester,
+      corruptRoster: true,
+      corruptDeclined: true,
+    );
+  });
 
   testWidgets('keeper can explicitly reset a corrupt removal journal', (
     tester,

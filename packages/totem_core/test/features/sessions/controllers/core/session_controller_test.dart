@@ -150,6 +150,7 @@ class _CountingRoomEventsListener implements EventsListener<RoomEvent> {
 
   Future<void> trigger<E>(E event) async {
     if (_listeners[E] == null) return;
+    // Keep listener delivery serialized to preserve event ordering.
     for (final listener in _listeners[E]!) {
       await listener(event);
     }
@@ -424,15 +425,18 @@ void main() {
             transport.emit(TransportMetadataChanged(jsonEncode(metadata)));
             check(controller.state.roomState.version).equals(23);
             final permissionUpdates = transport.permissionUpdates;
-            const <SessionTransportEvent>[
-              TransportConnectionChanged(
-                SessionTransportConnectionState.reconnecting,
-              ),
-              TransportConnectionChanged(
-                SessionTransportConnectionState.connected,
-                reconnected: true,
-              ),
-            ].forEach(transport.emit);
+            transport
+              ..emit(
+                const TransportConnectionChanged(
+                  SessionTransportConnectionState.reconnecting,
+                ),
+              )
+              ..emit(
+                const TransportConnectionChanged(
+                  SessionTransportConnectionState.connected,
+                  reconnected: true,
+                ),
+              );
             check(transport.permissionUpdates > permissionUpdates).isTrue();
             check(transport.connectCalls).equals(1);
             transport.emit(
@@ -520,9 +524,11 @@ void main() {
         },
       );
 
-      for (final fails in [false, true]) {
+      void testProductionJoinsShareOutcome({required bool fails}) {
         test(
-          'production joins share the final connection outcome (failure: $fails)',
+          fails
+              ? 'concurrent production joins share a failed connection outcome'
+              : 'concurrent production joins share a successful connection outcome',
           () async {
             const options = SessionOptions(
               sessionSlug: 'single-flight',
@@ -606,6 +612,9 @@ void main() {
           },
         );
       }
+
+      testProductionJoinsShareOutcome(fails: false);
+      testProductionJoinsShareOutcome(fails: true);
 
       test('transport rejection retains diagnostics and is fatal', () async {
         const options = SessionOptions(
@@ -2511,9 +2520,8 @@ void main() {
             ),
           ).captured.cast<List<ParticipantTrackPermission>>();
           check(fallbackPermissions.length).equals(2);
-          for (final permissions in fallbackPermissions) {
-            check(permissions).isEmpty();
-          }
+          check(fallbackPermissions[0]).isEmpty();
+          check(fallbackPermissions[1]).isEmpty();
           clearInteractions(localParticipant);
 
           final authorityReady = Completer<void>();
@@ -2799,9 +2807,13 @@ void main() {
         await join;
       });
 
-      for (final initializationFails in [false, true]) {
+      void testBlockedInitializationSharesOwnership({
+        required bool initializationFails,
+      }) {
         test(
-          'blocked initialization shares its final result and media ownership (failure: $initializationFails)',
+          initializationFails
+              ? 'failed blocked initialization shares the final result and media ownership'
+              : 'successful blocked initialization shares the final result and media ownership',
           () async {
             const eventSlug = 'test-session';
             const options = SessionOptions(
@@ -2979,6 +2991,9 @@ void main() {
         );
       }
 
+      testBlockedInitializationSharesOwnership(initializationFails: false);
+      testBlockedInitializationSharesOwnership(initializationFails: true);
+
       test(
         'joining an already connected session releases only the newly supplied media',
         () async {
@@ -3046,9 +3061,11 @@ void main() {
         },
       );
 
-      for (final camera in [true, false]) {
+      void testPublicationRefusal({required bool camera}) {
         test(
-          'join refuses success when ${camera ? 'camera' : 'microphone'} publication is not accepted',
+          camera
+              ? 'join refuses success when camera publication is not accepted'
+              : 'join refuses success when microphone publication is not accepted',
           () async {
             final options = SessionOptions(
               sessionSlug: 'declined-publication',
@@ -3123,6 +3140,9 @@ void main() {
           },
         );
       }
+
+      testPublicationRefusal(camera: true);
+      testPublicationRefusal(camera: false);
 
       test(
         'join releases transferred camera without publishing when disabled',
@@ -3597,35 +3617,13 @@ void main() {
         },
       );
 
-      for (final testCase
-          in <
-            ({
-              String name,
-              ConnectException error,
-              SessionJoinResult result,
-              bool retryable,
-            })
-          >[
-            (
-              name: 'retryable connect timeout',
-              error: ConnectException(
-                'connect timed out',
-                reason: ConnectionErrorReason.Timeout,
-              ),
-              result: SessionJoinResult.retryableFailure,
-              retryable: true,
-            ),
-            (
-              name: 'fatal connect failure',
-              error: ConnectException(
-                'connect forbidden',
-                reason: ConnectionErrorReason.NotAllowed,
-              ),
-              result: SessionJoinResult.fatalFailure,
-              retryable: false,
-            ),
-          ]) {
-        test('join disposes tracks when ${testCase.name} throws', () async {
+      void testJoinDisposesTracksOnConnectFailure({
+        required String name,
+        required ConnectException error,
+        required SessionJoinResult expectedResult,
+        required bool retryable,
+      }) {
+        test('join disposes tracks when $name throws', () async {
           const eventSlug = 'test-session';
           final container = _createContainerWithEventOverride(eventSlug);
           addTearDown(container.dispose);
@@ -3663,10 +3661,7 @@ void main() {
           when(
             () => localParticipant.setMicrophoneEnabled(any<bool>()),
           ).thenAnswer((_) async => null);
-          final room = _CountingRoom(
-            localParticipant,
-            connectError: testCase.error,
-          );
+          final room = _CountingRoom(localParticipant, connectError: error);
           controller.room = room;
 
           final result = await controller.join(
@@ -3677,7 +3672,7 @@ void main() {
             ),
           );
 
-          check(result).equals(testCase.result);
+          check(result).equals(expectedResult);
           check(previewAttached).isFalse();
           check(room.connectCount).equals(1);
           check(room.lastFastConnectOptions).isNull();
@@ -3695,7 +3690,7 @@ void main() {
           verify(microphoneTrack.stop).called(1);
           verify(microphoneTrack.dispose).called(1);
 
-          if (testCase.retryable) {
+          if (retryable) {
             await controller.resetAfterFailedJoin();
           } else {
             await controller.disposeConnection();
@@ -3706,6 +3701,25 @@ void main() {
           verifyNoMoreInteractions(microphoneTrack);
         });
       }
+
+      testJoinDisposesTracksOnConnectFailure(
+        name: 'retryable connect timeout',
+        error: ConnectException(
+          'connect timed out',
+          reason: ConnectionErrorReason.Timeout,
+        ),
+        expectedResult: SessionJoinResult.retryableFailure,
+        retryable: true,
+      );
+      testJoinDisposesTracksOnConnectFailure(
+        name: 'fatal connect failure',
+        error: ConnectException(
+          'connect forbidden',
+          reason: ConnectionErrorReason.NotAllowed,
+        ),
+        expectedResult: SessionJoinResult.fatalFailure,
+        retryable: false,
+      );
     });
 
     group('Test-Visible Helpers', () {

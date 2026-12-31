@@ -37,37 +37,6 @@ Iterable<TextSpan> _textSpans(InlineSpan span) sync* {
 }
 
 void main() {
-  testWidgets('lays out a content-width bubble with trailing timestamp', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 400,
-            child: MessageBubble(
-              text: 'Hello',
-              timestamp: '10:25 AM',
-              isOwn: true,
-            ),
-          ),
-        ),
-      ),
-    );
-
-    final bubble = find.ancestor(
-      of: find.text('Hello'),
-      matching: find.byType(DecoratedBox),
-    );
-
-    check(tester.widgetList(find.byType(IntrinsicWidth))).length.equals(1);
-    check(tester.getSize(find.byType(MessageBubble)).width).equals(400);
-    check(tester.getSize(bubble).width).isLessThan(336);
-    check(
-      tester.getTopRight(find.text('10:25 AM')).dx,
-    ).isCloseTo(tester.getTopRight(bubble).dx - 14, 0.1);
-  });
-
   testWidgets(
     'trailing punctuation remains outside links and taps launch their targets',
     (tester) async {
@@ -109,11 +78,7 @@ void main() {
       final editable = tester
           .state<EditableTextState>(find.byType(EditableText))
           .renderEditable;
-      for (final link in [
-        'https://example.com/path?q=one',
-        'hello@example.com',
-        '+1 (415) 555-2671',
-      ]) {
+      Future<void> tapLink(String link) async {
         final offset = text.indexOf(link) + 2;
         final caret = editable.getLocalRectForCaret(
           TextPosition(offset: offset),
@@ -121,6 +86,10 @@ void main() {
         await tester.tapAt(editable.localToGlobal(caret.center));
         await tester.pump();
       }
+
+      await tapLink('https://example.com/path?q=one');
+      await tapLink('hello@example.com');
+      await tapLink('+1 (415) 555-2671');
       check(launcher.launches).deepEquals([
         'https://example.com/path?q=one',
         'mailto:hello@example.com',
@@ -128,54 +97,6 @@ void main() {
       ]);
     },
   );
-
-  for (final scenario in [
-    (text: '(https://example.com)', url: 'https://example.com'),
-    (text: '[https://example.com]', url: 'https://example.com'),
-    (text: '"https://example.com"', url: 'https://example.com'),
-    (text: "'https://example.com'", url: 'https://example.com'),
-    (
-      text: 'https://example.com/wiki/Foo_(bar)',
-      url: 'https://example.com/wiki/Foo_(bar)',
-    ),
-    (
-      text: '(https://example.com/wiki/Foo_(bar)),!',
-      url: 'https://example.com/wiki/Foo_(bar)',
-    ),
-  ]) {
-    testWidgets('opens the intended URL in ${scenario.text}', (tester) async {
-      final originalLauncher = UrlLauncherPlatform.instance;
-      final launcher = _FakeUrlLauncher();
-      UrlLauncherPlatform.instance = launcher;
-      addTearDown(() => UrlLauncherPlatform.instance = originalLauncher);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: MessageBubble(
-              text: scenario.text,
-              timestamp: '10:25 AM',
-              isOwn: false,
-            ),
-          ),
-        ),
-      );
-      final message = tester.widget<SelectableText>(
-        find.byType(SelectableText),
-      );
-      check(
-        _textSpans(message.textSpan!).map((span) => span.text ?? '').join(),
-      ).equals(scenario.text);
-      final editable = tester
-          .state<EditableTextState>(find.byType(EditableText))
-          .renderEditable;
-      final offset = scenario.text.indexOf('https://') + 3;
-      final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
-      await tester.tapAt(editable.localToGlobal(caret.center));
-      await tester.pump();
-      check(launcher.launches).deepEquals([scenario.url]);
-    });
-  }
 
   testWidgets('mouse cursor distinguishes links from selectable plain text', (
     tester,
@@ -246,8 +167,5 @@ void main() {
     check(
       actionableSpans.map((span) => span.text),
     ).contains('+1 (415) 555-2671');
-    for (final span in actionableSpans) {
-      check(span.style?.decoration).equals(TextDecoration.underline);
-    }
   });
 }

@@ -20,28 +20,43 @@ void main() {
   });
 
   test('fails closed when the generated Flutter loader shape changes', () {
-    for (final generatedLoader in [
-      'no loader marker',
-      'r.type="application/javascript",s&&(r.nonce=s);let t=e; '
-          'r.type="application/javascript",s&&(r.nonce=s);let t=e;',
-    ]) {
-      check(
-        () => patchCrossOriginScriptTag(generatedLoader),
-      ).throws<StateError>();
-    }
+    check(
+      () => patchCrossOriginScriptTag('no loader marker'),
+    ).throws<StateError>();
+    check(
+      () => patchCrossOriginScriptTag(
+        'r.type="application/javascript",s&&(r.nonce=s);let t=e; '
+        'r.type="application/javascript",s&&(r.nonce=s);let t=e;',
+      ),
+    ).throws<StateError>();
   });
 
   test('selects Flutter from the Dart SDK rather than PATH', () {
     final separator = Platform.pathSeparator;
-    for (final root in ['/ci/flutter', '/home/user/custom/versions/3.50.0']) {
-      final nativeRoot = root.replaceAll('/', separator);
-      final dart =
-          '$nativeRoot${separator}bin${separator}cache${separator}dart-sdk${separator}bin${separator}dart';
-      final flutter =
-          '$nativeRoot${separator}bin${separator}flutter${Platform.isWindows ? '.bat' : ''}';
-      check(flutterForDart(dart, (path) => path == flutter)).equals(flutter);
-      check(() => flutterForDart(dart, (_) => false)).throws<StateError>();
-    }
+    final ciRoot = '/ci/flutter'.replaceAll('/', separator);
+    final ciDart =
+        '$ciRoot${separator}bin${separator}cache${separator}dart-sdk${separator}bin${separator}dart';
+    final ciFlutter =
+        '$ciRoot${separator}bin${separator}flutter${Platform.isWindows ? '.bat' : ''}';
+    check(
+      flutterForDart(ciDart, (path) => path == ciFlutter),
+    ).equals(ciFlutter);
+    check(() => flutterForDart(ciDart, (_) => false)).throws<StateError>();
+
+    final versionedRoot = '/home/user/custom/versions/3.50.0'.replaceAll(
+      '/',
+      separator,
+    );
+    final versionedDart =
+        '$versionedRoot${separator}bin${separator}cache${separator}dart-sdk${separator}bin${separator}dart';
+    final versionedFlutter =
+        '$versionedRoot${separator}bin${separator}flutter${Platform.isWindows ? '.bat' : ''}';
+    check(
+      flutterForDart(versionedDart, (path) => path == versionedFlutter),
+    ).equals(versionedFlutter);
+    check(
+      () => flutterForDart(versionedDart, (_) => false),
+    ).throws<StateError>();
 
     check(
       () => flutterForDart(
@@ -52,13 +67,11 @@ void main() {
   });
 
   test('rejects missing or unknown web environment configuration', () {
-    for (final lines in <List<String>>[
-      [],
-      ['API_URL=x'],
-      ['ENVIRONMENT=unknown'],
-    ]) {
-      check(assetBaseForEnvironment(readEnvironment(lines))).isNull();
-    }
+    check(assetBaseForEnvironment(readEnvironment([]))).isNull();
+    check(assetBaseForEnvironment(readEnvironment(['API_URL=x']))).isNull();
+    check(
+      assetBaseForEnvironment(readEnvironment(['ENVIRONMENT=unknown'])),
+    ).isNull();
     check(
       assetBaseForEnvironment(readEnvironment(['ENVIRONMENT="staging"'])),
     ).equals('https://totem-web-staging.lopkerk.workers.dev/');
@@ -66,18 +79,16 @@ void main() {
 
   test('requires a valid Flutter version in the root version file', () {
     check(expectedFlutterVersionFromConfig('3.50.0\n')).equals('3.50.0');
-    for (final config in <String?>[
-      null,
-      '',
-      '{"flutter":"3.50.0"}',
-      '  ',
-      'stable',
-      '3.50',
-    ]) {
-      check(
-        () => expectedFlutterVersionFromConfig(config),
-      ).throws<StateError>();
-    }
+    check(() => expectedFlutterVersionFromConfig(null)).throws<StateError>();
+    check(() => expectedFlutterVersionFromConfig('')).throws<StateError>();
+    check(
+      () => expectedFlutterVersionFromConfig('{"flutter":"3.50.0"}'),
+    ).throws<StateError>();
+    check(() => expectedFlutterVersionFromConfig('  ')).throws<StateError>();
+    check(
+      () => expectedFlutterVersionFromConfig('stable'),
+    ).throws<StateError>();
+    check(() => expectedFlutterVersionFromConfig('3.50')).throws<StateError>();
   });
 
   test('detects installed Flutter version mismatches against version file', () {

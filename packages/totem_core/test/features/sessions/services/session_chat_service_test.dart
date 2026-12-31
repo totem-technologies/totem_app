@@ -340,27 +340,26 @@ void main() {
     },
   );
 
-  for (final recipient in [null, 'participant']) {
-    test(
-      'Unsend preserves the original ${recipient == null ? 'public' : 'private'} audience and prevents replay',
-      () async {
+  test(
+    'unsend preserves public and private audiences and prevents replay',
+    () async {
+      Future<void> verifyAudience(String? recipient) async {
         final sender = _Harness(keeper: true);
         // Local transport identity is known even when the roster omits self.
         sender.connection!.participants = [_participant, _other];
         final participant = _Harness();
         final other = _Harness(identity: 'other');
         final anotherSession = _Harness(sessionSlug: 'another-session');
-        for (final client in [sender, participant, other, anotherSession]) {
-          addTearDown(client.dispose);
-        }
-        for (var i = 0; i < 2; i++) {
-          check(
-            await sender.service.send(
-              'Same text',
-              recipientIdentity: recipient,
-            ),
-          ).equals(ChatSendOutcome.sent);
-        }
+        addTearDown(sender.dispose);
+        addTearDown(participant.dispose);
+        addTearDown(other.dispose);
+        addTearDown(anotherSession.dispose);
+        check(
+          await sender.service.send('Same text', recipientIdentity: recipient),
+        ).equals(ChatSendOutcome.sent);
+        check(
+          await sender.service.send('Same text', recipientIdentity: recipient),
+        ).equals(ChatSendOutcome.sent);
         final publications = sender.connection!.publications;
         final first = _delivered(publications.first);
         final second = _delivered(publications.last);
@@ -407,18 +406,20 @@ void main() {
         check(anotherSession.service.messages.single.id).equals('outgoing-0');
         // Older routers don't dispatch this topic to their message decoder.
         check(removal.topic).not((it) => it.equals(first.topic));
-      },
-    );
-  }
+      }
+
+      await verifyAudience(null);
+      await verifyAudience('participant');
+    },
+  );
 
   test(
     'ownership and Keeper reassignment apply to both requests and incoming events',
     () async {
       final old = _Harness(keeper: true);
       final next = _Harness();
-      for (final client in [old, next]) {
-        addTearDown(client.dispose);
-      }
+      addTearDown(old.dispose);
+      addTearDown(next.dispose);
       await old.service.send('Old Keeper');
       final oldPacket = old.connection!.publications.single;
       next.service.receive(_delivered(oldPacket));
@@ -460,9 +461,8 @@ void main() {
       old.service.receive(event(_keeper, recipient: 'keeper'));
       check(next.service.messages).length.equals(2);
       check(old.service.messages).length.equals(2);
-      for (final client in [old, next]) {
-        client.keeperIdentity = 'participant';
-      }
+      old.keeperIdentity = 'participant';
+      next.keeperIdentity = 'participant';
       next.service.receive(event(_keeper));
       old.service.receive(event(_participant));
       check(next.service.messages).length.equals(2);
@@ -555,31 +555,38 @@ void main() {
     },
   );
 
-  for (final end in ['cancel', 'replace', 'dispose']) {
-    test('late send completion after $end cannot append or notify', () async {
-      final transport = _GatedTransport();
-      final h = _Harness(keeper: true, transport: transport);
-      addTearDown(h.dispose);
-      var updates = 0;
-      h.service.addListener(() {
-        updates++;
-      });
-      final send = h.service.send('In flight');
-      await transport.started.future;
-      switch (end) {
-        case 'cancel':
-          h.service.cancelPending();
-        case 'replace':
-          h.connection = FakeSessionTransport()
-            ..connectionState = SessionTransportConnectionState.connected;
-        case 'dispose':
-          h.service.dispose();
+  test(
+    'late send completion cannot append or notify after session ends',
+    () async {
+      Future<void> verifyEnd(String end) async {
+        final transport = _GatedTransport();
+        final h = _Harness(keeper: true, transport: transport);
+        addTearDown(h.dispose);
+        var updates = 0;
+        h.service.addListener(() {
+          updates++;
+        });
+        final send = h.service.send('In flight');
+        await transport.started.future;
+        switch (end) {
+          case 'cancel':
+            h.service.cancelPending();
+          case 'replace':
+            h.connection = FakeSessionTransport()
+              ..connectionState = SessionTransportConnectionState.connected;
+          case 'dispose':
+            h.service.dispose();
+        }
+        transport.completion.complete();
+        check(await send).equals(ChatSendOutcome.disconnected);
+        check(h.service.messages).isEmpty();
+        check(updates).equals(0);
+        if (end == 'replace') await transport.dispose();
       }
-      transport.completion.complete();
-      check(await send).equals(ChatSendOutcome.disconnected);
-      check(h.service.messages).isEmpty();
-      check(updates).equals(0);
-      if (end == 'replace') await transport.dispose();
-    });
-  }
+
+      await verifyEnd('cancel');
+      await verifyEnd('replace');
+      await verifyEnd('dispose');
+    },
+  );
 }

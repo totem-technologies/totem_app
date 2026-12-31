@@ -669,12 +669,10 @@ void main() {
     },
   );
 
-  for (final (minutesAfterStart, waitMinutes) in [
-    (-10, 30),
-    (0, 20),
-    (10, 20),
-    (30, 20),
-  ]) {
+  void testAdmissionDeadline({
+    required int minutesAfterStart,
+    required int waitMinutes,
+  }) {
     test(
       'admission waits ${waitMinutes}m when joining at ${minutesAfterStart}m from start',
       () async {
@@ -743,6 +741,11 @@ void main() {
       },
     );
   }
+
+  testAdmissionDeadline(minutesAfterStart: -10, waitMinutes: 30);
+  testAdmissionDeadline(minutesAfterStart: 0, waitMinutes: 20);
+  testAdmissionDeadline(minutesAfterStart: 10, waitMinutes: 20);
+  testAdmissionDeadline(minutesAfterStart: 30, waitMinutes: 20);
 
   test(
     'returning participant can be admitted 30 minutes after start',
@@ -1155,13 +1158,7 @@ void main() {
     },
   );
 
-  for (final scenario in [
-    'retryable',
-    'fatal',
-    'thrown',
-    'reset throws',
-    'stalled',
-  ]) {
+  void testApprovalFailureReceipt(String scenario) {
     test('approval $scenario failure reports before reset', () async {
       final clock = FakeAsync();
       await runZoned(
@@ -1236,6 +1233,12 @@ void main() {
       );
     });
   }
+
+  testApprovalFailureReceipt('retryable');
+  testApprovalFailureReceipt('fatal');
+  testApprovalFailureReceipt('thrown');
+  testApprovalFailureReceipt('reset throws');
+  testApprovalFailureReceipt('stalled');
 
   test(
     'replacing an existing session joins after immediate approval',
@@ -1328,12 +1331,10 @@ void main() {
     },
   );
 
-  for (final (camera, microphone) in [
-    (false, false),
-    (false, true),
-    (true, false),
-    (true, true),
-  ]) {
+  void testApprovedSessionOwnership({
+    required bool camera,
+    required bool microphone,
+  }) {
     test('approved session stays connected until pre-join flow is disposed '
         '(camera: $camera, microphone: $microphone)', () async {
       final options = SessionOptions(
@@ -1419,6 +1420,11 @@ void main() {
       check(room.disposed).isTrue();
     });
   }
+
+  testApprovedSessionOwnership(camera: false, microphone: false);
+  testApprovedSessionOwnership(camera: false, microphone: true);
+  testApprovedSessionOwnership(camera: true, microphone: false);
+  testApprovedSessionOwnership(camera: true, microphone: true);
 
   test('camera-off approval enters the session with the same room', () async {
     const cameraOffOptions = SessionOptions(

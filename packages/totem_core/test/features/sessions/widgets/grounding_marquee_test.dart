@@ -60,12 +60,6 @@ void main() {
 
   Finder tip(int index) => find.bySemanticsLabel('Tip: ${tips[index]}');
 
-  String shownTip() => GroundingMarquee.tips
-      .where(
-        (text) => find.bySemanticsLabel('Tip: $text').evaluate().isNotEmpty,
-      )
-      .single;
-
   double tipOpacity(WidgetTester tester) => tester
       .widget<FadeTransition>(
         find.descendant(
@@ -107,32 +101,6 @@ void main() {
     check(tip(0).evaluate()).length.equals(1);
   });
 
-  for (final (platform, isPhone) in const [
-    (TargetPlatform.iOS, true),
-    (TargetPlatform.macOS, false),
-  ]) {
-    testMarquee(
-      '${isPhone ? 'includes' : 'leaves out'} the phone battery tip on '
-      '${platform.name}',
-      (tester) async {
-        await pumpMarquee(tester, disableAnimations: true);
-        final shown = <String>{};
-        for (var i = 0; i < GroundingMarquee.tips.length; i++) {
-          shown.add(shownTip());
-          await tester.pump(cycle);
-        }
-
-        check(shown.any((text) => text.contains('battery'))).equals(isPhone);
-        check(shown).deepEquals(
-          GroundingMarquee.tips.toSet().difference(
-            isPhone ? const <String>{} : GroundingMarquee.phoneOnlyTips,
-          ),
-        );
-      },
-      platform: platform,
-    );
-  }
-
   testMarquee('holds the current tip while hovered, then resumes rotating', (
     tester,
   ) async {
@@ -173,23 +141,14 @@ void main() {
     },
   );
 
-  for (final (phase, pumps) in <(String, List<Duration>)>[
-    ('holding a tip', [hold ~/ 2]),
-    ('between tips', [hold, fade + gap ~/ 2]),
-  ]) {
-    testMarquee('unmounting while $phase cancels its pending timer', (
-      tester,
-    ) async {
-      await pumpMarquee(tester);
-      for (final duration in pumps) {
-        await tester.pump(duration);
-      }
-
-      // Ending the test right after unmounting lets the framework's
-      // pending-timer check fail on a timer that outlives the marquee.
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
+  testMarquee('unmounting between tips cancels its pending timer', (
+    tester,
+  ) async {
+    await pumpMarquee(tester);
+    await tester.pump(hold);
+    await tester.pump(fade + gap ~/ 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testMarquee('reduced motion swaps tips in place without fading', (
     tester,

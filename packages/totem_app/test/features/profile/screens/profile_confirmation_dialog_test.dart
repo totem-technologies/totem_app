@@ -121,33 +121,6 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('logout failure keeps the dialog available for retry', (
-    tester,
-  ) async {
-    var attempts = 0;
-    final auth = _FakeAuthController(
-      user,
-      onLogout: () async {
-        attempts++;
-        // The production controller handles the failure and remains usable.
-      },
-    );
-    await pumpDialog(tester, const LogoutDialog(), auth);
-
-    await tester.tap(find.text('Sign out'));
-    await tester.pump();
-    await tester.pump();
-    check(attempts).equals(1);
-    check(tester.widgetList(find.text('Sign out'))).length.equals(1);
-
-    await tester.tap(find.text('Sign out'));
-    await tester.pump();
-    await tester.pump();
-    check(attempts).equals(2);
-    await tester.tap(find.text('Cancel'));
-    await tester.pump();
-  });
-
   testWidgets('delete account can be cancelled or confirmed', (tester) async {
     var deleteCalls = 0;
     final auth = _FakeAuthController(

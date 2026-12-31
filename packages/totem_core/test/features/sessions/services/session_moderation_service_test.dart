@@ -182,24 +182,29 @@ void main() {
       check(h.events).contains('revoke:participant');
     },
   );
-  for (final serverOriginated in [false, true]) {
-    test(
-      'authorized removal marks the local participant and leaves exactly once (server: $serverOriginated)',
-      () async {
-        final h = _Harness();
-        addTearDown(h.dispose);
-        final packet = _removal(sender: serverOriginated ? null : _keeper);
+  test(
+    'Keeper and server removals mark the local participant and leave exactly once',
+    () async {
+      final keeperRemoval = _Harness();
+      final serverRemoval = _Harness();
+      addTearDown(keeperRemoval.dispose);
+      addTearDown(serverRemoval.dispose);
+
+      Future<void> verifyRemoval(_Harness h, ParticipantInfo? sender) async {
+        final packet = _removal(sender: sender);
         h.service
           ..receive(packet)
           ..receive(packet)
           ..receive(_removal(reason: RemoveReason.ban));
-
         check(h.removed).deepEquals([RemoveReason.remove]);
         check(h.leaves).equals(1);
         check(h.errors).isEmpty();
-      },
-    );
-  }
+      }
+
+      await verifyRemoval(keeperRemoval, _keeper);
+      await verifyRemoval(serverRemoval, null);
+    },
+  );
 
   test(
     'wrong senders, targets, topics, and malformed packets cannot remove the local participant',
@@ -436,48 +441,44 @@ void main() {
     },
   );
 
-  for (final replacedAttempt in [false, true]) {
-    test(
-      'ban responses cannot overwrite a newer room or attempt (replacement: $replacedAttempt)',
-      () async {
-        final h = _Harness();
-        addTearDown(h.dispose);
-        final started = Completer<void>();
-        final response = Completer<RoomState>();
-        h.ban = (_, _) {
-          started.complete();
-          return response.future;
-        };
-        final banning = h.service.banParticipant('participant');
-        final rejected = replacedAttempt
-            ? check(banning).throws<SessionCommandException>()
-            : null;
-        await started.future;
-        final newer = _room(version: 20);
-        if (replacedAttempt) {
-          h.generation++;
-        } else {
-          h.room = newer;
-        }
-        response.complete(_room(version: replacedAttempt ? 30 : 11));
-        if (rejected != null) {
-          await rejected;
-        } else {
-          await banning;
-        }
+  test(
+    'ban response cannot overwrite a newer room or a superseding attempt',
+    () async {
+      final h = _Harness();
+      addTearDown(h.dispose);
+      final started = Completer<void>();
+      final response = Completer<RoomState>();
+      h.ban = (_, _) {
+        started.complete();
+        return response.future;
+      };
+      final banning = h.service.banParticipant('participant');
+      await started.future;
+      final newer = _room(version: 20);
+      h.room = newer;
+      response.complete(_room(version: 11));
+      await banning;
+      check(h.applied).isEmpty();
+      check(h.room).identicalTo(newer);
+      check(h.service.lastFailure).isNull();
 
-        check(h.applied).isEmpty();
-        if (!replacedAttempt) check(h.room).identicalTo(newer);
-        if (replacedAttempt) {
-          check(
-            h.service.lastFailure?.kind,
-          ).equals(SessionCommandFailureKind.superseded);
-        } else {
-          check(h.service.lastFailure).isNull();
-        }
-      },
-    );
-  }
+      final secondStarted = Completer<void>();
+      final secondResponse = Completer<RoomState>();
+      h.ban = (_, _) {
+        secondStarted.complete();
+        return secondResponse.future;
+      };
+      final superseded = h.service.banParticipant('another');
+      await secondStarted.future;
+      h.generation++;
+      secondResponse.complete(_room(version: 30));
+      await check(superseded).throws<SessionCommandException>();
+      check(h.applied).isEmpty();
+      check(
+        h.service.lastFailure?.kind,
+      ).equals(SessionCommandFailureKind.superseded);
+    },
+  );
 
   test('participants cannot execute moderation commands', () async {
     final h = _Harness()..keeper = false;

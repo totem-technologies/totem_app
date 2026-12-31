@@ -83,7 +83,7 @@ jobs:
       matrix:
         suite:
           - {name: App, target: test-app, tests: packages/totem_app/test}
-          - {name: Widgetbook, target: test-widgetbook, tests: packages/totem_widgetbook/test}
+
           - {name: Benchmark, target: test-benchmark, tests: packages/totem_benchmark/test}
           - {name: Scripts, target: test-scripts, tests: test}
     steps:

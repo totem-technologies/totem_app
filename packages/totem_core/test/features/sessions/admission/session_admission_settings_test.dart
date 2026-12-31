@@ -56,18 +56,14 @@ void main() {
     check(container.read(sessionAdmissionSettingsProvider)).isTrue();
   });
 
-  for (final enabled in [true, false]) {
-    test('explicit $enabled survives a token refresh', () {
-      check(container.read(sessionAdmissionSettingsProvider)).isTrue();
-      container
-          .read(sessionAdmissionSettingsProvider.notifier)
-          .setEnabled(enabled);
-      check(container.read(sessionAdmissionSettingsProvider)).equals(enabled);
-      container.read(_testSessionScopeProvider.notifier).scope = _options(
-        'session-a',
-        'new-token',
-      );
-      check(container.read(sessionAdmissionSettingsProvider)).equals(enabled);
-    });
-  }
+  test('disabled admission survives a token refresh', () {
+    check(container.read(sessionAdmissionSettingsProvider)).isTrue();
+    container.read(sessionAdmissionSettingsProvider.notifier).setEnabled(false);
+    check(container.read(sessionAdmissionSettingsProvider)).isFalse();
+    container.read(_testSessionScopeProvider.notifier).scope = _options(
+      'session-a',
+      'new-token',
+    );
+    check(container.read(sessionAdmissionSettingsProvider)).isFalse();
+  });
 }

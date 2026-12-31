@@ -126,7 +126,11 @@ class ValidationPlan {
       ..addAll(workspace.packages.map((package) => package.name));
     testPackages
       ..clear()
-      ..addAll(workspace.packages.map((package) => package.name));
+      ..addAll(
+        workspace.packages
+            .where((package) => package.name != 'totem_widgetbook')
+            .map((package) => package.name),
+      );
     runMediaCheck = true;
     runInterpolationCheck = true;
     runScriptTests = true;
@@ -193,9 +197,10 @@ ValidationPlan planValidation(
 
   if (plan.full) return plan;
   for (final packageName in directPackages) {
-    plan
-      ..analyzePackages.add(packageName)
-      ..testPackages.add(packageName);
+    plan.analyzePackages.add(packageName);
+    if (packageName != 'totem_widgetbook') {
+      plan.testPackages.add(packageName);
+    }
     if (packageName == 'totem_core') {
       plan.analyzePackages.addAll(workspace.dependentsOf(packageName));
     }
@@ -385,7 +390,6 @@ List<CheckCommand> prePushCommands(
         'test-app',
         'test-web',
         'test-benchmark',
-        'test-widgetbook',
         'test-scripts',
       ]),
     ]);

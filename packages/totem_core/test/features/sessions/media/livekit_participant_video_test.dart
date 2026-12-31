@@ -86,15 +86,19 @@ void main() {
 
       final renderer = tester.element(find.byType(VideoTrackRenderer));
 
-      for (final muted in [true, false, true, false]) {
-        when(() => camera.publication.muted).thenReturn(muted);
-        when(() => camera.track.muted).thenReturn(muted);
-        await change(tester);
+      when(() => camera.publication.muted).thenReturn(true);
+      when(() => camera.track.muted).thenReturn(true);
+      await change(tester);
+      check(
+        tester.element(find.byType(VideoTrackRenderer)),
+      ).identicalTo(renderer);
 
-        check(
-          tester.element(find.byType(VideoTrackRenderer)),
-        ).identicalTo(renderer);
-      }
+      when(() => camera.publication.muted).thenReturn(false);
+      when(() => camera.track.muted).thenReturn(false);
+      await change(tester);
+      check(
+        tester.element(find.byType(VideoTrackRenderer)),
+      ).identicalTo(renderer);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

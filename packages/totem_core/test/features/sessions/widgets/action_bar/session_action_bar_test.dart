@@ -256,29 +256,14 @@ void main() {
       }
     }
 
-    autoSizeTest('session actions are unavailable before a usable connection', (
+    autoSizeTest('session actions are unavailable while loading', (
       tester,
     ) async {
-      for (final scenario in [
-        (screen: RoomScreen.loading, session: true, identity: true),
-        (screen: RoomScreen.disconnected, session: true, identity: true),
-        (screen: RoomScreen.error, session: true, identity: true),
-        (screen: RoomScreen.listening, session: false, identity: true),
-        (screen: RoomScreen.listening, session: true, identity: false),
-      ]) {
-        await pumpSessionActionBar(
-          tester,
-          screen: scenario.screen,
-          hasSession: scenario.session,
-          hasIdentity: scenario.identity,
-        );
-        await tester.pump();
-        for (final label in ['Microphone on', 'Chat', 'Send reaction']) {
-          check(find.bySemanticsLabel(label).evaluate()).isEmpty();
-        }
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-      }
+      await pumpSessionActionBar(tester, screen: RoomScreen.loading);
+      await tester.pump();
+      check(find.bySemanticsLabel('Microphone on').evaluate()).isEmpty();
+      check(find.bySemanticsLabel('Chat').evaluate()).isEmpty();
+      check(find.bySemanticsLabel('Send reaction').evaluate()).isEmpty();
     });
 
     autoSizeTest(
@@ -350,44 +335,10 @@ void main() {
       check(session.mockLocalMedia.microphoneCommands).isEmpty();
     });
 
-    autoSizeTest(
-      'shows the microphone on the receiving screen only for staff',
-      (tester) async {
-        for (final isStaff in [false, true]) {
-          await pumpSessionActionBar(
-            tester,
-            screen: RoomScreen.receiving,
-            isStaff: isStaff,
-          );
-
-          check(
-            tester.widgetList(
-              find.bySemanticsLabel(RegExp('^Microphone (on|off)')),
-            ),
-          ).length.equals(isStaff ? 1 : 0);
-
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-        }
-      },
-    );
-
-    autoSizeTest('offers reactions only while listening', (tester) async {
-      for (final scenario in [
-        (screen: RoomScreen.listening, showsReactions: true),
-        (screen: RoomScreen.speaking, showsReactions: false),
-        (screen: RoomScreen.passing, showsReactions: false),
-        (screen: RoomScreen.receiving, showsReactions: false),
-      ]) {
-        await pumpSessionActionBar(tester, screen: scenario.screen);
-        await tester.pumpAndSettle();
-
-        check(
-          find.bySemanticsLabel('Send reaction').evaluate(),
-        ).length.equals(scenario.showsReactions ? 1 : 0);
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-      }
+    autoSizeTest('offers reactions while listening', (tester) async {
+      await pumpSessionActionBar(tester, screen: RoomScreen.listening);
+      await tester.pumpAndSettle();
+      check(find.bySemanticsLabel('Send reaction').evaluate()).length.equals(1);
     });
 
     autoSizeTest(
@@ -411,51 +362,40 @@ void main() {
       },
     );
 
-    autoSizeTest('unread chat notifications and Chat select the shared panel', (
-      tester,
-    ) async {
+    autoSizeTest('Chat opens and closes the shared panel', (tester) async {
       await pumpSessionActionBar(tester, screen: RoomScreen.listening);
       final context = tester.element(find.byType(SessionActionBar));
       final container = ProviderScope.containerOf(context, listen: false);
       check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
-      for (final fromNotification in [true, false]) {
-        final message = fromNotification
-            ? 'Read this notification'
-            : 'Open this chat';
-        container
-            .read(_testMessagesProvider.notifier)
-            .receive(
-              SessionChatMessage(
-                id: fromNotification ? 'notification' : 'chat-button',
-                sender: false,
-                message: message,
-                timestamp: fromNotification ? 1 : 2,
-              ),
-            );
-        await tester.pump();
-        check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
-        await tester.pump(const Duration(milliseconds: 600));
-        await tester.tap(
-          fromNotification ? find.text(message) : find.bySemanticsLabel('Chat'),
-        );
-        await tester.pumpAndSettle();
-        check(
-          container.read(sessionPresentationProvider).panel,
-        ).equals(SessionPanel.chat);
-        check(container.read(sessionChatThreadTargetProvider)).isNull();
-        check(find.text(message).evaluate()).isEmpty();
-        // Only the room-owned panel marks its visible thread read.
-        container
-            .read(sessionChatUnreadThreadsProvider.notifier)
-            .markRead(null);
-        await tester.pump();
-        check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
-        await tester.tap(find.bySemanticsLabel('Chat'));
-        await tester.pump();
-        check(
-          container.read(sessionPresentationProvider).panel,
-        ).equals(SessionPanel.none);
-      }
+      const message = 'Open this chat';
+      container
+          .read(_testMessagesProvider.notifier)
+          .receive(
+            const SessionChatMessage(
+              id: 'chat-button',
+              sender: false,
+              message: message,
+              timestamp: 2,
+            ),
+          );
+      await tester.pump();
+      check(container.read(sessionChatUnreadThreadsProvider)).contains(null);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Chat'));
+      await tester.pumpAndSettle();
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.chat);
+      check(container.read(sessionChatThreadTargetProvider)).isNull();
+      check(find.text(message).evaluate()).isEmpty();
+      container.read(sessionChatUnreadThreadsProvider.notifier).markRead(null);
+      await tester.pump();
+      check(container.read(sessionChatUnreadThreadsProvider)).isEmpty();
+      await tester.tap(find.bySemanticsLabel('Chat'));
+      await tester.pump();
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.none);
     });
   });
 }

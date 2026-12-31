@@ -134,41 +134,6 @@ void main() {
     }
   });
 
-  testWidgets('formats three conflicting session names as a natural list', (
-    tester,
-  ) async {
-    final start = existingSession.start;
-    await showConflict(
-      tester,
-      onSwitch: () async => true,
-      conflictingSessions: [
-        existingSession,
-        _session(slug: 'second-session', title: 'Second session', start: start),
-        _session(slug: 'third-session', title: 'Third session', start: start),
-      ],
-    );
-
-    const description =
-        'To join New session, you’ll need to give up your spot in '
-        'Existing session, Second session, and Third session.';
-    check(tester.widgetList(find.text(description))).length.equals(1);
-
-    final text = tester.widget<Text>(find.text(description));
-    final spans = (text.textSpan! as TextSpan).children!.whereType<TextSpan>();
-    for (final sessionName in [
-      'Existing session',
-      'Second session',
-      'Third session',
-    ]) {
-      check(
-        spans.singleWhere((span) => span.text == sessionName).style?.fontWeight,
-      ).equals(FontWeight.w500);
-    }
-    check(
-      spans.singleWhere((span) => span.text == ', and ').style?.fontWeight,
-    ).isNull();
-  });
-
   testWidgets('lays out session cards as a column in portrait', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;

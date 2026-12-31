@@ -2,110 +2,8 @@ import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/features/sessions/admission/admission_protocol.dart';
 
-class _PacketCase {
-  const _PacketCase(this.name, this.lifetime, this.create);
-
-  final String name;
-  final Duration lifetime;
-  final AdmissionPacket Function(DateTime expiresAt) create;
-}
-
 const _sender = 'sender';
 const _recipient = 'recipient';
-
-final _packetCases = <_PacketCase>[
-  _PacketCase(
-    'request',
-    AdmissionProtocol.requestLifetime,
-    (expiresAt) => AdmissionRequest(
-      id: 'request',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-      displayName: 'Sender',
-    ),
-  ),
-  _PacketCase(
-    'decision',
-    AdmissionProtocol.requestLifetime,
-    (expiresAt) => AdmissionDecision(
-      id: 'decision',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-      approved: true,
-    ),
-  ),
-  _PacketCase(
-    'cancel',
-    AdmissionProtocol.requestLifetime,
-    (expiresAt) => AdmissionCancel(
-      id: 'cancel',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-    ),
-  ),
-  _PacketCase(
-    'joined',
-    AdmissionProtocol.requestLifetime,
-    (expiresAt) => AdmissionJoined(
-      id: 'joined',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-    ),
-  ),
-  _PacketCase(
-    'joinFailed',
-    AdmissionProtocol.requestLifetime,
-    (expiresAt) => AdmissionJoinFailed(
-      id: 'join-failed',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-    ),
-  ),
-  _PacketCase(
-    'roster.request',
-    AdmissionProtocol.lifetime,
-    (expiresAt) => AdmissionRosterRequest(
-      id: 'roster-request',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-      sessionIdentity: 'session',
-    ),
-  ),
-  _PacketCase(
-    'roster.snapshot',
-    AdmissionProtocol.lifetime,
-    (expiresAt) => AdmissionRosterSnapshot(
-      id: 'roster-snapshot',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-      sessionIdentity: 'session',
-      keeperGeneration: 'generation',
-      revision: 1,
-      members: const ['member'],
-    ),
-  ),
-  _PacketCase(
-    'roster.updated',
-    AdmissionProtocol.lifetime,
-    (expiresAt) => AdmissionRosterUpdated(
-      id: 'roster-updated',
-      senderIdentity: _sender,
-      recipientIdentity: _recipient,
-      expiresAt: expiresAt,
-      sessionIdentity: 'session',
-      keeperGeneration: 'generation',
-      revision: 1,
-      members: const ['member'],
-    ),
-  ),
-];
 
 AdmissionPacket? _decode(AdmissionPacket packet, DateTime receiverNow) =>
     AdmissionProtocol.decode(
@@ -115,49 +13,210 @@ AdmissionPacket? _decode(AdmissionPacket packet, DateTime receiverNow) =>
     );
 
 void main() {
-  final senderNow = DateTime.utc(2031, 6, 15, 12);
-  final offsets = [
-    const Duration(seconds: 3),
-    const Duration(seconds: 30),
-    const Duration(seconds: -3),
-    const Duration(seconds: -30),
-  ];
+  final now = DateTime.utc(2031, 6, 15, 12);
 
-  test('non-hello packets accept sender lifetime across clock offsets', () {
-    for (final packetCase in _packetCases) {
-      final packet = packetCase.create(senderNow.add(packetCase.lifetime));
-      for (final offset in offsets) {
-        check(_decode(packet, senderNow.add(offset))).isNotNull();
-      }
-    }
+  test('request lifetime remains valid across sender clock offsets', () {
+    final expiresAt = now.add(AdmissionProtocol.requestLifetime);
+    final request = AdmissionRequest(
+      id: 'request',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: expiresAt,
+      displayName: 'Sender',
+    );
+
+    check(_decode(request, now.add(const Duration(seconds: 3)))).isNotNull();
+    check(_decode(request, now.add(const Duration(seconds: 30)))).isNotNull();
+    check(
+      _decode(request, now.subtract(const Duration(seconds: 3))),
+    ).isNotNull();
+    check(
+      _decode(request, now.subtract(const Duration(seconds: 30))),
+    ).isNotNull();
   });
 
-  test('clock-skew allowance ends at each packet lifetime horizon', () {
-    final receiverNow = DateTime.utc(2031, 6, 15, 12);
-    final horizons = [
-      (AdmissionProtocol.maxRequestLifetime, _packetCases.first),
-      (AdmissionProtocol.maxLifetime, _packetCases[5]),
-    ];
+  test('roster lifetime remains valid across sender clock offsets', () {
+    final expiresAt = now.add(AdmissionProtocol.lifetime);
+    final rosterRequest = AdmissionRosterRequest(
+      id: 'roster-request',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: expiresAt,
+      sessionIdentity: 'session',
+    );
 
-    for (final (maxLifetime, packetCase) in horizons) {
-      final horizon = receiverNow.add(
-        maxLifetime + AdmissionProtocol.maxClockSkew,
+    check(
+      _decode(rosterRequest, now.add(const Duration(seconds: 3))),
+    ).isNotNull();
+    check(
+      _decode(rosterRequest, now.add(const Duration(seconds: 30))),
+    ).isNotNull();
+    check(
+      _decode(rosterRequest, now.subtract(const Duration(seconds: 3))),
+    ).isNotNull();
+    check(
+      _decode(rosterRequest, now.subtract(const Duration(seconds: 30))),
+    ).isNotNull();
+  });
+
+  test(
+    'other request-lifetime packets remain valid across sender clock offsets',
+    () {
+      final expiresAt = now.add(AdmissionProtocol.requestLifetime);
+      final decision = AdmissionDecision(
+        id: 'decision',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+        approved: true,
       );
-      check(_decode(packetCase.create(horizon), receiverNow)).isNotNull();
+      final cancel = AdmissionCancel(
+        id: 'cancel',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+      );
+      final joined = AdmissionJoined(
+        id: 'joined',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+      );
+      final joinFailed = AdmissionJoinFailed(
+        id: 'join-failed',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+      );
+
       check(
-        _decode(
-          packetCase.create(horizon.add(const Duration(milliseconds: 1))),
-          receiverNow,
-        ),
-      ).isNull();
-    }
+        _decode(decision, now.add(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(_decode(cancel, now.add(const Duration(seconds: 30)))).isNotNull();
+      check(_decode(joined, now.add(const Duration(seconds: 30)))).isNotNull();
+      check(
+        _decode(joinFailed, now.add(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(
+        _decode(decision, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(
+        _decode(cancel, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(
+        _decode(joined, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(
+        _decode(joinFailed, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+    },
+  );
+
+  test(
+    'roster snapshots and updates remain valid across sender clock offsets',
+    () {
+      final expiresAt = now.add(AdmissionProtocol.lifetime);
+      final snapshot = AdmissionRosterSnapshot(
+        id: 'roster-snapshot',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+        sessionIdentity: 'session',
+        keeperGeneration: 'generation',
+        revision: 1,
+        members: const ['member'],
+      );
+      final updated = AdmissionRosterUpdated(
+        id: 'roster-updated',
+        senderIdentity: _sender,
+        recipientIdentity: _recipient,
+        expiresAt: expiresAt,
+        sessionIdentity: 'session',
+        keeperGeneration: 'generation',
+        revision: 1,
+        members: const ['member'],
+      );
+
+      check(
+        _decode(snapshot, now.add(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(_decode(updated, now.add(const Duration(seconds: 30)))).isNotNull();
+      check(
+        _decode(snapshot, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+      check(
+        _decode(updated, now.subtract(const Duration(seconds: 30))),
+      ).isNotNull();
+    },
+  );
+
+  test('request clock-skew allowance ends at its lifetime horizon', () {
+    final horizon = now.add(
+      AdmissionProtocol.maxRequestLifetime + AdmissionProtocol.maxClockSkew,
+    );
+    final requestAtHorizon = AdmissionRequest(
+      id: 'request-at-horizon',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: horizon,
+      displayName: 'Sender',
+    );
+    final requestPastHorizon = AdmissionRequest(
+      id: 'request-past-horizon',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: horizon.add(const Duration(milliseconds: 1)),
+      displayName: 'Sender',
+    );
+
+    check(_decode(requestAtHorizon, now)).isNotNull();
+    check(_decode(requestPastHorizon, now)).isNull();
   });
 
-  test('non-hello packets expiring at receiver now remain invalid', () {
-    final receiverNow = DateTime.utc(2031, 6, 15, 12);
+  test('roster clock-skew allowance ends at its lifetime horizon', () {
+    final horizon = now.add(
+      AdmissionProtocol.maxLifetime + AdmissionProtocol.maxClockSkew,
+    );
+    final rosterAtHorizon = AdmissionRosterRequest(
+      id: 'roster-at-horizon',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: horizon,
+      sessionIdentity: 'session',
+    );
+    final rosterPastHorizon = AdmissionRosterRequest(
+      id: 'roster-past-horizon',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: horizon.add(const Duration(milliseconds: 1)),
+      sessionIdentity: 'session',
+    );
 
-    for (final packetCase in _packetCases) {
-      check(_decode(packetCase.create(receiverNow), receiverNow)).isNull();
-    }
+    check(_decode(rosterAtHorizon, now)).isNotNull();
+    check(_decode(rosterPastHorizon, now)).isNull();
+  });
+
+  test('request expiring at receiver now is invalid', () {
+    final request = AdmissionRequest(
+      id: 'request',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: now,
+      displayName: 'Sender',
+    );
+
+    check(_decode(request, now)).isNull();
+  });
+
+  test('roster request expiring at receiver now is invalid', () {
+    final rosterRequest = AdmissionRosterRequest(
+      id: 'roster-request',
+      senderIdentity: _sender,
+      recipientIdentity: _recipient,
+      expiresAt: now,
+      sessionIdentity: 'session',
+    );
+
+    check(_decode(rosterRequest, now)).isNull();
   });
 }

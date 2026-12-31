@@ -98,6 +98,21 @@ dependencies:
       check(plan.testPackages).deepEquals({'totem_web'});
     });
 
+    test('Widgetbook changes are analyzed without scheduling a test suite', () {
+      final plan = planValidation(workspace, [
+        changed('packages/totem_widgetbook/lib/catalog.dart'),
+      ]);
+
+      check(plan.analyzePackages).deepEquals({'totem_widgetbook'});
+      check(plan.testPackages).isEmpty();
+      check(
+        prePushCommands(
+          plan,
+          workspaceResolved: true,
+        ).where((command) => command.executable == 'make'),
+      ).isEmpty();
+    });
+
     test('core changes analyze dependents but test only core', () {
       final plan = planValidation(workspace, [
         changed('packages/totem_core/lib/core.dart'),
@@ -300,20 +315,17 @@ dependencies:
       },
     );
 
-    test(
-      'successful commands return without changing the command list',
-      () async {
-        final runner = _RecordingRunner();
-        const commands = [
-          CheckCommand('check', ['one']),
-        ];
+    test('successful commands all run in order', () async {
+      final runner = _RecordingRunner();
+      const commands = [
+        CheckCommand('first', ['one']),
+        CheckCommand('second', ['two']),
+      ];
 
-        await runCommands(commands, runner);
+      await runCommands(commands, runner);
 
-        check(runner.commands).length.equals(1);
-        check(runner.commands.single.arguments).deepEquals(['one']);
-      },
-    );
+      check(runner.commands).deepEquals(commands);
+    });
   });
 }
 

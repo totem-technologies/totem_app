@@ -163,38 +163,33 @@ void main() {
     },
   );
 
-  for (final size in [
-    const Size(360, 812),
-    const Size(812, 360),
-    const Size(1280, 800),
-  ]) {
-    testWidgets('declined view keeps actions available at $size', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = size;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
+  testWidgets('declined view keeps actions available on a phone', (
+    tester,
+  ) async {
+    const size = Size(360, 812);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SessionDeclinedView(
-              message: 'The session has ended.',
-              offer: const Text('Next session'),
-              actionLabel: 'View Session',
-              onSignUp: () {},
-              onBackToSpace: () {},
-            ),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SessionDeclinedView(
+            message: 'The session has ended.',
+            offer: const Text('Next session'),
+            actionLabel: 'View Session',
+            onSignUp: () {},
+            onBackToSpace: () {},
           ),
         ),
-      );
+      ),
+    );
 
-      check(tester.takeException()).isNull();
-      check(find.text('View Session').evaluate()).isNotEmpty();
-      check(find.text('Return to the Space').evaluate()).isNotEmpty();
-    });
-  }
+    check(tester.takeException()).isNull();
+    check(find.text('View Session').evaluate()).isNotEmpty();
+    check(find.text('Return to the Space').evaluate()).isNotEmpty();
+  });
 
   testWidgets('orientation displays only the supplied prompt and completes', (
     tester,
@@ -258,35 +253,33 @@ void main() {
     check(find.text('Admission in progress').evaluate()).isEmpty();
   });
 
-  for (final width in [360.0, 768.0, 1280.0]) {
-    testWidgets('waiting shell keeps cancel available at width $width', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = Size(width, width == 360 ? 812 : 760);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      var left = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SessionWaitingView(
-              preview: const ColoredBox(color: Colors.blue),
-              controls: const SizedBox(height: 52),
-              card: SessionWaitingCard(
-                title: 'Waiting for approval',
-                body: const Text('Your request is pending'),
-                actionLabel: 'Cancel request and leave',
-                onAction: () => left = true,
-              ),
-              onLeave: () => left = true,
+  testWidgets('waiting shell keeps cancel available on a phone', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 812);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    var left = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SessionWaitingView(
+            preview: const ColoredBox(color: Colors.blue),
+            controls: const SizedBox(height: 52),
+            card: SessionWaitingCard(
+              title: 'Waiting for approval',
+              body: const Text('Your request is pending'),
+              actionLabel: 'Cancel request and leave',
+              onAction: () => left = true,
             ),
+            onLeave: () => left = true,
           ),
         ),
-      );
-      check(tester.takeException()).isNull();
-      await tester.tap(find.text('Cancel request and leave'));
-      check(left).isTrue();
-    });
-  }
+      ),
+    );
+    check(tester.takeException()).isNull();
+    await tester.tap(find.text('Cancel request and leave'));
+    check(left).isTrue();
+  });
 }

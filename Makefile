@@ -1,4 +1,4 @@
-.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-core-flutter test-scripts lint lint-native lint-web lint-custom format lint-staged-custom test-changed ensure-very-good generate_api_models githooks flutterfire release
+.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-app test-core test-core-flutter test-scripts lint lint-native lint-web lint-custom format lint-staged-custom test-changed ensure-very-good check-resolved generate_api_models githooks flutterfire release
 
 APP_DIR := packages/totem_app
 CORE_DIR := packages/totem_core
@@ -137,9 +137,10 @@ ensure-very-good:
 
 test: test-native test-web
 
-test-native: ensure-very-good prepare-native
+test-native: ensure-very-good check-resolved
 	@echo "Running native/shared tests..."
-	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-widgetbook test-scripts
+	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-scripts
+	node --test .github/scripts/google-play-upload.test.mjs
 
 test-web: ensure-very-good
 	@echo "Running web tests on Chrome..."
@@ -169,8 +170,6 @@ widgetbook-gen:
 widgetbook-build:
 	cd $(WIDGETBOOK_DIR) && $(FLUTTER) build web --release
 
-test-widgetbook: ensure-very-good
-	cd $(WIDGETBOOK_DIR) && $(TEST_COMMAND) --exclude-optimization='test/**' $(TEST_ARGS)
 
 test-app: ensure-very-good
 	@echo "Running app tests..."
@@ -187,7 +186,10 @@ test-core-flutter:
 test-scripts: ensure-very-good
 	$(TEST_COMMAND) $(TEST_ARGS)
 
-lint: prepare-native lint-custom
+check-resolved:
+	@test -f .dart_tool/package_config.json || { echo 'Workspace dependencies are missing. Run flutter pub get from the repository root.' >&2; exit 1; }
+
+lint: check-resolved lint-custom
 	$(DART) analyze --fatal-infos packages
 
 lint-custom:

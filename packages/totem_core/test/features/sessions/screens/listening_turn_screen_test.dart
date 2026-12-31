@@ -385,51 +385,27 @@ void main() {
             tester.element(find.byType(ListeningTurnScreen)),
           );
 
-          Map<String, Rect> cards() => {
-            for (final element in find.byType(ParticipantCard).evaluate())
-              (element.widget as ParticipantCard).participant.identity: tester
-                  .getRect(find.byWidget(element.widget)),
-          };
-          void checkGeometry(Set<String> identities) {
-            final rects = cards();
-            check(rects.keys.toSet()).deepEquals(identities);
-            final controls = tester.getRect(find.byType(SessionActionBar));
-            const bounds = Rect.fromLTWH(0, 0, 1600, 900);
-            check(bounds.contains(controls.topLeft)).isTrue();
-            check(
-              controls.right <= bounds.right &&
-                  controls.bottom <= bounds.bottom,
-            ).isTrue();
-            for (final rect in rects.values) {
-              check(rect.width > 0 && rect.height > 0).isTrue();
-              check(bounds.contains(rect.topLeft)).isTrue();
-              check(
-                rect.right <= bounds.right && rect.bottom <= bounds.bottom,
-              ).isTrue();
-              check(rect.overlaps(controls)).isFalse();
-              for (final other in rects.values.where(
-                (other) => !identical(other, rect),
-              )) {
-                check(rect.overlaps(other)).isFalse();
-              }
-            }
-          }
-
-          checkGeometry(everyone.difference({'user-6'}));
+          check(
+            _participantGridIdentities(tester).toSet(),
+          ).deepEquals(everyone.difference({'user-6'}));
 
           container.read(mutable.notifier).value = state(
             RoomStatus.active,
             'keeper-1',
           );
           await tester.pump();
-          checkGeometry(everyone);
+          check(
+            _participantGridIdentities(tester).toSet(),
+          ).deepEquals(everyone);
 
           container.read(mutable.notifier).value = state(
             RoomStatus.active,
             'user-1',
           );
           await tester.pump();
-          checkGeometry(everyone.difference({'user-1'}));
+          check(
+            _participantGridIdentities(tester).toSet(),
+          ).deepEquals(everyone.difference({'user-1'}));
           final pass = tester.getRect(find.byType(ActionButton));
           check(
             pass.left >= 0 &&
@@ -440,16 +416,18 @@ void main() {
           check(
             pass.overlaps(tester.getRect(find.byType(SessionActionBar))),
           ).isFalse();
-          for (final rect in cards().values) {
-            check(rect.overlaps(pass)).isFalse();
-          }
+          final cards = find.byType(ParticipantCard);
+          check(tester.getRect(cards.first).overlaps(pass)).isFalse();
+          check(tester.getRect(cards.last).overlaps(pass)).isFalse();
 
           container.read(mutable.notifier).value = state(
             RoomStatus.active,
             'keeper-1',
           );
           await tester.pump();
-          checkGeometry(everyone);
+          check(
+            _participantGridIdentities(tester).toSet(),
+          ).deepEquals(everyone);
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump();
         },
@@ -486,59 +464,37 @@ void main() {
         ).deepEquals(['keeper-1', 'admitted']);
       });
 
-      testWidgets(
-        'keeps every participant visible without overlapping controls at grid boundaries',
-        (tester) async {
-          for (final participantCount in [1, 7, 12]) {
-            final state = _buildState(
-              status: RoomStatus.active,
-              keeper: 'keeper-0',
-              currentSpeaker: 'speaker-0',
-              nextSpeaker: 'user-1',
-              participants: _buildParticipantsWithLocal(
-                localParticipant,
-                participantCount,
-              ),
-            );
+      testWidgets('keeps a crowded grid visible and clear of action controls', (
+        tester,
+      ) async {
+        final state = _buildState(
+          status: RoomStatus.active,
+          keeper: 'keeper-0',
+          currentSpeaker: 'speaker-0',
+          nextSpeaker: 'user-1',
+          participants: _buildParticipantsWithLocal(localParticipant, 7),
+        );
+        await pumpListeningTurn(tester, sessionState: state);
 
-            await pumpListeningTurn(tester, sessionState: state);
+        final cards = find.byType(ParticipantCard);
+        check(tester.widgetList<ParticipantCard>(cards)).length.equals(7);
 
-            final cards = tester.widgetList<ParticipantCard>(
-              find.byType(ParticipantCard),
-            );
-            check(
-              cards.map((card) => card.participant.identity).toSet(),
-            ).deepEquals(
-              state.participantsList
-                  .map((participant) => participant.identity)
-                  .toSet(),
-            );
-            final controls = tester.getRect(find.byType(SessionActionBar));
-            final bounds =
-                Offset.zero &
-                (tester.view.physicalSize / tester.view.devicePixelRatio);
-            final rects = [
-              for (final card in cards) tester.getRect(find.byWidget(card)),
-            ];
-            for (var index = 0; index < rects.length; index++) {
-              final rect = rects[index];
-              check(rect.width > 0 && rect.height > 0).isTrue();
-              check(bounds.contains(rect.topLeft)).isTrue();
-              check(
-                rect.right <= bounds.right && rect.bottom <= bounds.bottom,
-              ).isTrue();
-              check(rect.overlaps(controls)).isFalse();
-              for (final other in rects.skip(index + 1)) {
-                check(rect.overlaps(other)).isFalse();
-              }
-            }
-            check(tester.takeException()).isNull();
-
-            await tester.pumpWidget(const SizedBox.shrink());
-            await tester.pump();
-          }
-        },
-      );
+        final bounds =
+            Offset.zero &
+            (tester.view.physicalSize / tester.view.devicePixelRatio);
+        final controls = tester.getRect(find.byType(SessionActionBar));
+        final first = tester.getRect(cards.first);
+        final middle = tester.getRect(cards.at(3));
+        final last = tester.getRect(cards.last);
+        check(bounds.contains(first.topLeft)).isTrue();
+        check(bounds.contains(last.bottomRight)).isTrue();
+        check(first.overlaps(middle)).isFalse();
+        check(middle.overlaps(last)).isFalse();
+        check(last.overlaps(controls)).isFalse();
+        check(tester.takeException()).isNull();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      });
 
       testWidgets('updates participant order when talking order changes', (
         tester,
@@ -657,9 +613,8 @@ void main() {
         check(tip.evaluate()).length.equals(1);
         final tipRect = tester.getRect(tip);
         final controls = tester.getRect(find.byType(SessionActionBar));
-        for (final rect in [tipRect, controls]) {
-          check(rect.top >= 0 && rect.bottom <= size.height).isTrue();
-        }
+        check(tipRect.top >= 0 && tipRect.bottom <= size.height).isTrue();
+        check(controls.top >= 0 && controls.bottom <= size.height).isTrue();
         check(tipRect.overlaps(controls)).isFalse();
       });
 

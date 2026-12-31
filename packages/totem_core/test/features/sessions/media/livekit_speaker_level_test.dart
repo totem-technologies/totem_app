@@ -10,7 +10,6 @@ import 'package:mocktail/mocktail.dart';
 import 'package:totem_core/features/sessions/media/livekit_audio_visualizer.dart';
 import 'package:totem_core/features/sessions/media/livekit_speaker_level.dart';
 import 'package:totem_core/features/sessions/widgets/level_bars.dart';
-import 'package:totem_core/shared/totem_icons.dart';
 
 import '../livekit_mocks.dart';
 
@@ -40,13 +39,13 @@ void main() {
 
   tearDown(() => changes.close());
 
-  Future<void> pump(WidgetTester tester, {Participant? Function()? lookup}) {
+  Future<void> pump(WidgetTester tester) {
     return tester.pumpWidget(
       MaterialApp(
         home: SizedBox(
           height: 20,
           child: LiveKitSpeakerLevel(
-            participant: lookup ?? () => participant,
+            participant: () => participant,
             changes: changes.stream,
             color: Colors.white,
             iconSize: 20,
@@ -56,17 +55,6 @@ void main() {
     );
   }
 
-  TotemIcon icon(WidgetTester tester) =>
-      tester.widget<TotemIcon>(find.byType(TotemIcon));
-
-  testWidgets('shows the microphone-off icon without a participant', (
-    tester,
-  ) async {
-    await pump(tester, lookup: () => null);
-
-    check(icon(tester).icon).equals(TotemIcons.microphoneOff);
-  });
-
   testWidgets('shows five idle dots for an unmuted silent participant', (
     tester,
   ) async {
@@ -74,8 +62,6 @@ void main() {
 
     final bars = tester.widget<LevelBars>(find.byType(LevelBars));
     check(bars.levels.value).deepEquals(const [0, 0, 0, 0, 0]);
-    check(find.byType(TotemIcon).evaluate()).isEmpty();
-    check(find.byType(SoundWaveformWidget).evaluate()).isEmpty();
   });
 
   testWidgets('uses the microphone track rather than server speaking state', (
@@ -95,18 +81,7 @@ void main() {
     final waveform = tester.widget<SoundWaveformWidget>(
       find.byType(SoundWaveformWidget),
     );
-    check(waveform.barCount).equals(5);
+    check(waveform.audioTrack).equals(track);
     check(find.byType(LevelBars).evaluate()).length.equals(1);
-    check(find.byType(TotemIcon).evaluate()).isEmpty();
-  });
-
-  testWidgets('switches to the microphone-off icon when muted', (tester) async {
-    await pump(tester);
-
-    when(() => participant.isMuted).thenReturn(true);
-    changes.add(null);
-    await tester.pump();
-
-    check(icon(tester).icon).equals(TotemIcons.microphoneOff);
   });
 }

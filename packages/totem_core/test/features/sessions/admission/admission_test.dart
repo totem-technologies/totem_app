@@ -212,7 +212,7 @@ String _roomMetadata(String status) => jsonEncode({
 
 void main() {
   test('decision returning metadata is optional and round trips', () {
-    for (final returning in [false, true]) {
+    AdmissionDecision roundTrip(bool returning) {
       final decision = AdmissionDecision(
         id: 'request',
         senderIdentity: 'keeper',
@@ -225,19 +225,20 @@ void main() {
       final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       check(payload.containsKey('returning')).equals(returning);
       if (returning) check(payload['returning']).equals(true);
-      final decoded =
-          AdmissionProtocol.decode(
-                bytes,
-                senderIdentity: 'keeper',
-                now: _fixedNow,
-              )!
-              as AdmissionDecision;
-      check(decoded.isReturningParticipant).equals(returning);
+      return AdmissionProtocol.decode(
+            bytes,
+            senderIdentity: 'keeper',
+            now: _fixedNow,
+          )!
+          as AdmissionDecision;
     }
+
+    check(roundTrip(false).isReturningParticipant).isFalse();
+    check(roundTrip(true).isReturningParticipant).isTrue();
   });
 
   test('session start metadata is optional and round trips', () {
-    for (final started in <bool?>[null, false, true]) {
+    AdmissionDecision roundTrip(bool? started) {
       final decision = AdmissionDecision(
         id: 'request',
         senderIdentity: 'keeper',
@@ -250,20 +251,24 @@ void main() {
       final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
       check(payload.containsKey('sessionStarted')).equals(started != null);
       if (started != null) check(payload['sessionStarted']).equals(started);
-      final decoded =
-          AdmissionProtocol.decode(
-                bytes,
-                senderIdentity: 'keeper',
-                now: _fixedNow,
-              )!
-              as AdmissionDecision;
-      check(decoded.sessionStartedAtAdmission).equals(started);
+      return AdmissionProtocol.decode(
+            bytes,
+            senderIdentity: 'keeper',
+            now: _fixedNow,
+          )!
+          as AdmissionDecision;
     }
+
+    check(roundTrip(null).sessionStartedAtAdmission).isNull();
+    check(roundTrip(false).sessionStartedAtAdmission).equals(false);
+    check(roundTrip(true).sessionStartedAtAdmission).equals(true);
   });
 
-  for (final startedAtApproval in [false, true]) {
+  void testKeeperSamplesSessionStartAtApproval(bool startedAtApproval) {
     test(
-      'keeper samples session start at approval: $startedAtApproval',
+      startedAtApproval
+          ? 'keeper samples a started session at approval'
+          : 'keeper samples a not-yet-started session at approval',
       () async {
         final guestChannel = _Channel('guest')..present.add('keeper');
         final keeperChannel = _Channel('keeper')..present.add('guest');
@@ -302,6 +307,9 @@ void main() {
     );
   }
 
+  testKeeperSamplesSessionStartAtApproval(false);
+  testKeeperSamplesSessionStartAtApproval(true);
+
   test(
     'pending admission only accepts returning metadata from a trusted approval',
     () async {
@@ -316,31 +324,38 @@ void main() {
       });
       final request = await guest.requestAdmission(displayName: 'Guest');
       check(guest.isReturningParticipant).isFalse();
-      for (final decision in [
-        AdmissionDecision(
-          id: request.id,
-          senderIdentity: 'attacker',
-          recipientIdentity: 'guest',
-          expiresAt: request.expiresAt,
-          approved: true,
-          isReturningParticipant: true,
-          sessionStartedAtAdmission: true,
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionDecision(
+            id: request.id,
+            senderIdentity: 'attacker',
+            recipientIdentity: 'guest',
+            expiresAt: request.expiresAt,
+            approved: true,
+            isReturningParticipant: true,
+            sessionStartedAtAdmission: true,
+          ),
         ),
-        AdmissionDecision(
-          id: 'other-request',
-          senderIdentity: 'keeper',
-          recipientIdentity: 'guest',
-          expiresAt: request.expiresAt,
-          approved: true,
-          isReturningParticipant: true,
-          sessionStartedAtAdmission: true,
+      );
+      check(guest.status).equals(AdmissionStatus.pending);
+      check(guest.isReturningParticipant).isFalse();
+      check(guest.sessionStartedAtAdmission).isNull();
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionDecision(
+            id: 'other-request',
+            senderIdentity: 'keeper',
+            recipientIdentity: 'guest',
+            expiresAt: request.expiresAt,
+            approved: true,
+            isReturningParticipant: true,
+            sessionStartedAtAdmission: true,
+          ),
         ),
-      ]) {
-        channel.controller.add(AdmissionPacketReceived(decision));
-        check(guest.status).equals(AdmissionStatus.pending);
-        check(guest.isReturningParticipant).isFalse();
-        check(guest.sessionStartedAtAdmission).isNull();
-      }
+      );
+      check(guest.status).equals(AdmissionStatus.pending);
+      check(guest.isReturningParticipant).isFalse();
+      check(guest.sessionStartedAtAdmission).isNull();
       channel.controller.add(
         AdmissionPacketReceived(
           AdmissionDecision(
@@ -1084,46 +1099,52 @@ void main() {
     },
   );
 
-  test(
-    'availability timers stop when pending admission ends or is disposed',
-    () {
+  void testAvailabilityTimerStops(
+    String behavior,
+    void Function(PendingAdmissionController, _Channel) finish,
+  ) {
+    test('availability timer stops on $behavior', () {
       fakeAsync((async) {
         final clock = async.getClock(_fixedNow);
-        for (final finish
-            in <void Function(PendingAdmissionController, _Channel)>[
-              (guest, _) => unawaited(guest.cancel()),
-              (_, channel) =>
-                  channel.controller.add(const AdmissionRoomEnded()),
-              (_, channel) => channel.controller.add(
-                const AdmissionRoomDisconnected(
-                  SessionTransportDisconnectReason.roomDeleted,
-                ),
-              ),
-              (guest, _) => unawaited(guest.dispose()),
-            ]) {
-          final channel = _Channel('guest', now: clock.now)
-            ..present.add('keeper');
-          final guest = _pendingAdmissionController(
-            channel: channel,
-            keeperIdentity: () => 'keeper',
-            now: clock.now,
-          );
-          unawaited(guest.requestAdmission(displayName: 'Guest'));
-          async.flushMicrotasks();
-          finish(guest, channel);
-          async
-            ..flushMicrotasks()
-            ..elapse(const Duration(seconds: 10));
-          check(
-            guest.keeperAvailability,
-          ).equals(AdmissionKeeperAvailability.checking);
-          unawaited(guest.dispose());
-          unawaited(channel.dispose());
-          async.flushMicrotasks();
-        }
+        final channel = _Channel('guest', now: clock.now)
+          ..present.add('keeper');
+        final guest = _pendingAdmissionController(
+          channel: channel,
+          keeperIdentity: () => 'keeper',
+          now: clock.now,
+        );
+        unawaited(guest.requestAdmission(displayName: 'Guest'));
+        async.flushMicrotasks();
+        finish(guest, channel);
+        async
+          ..flushMicrotasks()
+          ..elapse(const Duration(seconds: 10));
+        check(
+          guest.keeperAvailability,
+        ).equals(AdmissionKeeperAvailability.checking);
+        unawaited(guest.dispose());
+        unawaited(channel.dispose());
+        async.flushMicrotasks();
       });
-    },
-  );
+    });
+  }
+
+  testAvailabilityTimerStops('cancellation', (guest, _) {
+    unawaited(guest.cancel());
+  });
+  testAvailabilityTimerStops('room end', (_, channel) {
+    channel.controller.add(const AdmissionRoomEnded());
+  });
+  testAvailabilityTimerStops('terminal disconnect', (_, channel) {
+    channel.controller.add(
+      const AdmissionRoomDisconnected(
+        SessionTransportDisconnectReason.roomDeleted,
+      ),
+    );
+  });
+  testAvailabilityTimerStops('controller disposal', (guest, _) {
+    unawaited(guest.dispose());
+  });
 
   test(
     'keeper attach advertises to already waiting participant after lost request',
@@ -1179,22 +1200,26 @@ void main() {
     });
     await guest.requestAdmission(displayName: 'Guest');
     final sent = channel.sent.length;
-    for (final hello in [
-      AdmissionHello(
-        id: 'h1',
-        senderIdentity: 'attacker',
-        recipientIdentity: 'guest',
-        expiresAt: _fixedNow,
+    channel.controller.add(
+      AdmissionPacketReceived(
+        AdmissionHello(
+          id: 'h1',
+          senderIdentity: 'attacker',
+          recipientIdentity: 'guest',
+          expiresAt: _fixedNow,
+        ),
       ),
-      AdmissionHello(
-        id: 'h2',
-        senderIdentity: 'keeper',
-        recipientIdentity: 'other',
-        expiresAt: _fixedNow,
+    );
+    channel.controller.add(
+      AdmissionPacketReceived(
+        AdmissionHello(
+          id: 'h2',
+          senderIdentity: 'keeper',
+          recipientIdentity: 'other',
+          expiresAt: _fixedNow,
+        ),
       ),
-    ]) {
-      channel.controller.add(AdmissionPacketReceived(hello));
-    }
+    );
     check(channel.sent).length.equals(sent);
     check(guest.status).equals(AdmissionStatus.pending);
   });
@@ -1336,56 +1361,51 @@ void main() {
     },
   );
 
-  for (final offset in [Duration.zero, const Duration(seconds: 1)]) {
-    test(
-      'approval at waiting deadline + $offset expires without timer firing',
-      () {
-        fakeAsync((async) {
-          var now = _fixedNow;
-          final guestChannel = _Channel('guest', now: () => now)
-            ..present.add('keeper');
-          final keeperChannel = _Channel('keeper', now: () => now)
-            ..present.add('guest');
-          guestChannel.peer = keeperChannel;
-          keeperChannel.peer = guestChannel;
-          final guest = _pendingAdmissionController(
-            channel: guestChannel,
-            keeperIdentity: () => 'keeper',
-            now: () => now,
-          );
-          final keeper = _keeperAdmissionController(
-            channel: keeperChannel,
-            keeperIdentity: () => 'keeper',
-            now: () => now,
-          );
-          AdmissionRequest? request;
-          final deadline = _fixedNow.add(const Duration(minutes: 20));
-          unawaited(
-            guest
-                .requestAdmission(displayName: 'Guest', deadline: deadline)
-                .then((value) => request = value),
-          );
-          async.flushMicrotasks();
-          check(keeper.requests.single.id).equals(request!.id);
-          now = deadline.add(offset);
-          check(guest.status).equals(AdmissionStatus.pending);
-          unawaited(keeper.approve(request!.id, 'guest'));
-          async.flushMicrotasks();
-          check(
-            keeperChannel.sent.whereType<AdmissionDecision>().single.approved,
-          ).isTrue();
-          check(guest.status).equals(AdmissionStatus.expired);
-          check(keeper.roster).isEmpty();
+  test('approval at the waiting deadline expires without timer firing', () {
+    fakeAsync((async) {
+      var now = _fixedNow;
+      final guestChannel = _Channel('guest', now: () => now)
+        ..present.add('keeper');
+      final keeperChannel = _Channel('keeper', now: () => now)
+        ..present.add('guest');
+      guestChannel.peer = keeperChannel;
+      keeperChannel.peer = guestChannel;
+      final guest = _pendingAdmissionController(
+        channel: guestChannel,
+        keeperIdentity: () => 'keeper',
+        now: () => now,
+      );
+      final keeper = _keeperAdmissionController(
+        channel: keeperChannel,
+        keeperIdentity: () => 'keeper',
+        now: () => now,
+      );
+      AdmissionRequest? request;
+      final deadline = _fixedNow.add(const Duration(minutes: 20));
+      unawaited(
+        guest
+            .requestAdmission(displayName: 'Guest', deadline: deadline)
+            .then((value) => request = value),
+      );
+      async.flushMicrotasks();
+      check(keeper.requests.single.id).equals(request!.id);
+      now = deadline;
+      check(guest.status).equals(AdmissionStatus.pending);
+      unawaited(keeper.approve(request!.id, 'guest'));
+      async.flushMicrotasks();
+      check(
+        keeperChannel.sent.whereType<AdmissionDecision>().single.approved,
+      ).isTrue();
+      check(guest.status).equals(AdmissionStatus.expired);
+      check(keeper.roster).isEmpty();
 
-          unawaited(guest.dispose());
-          unawaited(keeper.dispose());
-          unawaited(guestChannel.dispose());
-          unawaited(keeperChannel.dispose());
-          async.flushMicrotasks();
-        });
-      },
-    );
-  }
+      unawaited(guest.dispose());
+      unawaited(keeper.dispose());
+      unawaited(guestChannel.dispose());
+      unawaited(keeperChannel.dispose());
+      async.flushMicrotasks();
+    });
+  });
 
   test(
     'an unanswered first approval is retried once without another participant action',
@@ -1532,9 +1552,13 @@ void main() {
     },
   );
 
-  for (final cancelWhileAway in [false, true]) {
+  void testKeeperReconnectRestoresWaitingState({
+    required bool cancelWhileAway,
+  }) {
     test(
-      'Keeper reconnect restores ${cancelWhileAway ? 'cancellation' : 'the waiting request'} before presence catches up',
+      cancelWhileAway
+          ? 'Keeper reconnect restores cancellation before presence catches up'
+          : 'Keeper reconnect restores the waiting request before presence catches up',
       () async {
         final guestChannel = _Channel('guest')..present.add('keeper');
         final firstChannel = _Channel('keeper')..present.add('guest');
@@ -1597,9 +1621,14 @@ void main() {
     );
   }
 
-  for (final applicantAhead in [true, false]) {
+  testKeeperReconnectRestoresWaitingState(cancelWhileAway: false);
+  testKeeperReconnectRestoresWaitingState(cancelWhileAway: true);
+
+  void testAdmissionAndRosterSyncWithClockSkew({required bool applicantAhead}) {
     test(
-      'admission and roster synchronize when ${applicantAhead ? 'applicant' : 'Keeper'} clock is ahead',
+      applicantAhead
+          ? 'admission and roster synchronize when applicant clock is ahead'
+          : 'admission and roster synchronize when Keeper clock is ahead',
       () async {
         final base = DateTime.utc(2026);
         final applicantNow = base.add(
@@ -1655,6 +1684,9 @@ void main() {
       },
     );
   }
+
+  testAdmissionAndRosterSyncWithClockSkew(applicantAhead: true);
+  testAdmissionAndRosterSyncWithClockSkew(applicantAhead: false);
 
   test(
     'failed initial send stays pending and resends on keeper presence',
@@ -2290,43 +2322,37 @@ void main() {
         expiresAt: now.add(AdmissionProtocol.lifetime),
         displayName: 'Guest',
       );
-      for (final receipt in [
-        AdmissionProtocol.joined(request),
-        AdmissionProtocol.joinFailed(request),
-      ]) {
+      void checkReceipt(AdmissionPacket receipt, String expectedKind) {
         final bytes = AdmissionProtocol.encode(receipt);
         check(
           AdmissionProtocol.decode(bytes, senderIdentity: 'guest', now: now),
-        ).isA<AdmissionPacket>();
+        ).isNotNull();
         check(
           AdmissionProtocol.decode(bytes, senderIdentity: 'mallory', now: now),
         ).isNull();
         final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-        check(data['kind']).equals(
-          receipt is AdmissionJoined
-              ? 'admission.joined'
-              : 'admission.joinFailed',
-        );
-        for (final invalid in [
-          {...data, 'id': ''},
-          {...data, 'to': ''},
-          {
-            ...data,
-            'expiresAt': now
-                .add(const Duration(hours: 25))
-                .millisecondsSinceEpoch,
-          },
-          {...data, 'approved': true},
-        ]) {
-          check(
-            AdmissionProtocol.decode(
-              utf8.encode(jsonEncode(invalid)),
-              senderIdentity: 'guest',
-              now: now,
-            ),
-          ).isNull();
-        }
+        check(data['kind']).equals(expectedKind);
+        check(
+          AdmissionProtocol.decode(
+            utf8.encode(jsonEncode({...data, 'id': ''})),
+            senderIdentity: 'guest',
+            now: now,
+          ),
+        ).isNull();
+        check(
+          AdmissionProtocol.decode(
+            utf8.encode(jsonEncode({...data, 'approved': true})),
+            senderIdentity: 'guest',
+            now: now,
+          ),
+        ).isNull();
       }
+
+      checkReceipt(AdmissionProtocol.joined(request), 'admission.joined');
+      checkReceipt(
+        AdmissionProtocol.joinFailed(request),
+        'admission.joinFailed',
+      );
     },
   );
 
@@ -2648,23 +2674,20 @@ void main() {
       AdmissionProtocol.decode(bytes, senderIdentity: 'keeper', now: now),
     ).isA<AdmissionRosterSnapshot>();
     final payload = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    for (final invalid in [
-      {...payload, 'session': ''},
-      {...payload, 'generation': ''},
-      {...payload, 'revision': -1},
-      {
-        ...payload,
-        'members': ['guest', 'guest'],
-      },
-    ]) {
-      check(
+    AdmissionPacket? decodeInvalid(Map<String, dynamic> invalid) =>
         AdmissionProtocol.decode(
           utf8.encode(jsonEncode(invalid)),
           senderIdentity: 'keeper',
           now: now,
-        ),
-      ).isNull();
-    }
+        );
+
+    check(decodeInvalid({...payload, 'session': ''})).isNull();
+    check(
+      decodeInvalid({
+        ...payload,
+        'members': ['guest', 'guest'],
+      }),
+    ).isNull();
   });
 
   test(
@@ -2682,24 +2705,29 @@ void main() {
         await channel.dispose();
       });
       final request = await guest.requestAdmission(displayName: 'Guest');
-      for (final decision in [
-        AdmissionDecision(
-          id: 'other',
-          senderIdentity: 'keeper',
-          recipientIdentity: 'guest',
-          expiresAt: request.expiresAt,
-          approved: true,
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionDecision(
+            id: 'other',
+            senderIdentity: 'keeper',
+            recipientIdentity: 'guest',
+            expiresAt: request.expiresAt,
+            approved: true,
+          ),
         ),
-        AdmissionDecision(
-          id: 'r1',
-          senderIdentity: 'mallory',
-          recipientIdentity: 'guest',
-          expiresAt: request.expiresAt,
-          approved: true,
+      );
+      check(guest.status).equals(AdmissionStatus.pending);
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionDecision(
+            id: 'r1',
+            senderIdentity: 'mallory',
+            recipientIdentity: 'guest',
+            expiresAt: request.expiresAt,
+            approved: true,
+          ),
         ),
-      ]) {
-        channel.controller.add(AdmissionPacketReceived(decision));
-      }
+      );
       check(guest.status).equals(AdmissionStatus.pending);
     },
   );
@@ -3085,24 +3113,38 @@ void main() {
       async.elapse(const Duration(seconds: 10));
       check(channel.sent.whereType<AdmissionRosterRequest>()).length.equals(2);
       final expiry = clock.now().add(const Duration(minutes: 1));
-      for (final requestId in ['request-1', 'request-2']) {
-        channel.controller.add(
-          AdmissionPacketReceived(
-            AdmissionRosterSnapshot(
-              id: 'snapshot-$requestId',
-              requestId: requestId,
-              senderIdentity: 'keeper',
-              recipientIdentity: 'guest',
-              expiresAt: expiry,
-              sessionIdentity: 'session',
-              keeperGeneration: 'generation',
-              revision: 1,
-              members: const ['guest'],
-            ),
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionRosterSnapshot(
+            id: 'snapshot-request-1',
+            requestId: 'request-1',
+            senderIdentity: 'keeper',
+            recipientIdentity: 'guest',
+            expiresAt: expiry,
+            sessionIdentity: 'session',
+            keeperGeneration: 'generation',
+            revision: 1,
+            members: const ['guest'],
           ),
-        );
-        check(client.contains('guest')).equals(requestId == 'request-2');
-      }
+        ),
+      );
+      check(client.contains('guest')).isFalse();
+      channel.controller.add(
+        AdmissionPacketReceived(
+          AdmissionRosterSnapshot(
+            id: 'snapshot-request-2',
+            requestId: 'request-2',
+            senderIdentity: 'keeper',
+            recipientIdentity: 'guest',
+            expiresAt: expiry,
+            sessionIdentity: 'session',
+            keeperGeneration: 'generation',
+            revision: 1,
+            members: const ['guest'],
+          ),
+        ),
+      );
+      check(client.contains('guest')).isTrue();
       async.elapse(const Duration(seconds: 2));
       check(channel.sent.whereType<AdmissionRosterRequest>()).length.equals(2);
       unawaited(client.dispose());

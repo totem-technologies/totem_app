@@ -12,16 +12,10 @@ import 'package:totem_core/core/config/theme.dart';
 import 'package:totem_core/core/repositories/space_repository.dart';
 import 'package:totem_core/shared/assets.dart';
 
-import 'package:totem_core/shared/totem_icons.dart';
-
 import 'package:totem_core/shared/router.dart';
 import 'package:totem_core/shared/widgets/confetti.dart';
 
 import '../../../../../totem_core/test/setup.dart';
-
-Finder _totemIcon(String icon) => find.byWidgetPredicate(
-  (widget) => widget is TotemIcon && widget.icon == icon,
-);
 
 final class _FakeAuthController extends AuthController {
   @override
@@ -557,7 +551,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     check(tester.widgetList(find.text("You're going!"))).length.equals(1);
 
-    await tester.tap(_totemIcon(TotemIcons.close));
+    final attendingDialog = find.ancestor(
+      of: find.text("You're going!"),
+      matching: find.byType(Dialog),
+    );
+    await tester.tap(
+      find
+          .descendant(of: attendingDialog, matching: find.byType(IconButton))
+          .last,
+    );
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();

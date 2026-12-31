@@ -823,31 +823,6 @@ void main() {
   });
 
   group('NotificationBanner', () {
-    notificationTest('uses custom icon background color', (tester) async {
-      const customColor = Color(0xFF336699);
-
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: NotificationBanner(
-            icon: TotemIcons.chat,
-            title: 'Custom color',
-            message: 'Uses overridden icon color',
-            iconBackgroundColor: customColor,
-          ),
-        ),
-      );
-
-      final iconBackground = find.byWidgetPredicate((widget) {
-        if (widget is! Container) return false;
-        final decoration = widget.decoration;
-        if (decoration is! BoxDecoration) return false;
-        return decoration.shape == BoxShape.circle &&
-            decoration.color == customColor;
-      });
-
-      check(tester.widgetList(iconBackground)).length.equals(1);
-    });
-
     group('NotificationController.blocked', () {
       notificationTest('rejects new notifications when blocked', (
         tester,

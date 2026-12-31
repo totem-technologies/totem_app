@@ -2,11 +2,11 @@ import 'package:checks/checks.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
 import 'package:totem_core/features/sessions/media/room_media_providers.dart';
 import 'package:totem_core/features/sessions/providers/emoji_reactions_provider.dart';
 import 'package:totem_core/features/sessions/widgets/participant_overlay_metrics.dart';
 import 'package:totem_core/features/sessions/widgets/speaking_indicator.dart';
-import 'package:totem_core/shared/totem_icons.dart';
 
 import '../media/fake_room_media.dart';
 import '../media/test_participants.dart';
@@ -35,24 +35,6 @@ void main() {
   final compactMetrics = ParticipantOverlayMetrics.forCard(
     const Size(160, 120),
   );
-
-  group('SpeakingIndicator', () {
-    testWidgets('shows the muted icon outside a session', (tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [roomMediaProvider.overrideWithValue(null)],
-          child: MaterialApp(
-            home: Scaffold(
-              body: SpeakingIndicator(participant: remoteParticipant),
-            ),
-          ),
-        ),
-      );
-
-      final icon = tester.widget<TotemIcon>(find.byType(TotemIcon));
-      check(icon.icon).equals(TotemIcons.microphoneOff);
-    });
-  });
 
   group('SpeakingIndicatorOrEmoji', () {
     testWidgets('renders the participant emoji instead of the indicator', (

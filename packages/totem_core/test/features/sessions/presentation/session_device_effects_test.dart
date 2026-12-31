@@ -137,10 +137,12 @@ void main() {
           child: _Host(revision: revision, showEffects: showEffects),
         ),
       );
-      for (var change = 1; change <= 3; change++) {
-        revision.value = change;
-        await tester.pump();
-      }
+      revision.value = 1;
+      await tester.pump();
+      revision.value = 2;
+      await tester.pump();
+      revision.value = 3;
+      await tester.pump();
       check(devices.attention.registrations).equals(1);
       check(devices.blocked.registrations).equals(1);
       check(devices.attention.active).equals(1);

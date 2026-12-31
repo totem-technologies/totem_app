@@ -18,10 +18,10 @@
   { "label": "Analyze current file", "command": "dart analyze", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Test workspace", "command": "make test", "cwd": "$ZED_WORKTREE_ROOT" },
   { "label": "Test changed packages", "command": "make test-changed", "cwd": "$ZED_WORKTREE_ROOT" },
-  { "label": "Test current file (core)", "command": "make", "args": ["test-core", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+  { "label": "Test current file (core)", "command": "make", "args": ["test-core-flutter", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Test current file (app)", "command": "make", "args": ["test-app", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Test current file (web)", "command": "make", "args": ["test-web", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
-  { "label": "Test current file (Widgetbook)", "command": "make", "args": ["test-widgetbook", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+
   { "label": "Test current file (benchmark)", "command": "make", "args": ["test-benchmark", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Test current file (scripts)", "command": "make", "args": ["test-scripts", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" }
 ]
