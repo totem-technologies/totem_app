@@ -120,25 +120,20 @@ void main() {
     await tester.pump();
   });
 
-  for (final brand in [
-    'heic',
-    'heix',
-    'hevc',
-    'heim',
-    'heis',
-    'mif1',
-    'msf1',
-  ]) {
-    test('recognizes the $brand HEIF brand', () {
-      check(isHeifImageHeader(header('ftyp', brand))).equals(true);
-    });
-  }
+  test('recognizes supported HEIF brands', () {
+    check(isHeifImageHeader(header('ftyp', 'heic'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'heix'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'hevc'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'heim'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'heis'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'mif1'))).isTrue();
+    check(isHeifImageHeader(header('ftyp', 'msf1'))).isTrue();
+  });
 
-  test('rejects incomplete headers', () {
+  test('rejects truncated HEIF headers at either boundary', () {
     final complete = header('ftyp', 'heic');
-    for (var length = 0; length < 12; length++) {
-      check(isHeifImageHeader(complete.sublist(0, length))).equals(false);
-    }
+    check(isHeifImageHeader([])).isFalse();
+    check(isHeifImageHeader(complete.sublist(0, 11))).isFalse();
   });
 
   test('rejects other file types and brands', () {

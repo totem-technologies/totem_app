@@ -105,13 +105,15 @@ void main() {
       check(resolvedKind).equals(ViewportKind.mediumPlus);
     });
 
-    testWidgets('returns mediumPlus above 900 in landscape', (tester) async {
+    testWidgets('switches to mediumPlus just above the 900 breakpoint', (
+      tester,
+    ) async {
       ViewportKind? resolvedKind;
 
       await tester.pumpWidget(
         MaterialApp(
           home: MediaQuery(
-            data: const MediaQueryData(size: Size(1366, 1024)),
+            data: const MediaQueryData(size: Size(900, 1000)),
             child: ViewportResolver(
               builder: (context, kind) {
                 resolvedKind = kind;
@@ -121,7 +123,21 @@ void main() {
           ),
         ),
       );
+      check(resolvedKind).equals(ViewportKind.mediumSmall);
 
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(901, 1000)),
+            child: ViewportResolver(
+              builder: (context, kind) {
+                resolvedKind = kind;
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      );
       check(resolvedKind).equals(ViewportKind.mediumPlus);
     });
   });

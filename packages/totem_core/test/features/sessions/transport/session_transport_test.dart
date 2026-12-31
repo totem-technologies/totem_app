@@ -32,12 +32,17 @@ void main() {
         await failed;
         transport.connectFailure = null;
         await transport.connect('url', 'token', autoSubscribe: false);
-        for (final state in [
-          SessionTransportConnectionState.reconnecting,
-          SessionTransportConnectionState.connected,
-        ]) {
-          transport.emit(TransportConnectionChanged(state));
-        }
+        transport
+          ..emit(
+            const TransportConnectionChanged(
+              SessionTransportConnectionState.reconnecting,
+            ),
+          )
+          ..emit(
+            const TransportConnectionChanged(
+              SessionTransportConnectionState.connected,
+            ),
+          );
         await transport.disconnect();
         check(transport.connectCalls).equals(2);
         check(transport.autoSubscribe).equals(false);

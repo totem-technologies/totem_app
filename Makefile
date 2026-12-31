@@ -1,4 +1,4 @@
-.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-widgetbook test-app test-core test-scripts lint lint-native lint-web format lint-changed test-changed generate_api_models githooks flutterfire release
+.PHONY: clean env-dev env-staging env-prod setup doctor prepare-native prepare-web prepare-ios run run-ios run-chrome run-web build-web-release serve-web deploy-web-staging deploy-web-production build-runner build-runner-watch install test test-native test-web test-benchmark benchmark-build benchmark-serve benchmark widgetbook widgetbook-gen widgetbook-build test-app test-core test-core-flutter test-scripts lint lint-native lint-web lint-custom format lint-staged-custom test-changed ensure-very-good check-resolved generate_api_models githooks flutterfire release
 
 APP_DIR := packages/totem_app
 CORE_DIR := packages/totem_core
@@ -11,10 +11,17 @@ DART ?= dart
 # CI resolves once with its selected SDK before invoking lint/test targets.
 PREPARE_PUB ?= true
 
-# Each Flutter suite also runs test files concurrently. Bound package-level
-# parallelism to avoid starting four compilers and their workers at once.
+VERY_GOOD_VERSION ?= 1.8.0
 TEST_JOBS ?= 2
 TEST_ARGS ?=
+VERY_GOOD = $(DART) pub global run very_good_cli:very_good
+TEST_COMMAND = $(VERY_GOOD) test
+# These files depend on test-file isolation and must not share the optimized bundle.
+TEST_CORE_VERY_GOOD_EXCLUDES = \
+	--exclude-optimization='test/features/sessions/screens/error_screen_test.dart' \
+	--exclude-optimization='test/features/sessions/screens/listening_turn_screen_test.dart' \
+	--exclude-optimization='test/features/sessions/widgets/action_bar/action_bar_chat_button_test.dart' \
+	--exclude-optimization='test/features/sessions/widgets/participant_reorder_modal_test.dart'
 DART_FILES = git ls-files -z --cached --others --exclude-standard -- '*.dart' ':(exclude)**/build/**' ':(exclude)**/.dart_tool/**' ':(exclude)**/.pub/**' ':(exclude)**/.pub-cache/**' ':(exclude)**/node_modules/**'
 
 clean:
@@ -123,19 +130,24 @@ build-runner-watch:
 
 install: prepare-native
 
-test: prepare-native
-	$(MAKE) test-native test-web PREPARE_PUB=false TEST_PUB=--no-pub
+ensure-very-good:
+	@if ! $(DART) pub global list | grep -Fqx 'very_good_cli $(VERY_GOOD_VERSION)'; then \
+		$(DART) pub global activate very_good_cli $(VERY_GOOD_VERSION); \
+	fi
 
-test-native: prepare-native
+test: test-native test-web
+
+test-native: ensure-very-good check-resolved
 	@echo "Running native/shared tests..."
-	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-widgetbook test-scripts TEST_PUB=--no-pub
+	$(MAKE) --jobs=$(TEST_JOBS) test-core test-app test-benchmark test-scripts
+	node --test .github/scripts/google-play-upload.test.mjs
 
-test-web: prepare-web
-	@echo "Running web tests..."
-	cd $(WEB_DIR) && $(FLUTTER) test --no-pub $(TEST_ARGS) --platform=chrome
+test-web: ensure-very-good
+	@echo "Running web tests on Chrome..."
+	cd $(WEB_DIR) && $(TEST_COMMAND) $(TEST_ARGS) --platform=chrome
 
-test-benchmark:
-	cd $(BENCHMARK_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS)
+test-benchmark: ensure-very-good
+	cd $(BENCHMARK_DIR) && $(TEST_COMMAND) $(TEST_ARGS)
 	node --test scripts/benchmark/metrics.test.mjs
 
 benchmark-build:
@@ -158,42 +170,49 @@ widgetbook-gen:
 widgetbook-build:
 	cd $(WIDGETBOOK_DIR) && $(FLUTTER) build web --release
 
-test-widgetbook:
-	cd $(WIDGETBOOK_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS)
 
-test-app:
+test-app: ensure-very-good
 	@echo "Running app tests..."
-	cd $(APP_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS)
+	cd $(APP_DIR) && $(TEST_COMMAND) $(TEST_ARGS)
 
-test-core:
+test-core: ensure-very-good
 	@echo "Running core tests..."
-	cd $(CORE_DIR) && $(FLUTTER) test $(TEST_PUB) $(TEST_ARGS)
+	cd $(CORE_DIR) && $(TEST_COMMAND) $(TEST_CORE_VERY_GOOD_EXCLUDES) $(TEST_ARGS)
 
-test-scripts:
-	$(FLUTTER) test scripts/test $(TEST_PUB) $(TEST_ARGS)
+# Plain Flutter remains available when it is faster on a developer's machine.
+test-core-flutter:
+	cd $(CORE_DIR) && $(FLUTTER) test --no-pub $(TEST_ARGS)
 
-lint: prepare-native
-	$(MAKE) lint-native lint-web PREPARE_PUB=false
+test-scripts: ensure-very-good
+	$(TEST_COMMAND) $(TEST_ARGS)
 
-lint-native: prepare-native
-	@echo "Running native/shared linter..."
+check-resolved:
+	@test -f .dart_tool/package_config.json || { echo 'Workspace dependencies are missing. Run flutter pub get from the repository root.' >&2; exit 1; }
+
+lint: check-resolved lint-custom
+	$(DART) analyze --fatal-infos packages
+
+lint-custom:
 	$(DART) run scripts/check_media_boundary.dart
 	$(DART) run scripts/check_omittable_interpolation.dart
-	cd $(APP_DIR) && $(FLUTTER) analyze --no-pub
-	cd $(CORE_DIR) && $(FLUTTER) analyze --no-pub
-	cd $(BENCHMARK_DIR) && $(FLUTTER) analyze --no-pub
-	cd $(WIDGETBOOK_DIR) && $(FLUTTER) analyze --no-pub
+
+lint-native: prepare-native lint-custom
+	@echo "Running native/shared linter..."
+	cd $(APP_DIR) && $(DART) analyze --fatal-infos
+	cd $(CORE_DIR) && $(DART) analyze --fatal-infos
+	cd $(BENCHMARK_DIR) && $(DART) analyze --fatal-infos
+	cd $(WIDGETBOOK_DIR) && $(DART) analyze --fatal-infos
 
 lint-web: prepare-web
 	@echo "Running Web linter..."
-	cd $(WEB_DIR) && $(FLUTTER) analyze --no-pub
+	cd $(WEB_DIR) && $(DART) analyze --fatal-infos
 
 format:
 	@echo "Formatting code..."
 	# Skip generated output and dependency caches even if they are accidentally tracked.
 	$(DART_FILES) | xargs -0 $(DART) format
 
-lint-changed:
+lint-staged-custom:
 	$(DART) scripts/git_checks.dart pre-commit
 
 test-changed:

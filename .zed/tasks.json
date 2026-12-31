@@ -14,13 +14,14 @@
   { "label": "Format workspace", "command": "make format", "cwd": "$ZED_WORKTREE_ROOT" },
   { "label": "Format current file", "command": "dart format", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Lint workspace", "command": "make lint", "cwd": "$ZED_WORKTREE_ROOT" },
-  { "label": "Lint changed (staged)", "command": "make lint-changed", "cwd": "$ZED_WORKTREE_ROOT" },
+  { "label": "Run staged custom checks", "command": "make lint-staged-custom", "cwd": "$ZED_WORKTREE_ROOT" },
   { "label": "Analyze current file", "command": "dart analyze", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
   { "label": "Test workspace", "command": "make test", "cwd": "$ZED_WORKTREE_ROOT" },
   { "label": "Test changed packages", "command": "make test-changed", "cwd": "$ZED_WORKTREE_ROOT" },
-  { "label": "Test current file (core)", "command": "flutter test --no-pub", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT/packages/totem_core", "save": "current" },
-  { "label": "Test current file (app)", "command": "flutter test --no-pub", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT/packages/totem_app", "save": "current" },
-  { "label": "Test current file (web)", "command": "flutter test --no-pub --platform=chrome", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT/packages/totem_web", "save": "current" },
-  { "label": "Test current file (Widgetbook)", "command": "flutter test --no-pub", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT/packages/totem_widgetbook", "save": "current" },
-  { "label": "Test current file (benchmark)", "command": "flutter test --no-pub", "args": ["$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT/packages/totem_benchmark", "save": "current" }
+  { "label": "Test current file (core)", "command": "make", "args": ["test-core-flutter", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+  { "label": "Test current file (app)", "command": "make", "args": ["test-app", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+  { "label": "Test current file (web)", "command": "make", "args": ["test-web", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+
+  { "label": "Test current file (benchmark)", "command": "make", "args": ["test-benchmark", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" },
+  { "label": "Test current file (scripts)", "command": "make", "args": ["test-scripts", "TEST_ARGS=$ZED_FILE"], "cwd": "$ZED_WORKTREE_ROOT", "save": "current" }
 ]

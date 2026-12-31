@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import '../web_preview.dart';
+import '../../scripts/web_preview.dart';
 
 void main() {
   test('preview aliases are unique DNS labels for unusual branches', () {
@@ -15,9 +15,11 @@ void main() {
     );
     expect(previewAlias('1', 'same'), isNot(previewAlias('2', 'same')));
     expect('${previewAlias('12', 'a' * 100)}-totem-web-preview'.length, 63);
-    for (final number in ['../production', '0', '-1', '1.5', '']) {
-      expect(() => previewAlias(number, 'branch'), throwsArgumentError);
-    }
+    expect(() => previewAlias('../production', 'branch'), throwsArgumentError);
+    expect(() => previewAlias('0', 'branch'), throwsArgumentError);
+    expect(() => previewAlias('-1', 'branch'), throwsArgumentError);
+    expect(() => previewAlias('1.5', 'branch'), throwsArgumentError);
+    expect(() => previewAlias('', 'branch'), throwsArgumentError);
   });
 
   test('CI outputs select the same deployment on staging and the CDN', () {

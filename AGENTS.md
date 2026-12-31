@@ -80,13 +80,21 @@ not run `make lint` or `make test` by default. They validate every workspace
 package and are intended for comprehensive local verification and CI.
 
 1. Format only modified Dart files with `dart format <files>`.
-2. Run narrow analysis, for example `dart analyze <files>` or
-   `cd packages/totem_app && flutter analyze --no-pub` for app-wide changes.
-3. Run the focused test file first after a lifecycle or timing fix.
+2. Use Zed's `diagnostics` tool for immediate feedback when available. It does
+   not run the standalone custom lint scripts. Otherwise use `dart analyze
+   --fatal-infos <files>` or package-wide analysis as appropriate. A focused
+   diagnostic is not a substitute for full analysis after shared-type, export,
+   dependency, generated-code, or configuration changes.
+3. Batch related edits and tests. For core files, `make test-core-flutter
+   TEST_ARGS='test/path_test.dart test/other_test.dart'` runs related files in one
+   Flutter invocation; use the corresponding package task for other packages.
+   Flutter's targeted runner remains appropriate for widget tests. Do not start
+   overlapping Flutter commands that contend for its startup lock. Focused tests
+   are partial validation, not a replacement for affected package/full checks.
 4. Run the affected package suite only when the focused test is insufficient:
    `make test-core`, `make test-app`, `make test-web`, `make test-benchmark`,
-   `make test-widgetbook`, or `make test-scripts` with `TEST_PUB=--no-pub`
-   when the workspace is already resolved.
+   or `make test-scripts` when the workspace is already resolved. These targets
+   run Very Good CLI without resolving dependencies.
 
 Run `make lint` and `make test` at most once, only for cross-package,
 workspace/configuration, dependency, or explicitly requested full validation.

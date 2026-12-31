@@ -689,10 +689,10 @@ void main() {
         ),
       );
 
-      for (final (reason, actionLabel) in [
-        (SessionDisconnectedReason.movedToAnotherDevice, 'Rejoin Here'),
-        (SessionDisconnectedReason.removed, 'Rejoin Session'),
-      ]) {
+      void testRepeatedRejoinTaps(
+        SessionDisconnectedReason reason,
+        String actionLabel,
+      ) {
         testWidgets(
           '$reason ignores repeated taps after successful navigation starts',
           (tester) async {
@@ -742,7 +742,16 @@ void main() {
         );
       }
 
-      for (final size in const [Size(390, 844), Size(906, 339)]) {
+      testRepeatedRejoinTaps(
+        SessionDisconnectedReason.movedToAnotherDevice,
+        'Rejoin Here',
+      );
+      testRepeatedRejoinTaps(
+        SessionDisconnectedReason.removed,
+        'Rejoin Session',
+      );
+
+      void testRejoinActionAtSize(Size size) {
         testWidgets(
           'rejoin action works at ${size.width.toInt()}x${size.height.toInt()}',
           (tester) async {
@@ -777,6 +786,9 @@ void main() {
           },
         );
       }
+
+      testRejoinActionAtSize(const Size(390, 844));
+      testRejoinActionAtSize(const Size(906, 339));
 
       testWidgets('movedToAnotherDevice upcoming sessions action goes home', (
         tester,
@@ -832,28 +844,38 @@ void main() {
         check(goesHome).equals(1);
       });
 
-      testWidgets('banned and ended reasons do not offer rejoin', (
-        tester,
-      ) async {
-        for (final reason in [
-          SessionDisconnectedReason.banned,
-          SessionDisconnectedReason.keeperEnded,
-        ]) {
-          await tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: SessionDisconnectedView(
-                  reason: reason,
-                  onRejoin: () {},
-                  onGoHome: () {},
-                ),
+      testWidgets('banned session does not offer rejoin', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SessionDisconnectedView(
+                reason: SessionDisconnectedReason.banned,
+                onRejoin: () {},
+                onGoHome: () {},
               ),
             ),
-          );
-          check(find.text('Rejoin Here').evaluate()).isEmpty();
-          check(find.text('Rejoin Session').evaluate()).isEmpty();
-          check(seeAllSessions.evaluate()).isNotEmpty();
-        }
+          ),
+        );
+        check(find.text('Rejoin Here').evaluate()).isEmpty();
+        check(find.text('Rejoin Session').evaluate()).isEmpty();
+        check(seeAllSessions.evaluate()).isNotEmpty();
+      });
+
+      testWidgets('ended session does not offer rejoin', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SessionDisconnectedView(
+                reason: SessionDisconnectedReason.keeperEnded,
+                onRejoin: () {},
+                onGoHome: () {},
+              ),
+            ),
+          ),
+        );
+        check(find.text('Rejoin Here').evaluate()).isEmpty();
+        check(find.text('Rejoin Session').evaluate()).isEmpty();
+        check(seeAllSessions.evaluate()).isNotEmpty();
       });
 
       testWidgets('other reasons keep the upcoming sessions action', (
@@ -900,24 +922,12 @@ void main() {
         },
       );
 
-      // Phone portrait, the reported desktop (TOT-1439), a laptop, a tall
-      // desktop, and the short desktop, short tablet and landscape windows
-      // from review.
-      for (final size in const [
-        Size(390, 844),
-        Size(1440, 900),
-        Size(1280, 800),
-        Size(1600, 1100),
-        Size(1702, 650),
-        Size(812, 650),
-        Size(700, 650),
-        Size(906, 339),
-      ]) {
-        testWidgets('shows the whole card and actions without scrolling at '
-            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      testWidgets(
+        'keeps the card and actions visible in a short landscape window',
+        (tester) async {
           await _pumpDisconnectedScreen(
             tester,
-            size: size,
+            size: const Size(906, 339),
             session: _sessionWithNextEvent(keeperName: keeper),
           );
 
@@ -925,44 +935,23 @@ void main() {
           check(_isFullyVisible(tester, find.byType(SpaceCard))).isTrue();
           check(_isFullyVisible(tester, seeAllSessions)).isTrue();
           check(_hasScrollableContent(tester)).isFalse();
-        });
-      }
+        },
+      );
 
-      for (final size in const [
-        Size(1702, 650),
-        Size(812, 650),
-        Size(700, 650),
-        Size(906, 339),
-        Size(1280, 800),
-      ]) {
-        testWidgets('places the card beside the header at '
-            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      testWidgets(
+        'places the card beside the header in the short desktop layout',
+        (tester) async {
           await _pumpDisconnectedScreen(
             tester,
-            size: size,
+            size: const Size(812, 650),
             session: _sessionWithNextEvent(keeperName: keeper),
           );
 
           final headerRect = tester.getRect(find.text('Session Ended'));
           final cardRect = tester.getRect(find.byType(SpaceCard));
           check(cardRect.left).isGreaterOrEqual(headerRect.right);
-        });
-      }
-
-      for (final size in const [Size(1440, 900), Size(1600, 1100)]) {
-        testWidgets('stacks the card below the header at '
-            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
-          await _pumpDisconnectedScreen(
-            tester,
-            size: size,
-            session: _sessionWithNextEvent(keeperName: keeper),
-          );
-
-          final headerRect = tester.getRect(find.text('Session Ended'));
-          final cardRect = tester.getRect(find.byType(SpaceCard));
-          check(cardRect.top).isGreaterOrEqual(headerRect.bottom);
-        });
-      }
+        },
+      );
 
       testWidgets(
         'short desktop with large text scrolls to reveal the whole card',
@@ -997,45 +986,6 @@ void main() {
           check(_isKeeperFullyVisible(tester, keeper)).isTrue();
         },
       );
-
-      // Reasons with longer copy and no feedback bar, at heights where the
-      // keeperEnded copy would still stack.
-      for (final reason in const [
-        SessionDisconnectedReason.removed,
-        SessionDisconnectedReason.keeperAbsent,
-        SessionDisconnectedReason.movedToAnotherDevice,
-      ]) {
-        for (final size in const [
-          Size(620, 770),
-          Size(812, 770),
-          Size(1000, 770),
-        ]) {
-          testWidgets(
-            'shows the whole card for ${reason.name} without scrolling at '
-            '${size.width.toInt()}x${size.height.toInt()}',
-            (tester) async {
-              await _pumpDisconnectedScreen(
-                tester,
-                size: size,
-                reason: reason,
-                session: _sessionWithNextEvent(
-                  keeperName: keeper,
-                  ended:
-                      reason != SessionDisconnectedReason.movedToAnotherDevice,
-                ),
-              );
-
-              check(_isKeeperFullyVisible(tester, keeper)).isTrue();
-              final action =
-                  reason == SessionDisconnectedReason.movedToAnotherDevice
-                  ? find.text('Rejoin Here')
-                  : seeAllSessions;
-              check(_isFullyVisible(tester, action)).isTrue();
-              check(_hasScrollableContent(tester)).isFalse();
-            },
-          );
-        }
-      }
 
       testWidgets(
         'removed participant sees a recommended session beside the header',

@@ -171,13 +171,13 @@ void main() {
     },
   );
 
-  for (final (command, accepting) in [
-    ('pass', false),
-    ('accept', true),
-    ('forcePass', false),
-  ]) {
+  void testUnknownOutcome(
+    String command,
+    bool accepting,
+    Future<Object?> Function(SessionTurnService service) run,
+  ) {
     test(
-      'a $command without a backend response in 10 seconds is an unknown outcome that leaves the turn unchanged',
+      '$command without a backend response in 10 seconds is an unknown outcome',
       () {
         fakeAsync((async) {
           final h = _Harness(accepting: accepting)..keeper = true;
@@ -185,13 +185,10 @@ void main() {
           h.perform = (_, _) => pending.future;
           final previous = h.room;
           Object? failure;
-          final Future<Object?> run = switch (command) {
-            'pass' => h.service.passTotem(),
-            'accept' => h.service.acceptTotem(),
-            _ => h.service.forcePassTotem(),
-          };
           unawaited(
-            run.then<void>((_) {}, onError: (Object error) => failure = error),
+            run(
+              h.service,
+            ).then<void>((_) {}, onError: (Object error) => failure = error),
           );
 
           async.elapse(const Duration(seconds: 9));
@@ -217,6 +214,10 @@ void main() {
       },
     );
   }
+
+  testUnknownOutcome('pass', false, (service) => service.passTotem());
+  testUnknownOutcome('accept', true, (service) => service.acceptTotem());
+  testUnknownOutcome('forcePass', false, (service) => service.forcePassTotem());
 
   test(
     'a pass that times out after room state shows the handoff mutes the microphone',
@@ -332,54 +333,62 @@ void main() {
     check(h.service.lastFailure?.error).identicalTo(rejection);
   });
 
-  for (final committed in [false, true]) {
-    for (final reenabled in [false, true]) {
-      test(
-        'pending pass respects manual microphone decisions (committed: $committed, reenabled: $reenabled)',
-        () async {
-          final h = _Harness();
-          addTearDown(h.service.dispose);
-          final previous = h.room;
-          final started = Completer<void>();
-          final response = Completer<RoomState>();
-          h.perform = (_, _) {
-            started.complete();
-            return response.future;
-          };
-          final passing = h.service.passTotem();
-          final rejected = committed
-              ? null
-              : check(passing).throws<AppNetworkException>();
-          await started.future;
-          h
-            ..microphoneOn = false
-            ..desired = false
-            ..revision = h.revision + 1;
-          if (reenabled) {
-            h
-              ..microphoneOn = true
-              ..desired = true
-              ..revision = h.revision + 1;
-          }
-          if (committed) {
-            response.complete(h.response);
-            await passing;
-            check(h.room.currentSpeaker.value).equals('participant');
-            check(h.commits.single).identicalTo(h.response);
-            check(h.microphoneOn).isFalse();
-            check(h.effects).deepEquals(['backend:pass', 'commit', 'disable']);
-          } else {
-            response.completeError(AppNetworkException.noConnection());
-            await rejected;
-            check(h.room).identicalTo(previous);
-            check(h.commits).isEmpty();
-            check(h.microphoneOn).equals(reenabled);
-            check(h.effects).deepEquals(['backend:pass']);
-          }
-        },
-      );
-    }
-  }
+  test(
+    'failed pending pass preserves a microphone re-enabled by the user',
+    () async {
+      final h = _Harness()
+        ..microphoneOn = false
+        ..desired = false;
+      addTearDown(h.service.dispose);
+      final previous = h.room;
+      final started = Completer<void>();
+      final response = Completer<RoomState>();
+      h.perform = (_, _) {
+        started.complete();
+        return response.future;
+      };
+      final passing = h.service.passTotem();
+      final rejected = check(passing).throws<AppNetworkException>();
+      await started.future;
+      h
+        ..microphoneOn = true
+        ..desired = true
+        ..revision = h.revision + 1;
+      response.completeError(AppNetworkException.noConnection());
+      await rejected;
+
+      check(h.room).identicalTo(previous);
+      check(h.commits).isEmpty();
+      check(h.microphoneOn).isTrue();
+      check(h.effects).deepEquals(['backend:pass']);
+    },
+  );
+
+  test(
+    'successful pending pass mutes after a manual microphone change',
+    () async {
+      final h = _Harness();
+      addTearDown(h.service.dispose);
+      final started = Completer<void>();
+      final response = Completer<RoomState>();
+      h.perform = (_, _) {
+        started.complete();
+        return response.future;
+      };
+      final passing = h.service.passTotem();
+      await started.future;
+      h
+        ..microphoneOn = false
+        ..desired = false
+        ..revision = h.revision + 1;
+      response.complete(h.response);
+      await passing;
+
+      check(h.commits.single).identicalTo(h.response);
+      check(h.microphoneOn).isFalse();
+      check(h.effects).deepEquals(['backend:pass', 'commit', 'disable']);
+    },
+  );
 
   test(
     'a successful pass commits server state before muting the former speaker',
@@ -407,28 +416,37 @@ void main() {
     },
   );
 
-  for (final throws in [false, true]) {
-    test(
-      'committed pass reports partial success if the microphone cannot mute (throws: $throws)',
-      () async {
-        final h = _Harness();
-        addTearDown(h.service.dispose);
-        if (throws) {
-          h.mute = () async => throw StateError('device release failed');
-        } else {
-          h.muteApplies = false;
-        }
-        await check(h.service.passTotem()).throws<SessionCommandException>();
-        check(h.room.currentSpeaker.value).equals('participant');
-        check(h.commits.single).identicalTo(h.response);
-        check(h.microphoneOn).isTrue();
-        check(
-          h.service.lastFailure?.kind,
-        ).equals(SessionCommandFailureKind.partialSuccess);
-        check(h.requests).deepEquals([('pass', 10)]);
-      },
-    );
-  }
+  test(
+    'committed pass reports partial success when mute does not take effect',
+    () async {
+      final h = _Harness()..muteApplies = false;
+      addTearDown(h.service.dispose);
+      await check(h.service.passTotem()).throws<SessionCommandException>();
+
+      check(h.room.currentSpeaker.value).equals('participant');
+      check(h.commits.single).identicalTo(h.response);
+      check(h.microphoneOn).isTrue();
+      check(
+        h.service.lastFailure?.kind,
+      ).equals(SessionCommandFailureKind.partialSuccess);
+      check(h.requests).deepEquals([('pass', 10)]);
+    },
+  );
+
+  test('committed pass reports partial success when mute throws', () async {
+    final h = _Harness()
+      ..mute = () async => throw StateError('device release failed');
+    addTearDown(h.service.dispose);
+    await check(h.service.passTotem()).throws<SessionCommandException>();
+
+    check(h.room.currentSpeaker.value).equals('participant');
+    check(h.commits.single).identicalTo(h.response);
+    check(h.microphoneOn).isTrue();
+    check(
+      h.service.lastFailure?.kind,
+    ).equals(SessionCommandFailureKind.partialSuccess);
+    check(h.requests).deepEquals([('pass', 10)]);
+  });
 
   test(
     'a pass mutes while the authoritative room is still in passing state',
@@ -503,35 +521,33 @@ void main() {
     check(h.room.version).equals(12);
   });
 
-  for (final acceptedVersion in [11]) {
-    test(
-      'a conflicting response cannot replace an accepted room version $acceptedVersion or change media',
-      () async {
-        final h = _Harness();
-        addTearDown(h.service.dispose);
-        final gate = Completer<RoomState>();
-        final started = Completer<void>();
-        h.perform = (_, _) {
-          started.complete();
-          return gate.future;
-        };
-        final passing = h.service.passTotem();
-        final rejected = check(passing).throws<SessionCommandException>();
-        await started.future;
-        final accepted = _room(version: acceptedVersion);
-        h.room = accepted;
-        gate.complete(h.response);
-        await rejected;
+  test(
+    'a conflicting response cannot replace an accepted room version 11 or change media',
+    () async {
+      final h = _Harness();
+      addTearDown(h.service.dispose);
+      final gate = Completer<RoomState>();
+      final started = Completer<void>();
+      h.perform = (_, _) {
+        started.complete();
+        return gate.future;
+      };
+      final passing = h.service.passTotem();
+      final rejected = check(passing).throws<SessionCommandException>();
+      await started.future;
+      final accepted = _room(version: 11);
+      h.room = accepted;
+      gate.complete(h.response);
+      await rejected;
 
-        check(h.room).identicalTo(accepted);
-        check(h.commits).isEmpty();
-        check(h.microphoneOn).isTrue();
-        check(
-          h.service.lastFailure?.kind,
-        ).equals(SessionCommandFailureKind.conflict);
-      },
-    );
-  }
+      check(h.room).identicalTo(accepted);
+      check(h.commits).isEmpty();
+      check(h.microphoneOn).isTrue();
+      check(
+        h.service.lastFailure?.kind,
+      ).equals(SessionCommandFailureKind.conflict);
+    },
+  );
 
   test(
     'a pass response older than accepted state still mutes the former speaker',
@@ -607,37 +623,51 @@ void main() {
     },
   );
 
-  for (final disposed in [false, true]) {
-    test(
-      'a pending command cannot affect an ended attempt (disposed: $disposed)',
-      () async {
-        final h = _Harness();
-        addTearDown(h.service.dispose);
-        final gate = Completer<RoomState>();
-        final started = Completer<void>();
-        h.perform = (_, _) {
-          started.complete();
-          return gate.future;
-        };
-        final passing = h.service.passTotem();
-        final rejected = check(passing).throws<SessionCommandException>();
-        await started.future;
-        if (disposed) {
-          h.service.dispose();
-        } else {
-          h.generation++;
-        }
-        gate.complete(h.response);
-        await rejected;
+  test('a pending command is superseded when its attempt ends', () async {
+    final h = _Harness();
+    addTearDown(h.service.dispose);
+    final gate = Completer<RoomState>();
+    final started = Completer<void>();
+    h.perform = (_, _) {
+      started.complete();
+      return gate.future;
+    };
+    final passing = h.service.passTotem();
+    final rejected = check(passing).throws<SessionCommandException>();
+    await started.future;
+    h.generation++;
+    gate.complete(h.response);
+    await rejected;
 
-        check(h.commits).isEmpty();
-        check(h.microphoneOn).isTrue();
-        check(
-          h.service.lastFailure?.kind,
-        ).equals(SessionCommandFailureKind.superseded);
-      },
-    );
-  }
+    check(h.commits).isEmpty();
+    check(h.microphoneOn).isTrue();
+    check(
+      h.service.lastFailure?.kind,
+    ).equals(SessionCommandFailureKind.superseded);
+  });
+
+  test('a disposed service rejects its pending command result', () async {
+    final h = _Harness();
+    addTearDown(h.service.dispose);
+    final gate = Completer<RoomState>();
+    final started = Completer<void>();
+    h.perform = (_, _) {
+      started.complete();
+      return gate.future;
+    };
+    final passing = h.service.passTotem();
+    final rejected = check(passing).throws<SessionCommandException>();
+    await started.future;
+    h.service.dispose();
+    gate.complete(h.response);
+    await rejected;
+
+    check(h.commits).isEmpty();
+    check(h.microphoneOn).isTrue();
+    check(
+      h.service.lastFailure?.kind,
+    ).equals(SessionCommandFailureKind.superseded);
+  });
 
   test(
     'acceptance rejection never starts capture or changes the next speaker',
@@ -697,34 +727,52 @@ void main() {
     ).deepEquals(['backend:accept', 'commit', 'enable', 'attention']);
   });
 
-  for (final preferenceChanged in [false, true]) {
-    test(
-      'accepted turn respects a microphone kept off during the request (new decision: $preferenceChanged)',
-      () async {
-        final h = _Harness(accepting: true);
-        addTearDown(h.service.dispose);
-        if (!preferenceChanged) h.desired = false;
-        final gate = Completer<RoomState>();
-        final started = Completer<void>();
-        h.perform = (_, _) {
-          started.complete();
-          return gate.future;
-        };
-        final accepting = h.service.acceptTotem();
-        await started.future;
-        if (preferenceChanged) {
-          h.revision++;
-          h.desired = false;
-        }
-        gate.complete(h.response);
+  test(
+    'accepted turn preserves a microphone preference kept off before request',
+    () async {
+      final h = _Harness(accepting: true)..desired = false;
+      addTearDown(h.service.dispose);
+      final gate = Completer<RoomState>();
+      final started = Completer<void>();
+      h.perform = (_, _) {
+        started.complete();
+        return gate.future;
+      };
+      final accepting = h.service.acceptTotem();
+      await started.future;
+      gate.complete(h.response);
 
-        check(await accepting).equals(TurnAcceptance.accepted);
-        check(h.room.currentSpeaker.value).equals('participant');
-        check(h.effects).deepEquals(['backend:accept', 'commit']);
-        check(h.attention).equals(0);
-      },
-    );
-  }
+      check(await accepting).equals(TurnAcceptance.accepted);
+      check(h.room.currentSpeaker.value).equals('participant');
+      check(h.effects).deepEquals(['backend:accept', 'commit']);
+      check(h.attention).equals(0);
+    },
+  );
+
+  test(
+    'accepted turn preserves a microphone turned off during the request',
+    () async {
+      final h = _Harness(accepting: true);
+      addTearDown(h.service.dispose);
+      final gate = Completer<RoomState>();
+      final started = Completer<void>();
+      h.perform = (_, _) {
+        started.complete();
+        return gate.future;
+      };
+      final accepting = h.service.acceptTotem();
+      await started.future;
+      h
+        ..revision = h.revision + 1
+        ..desired = false;
+      gate.complete(h.response);
+
+      check(await accepting).equals(TurnAcceptance.accepted);
+      check(h.room.currentSpeaker.value).equals('participant');
+      check(h.effects).deepEquals(['backend:accept', 'commit']);
+      check(h.attention).equals(0);
+    },
+  );
 
   test(
     'a changed microphone revision does not recapture even if the user enabled it again',

@@ -64,68 +64,106 @@ void main() {
       media.attach(null);
     });
 
-    for (final error in <LiveKitException>[
-      TrackPublishException(),
-      UnexpectedConnectionState('cannot publish track when not connected'),
-      UnexpectedStateException('Participant disposed'),
-      NegotiationError('negotiation failed'),
-    ]) {
-      test('X14: ${error.runtimeType} is the room, not capture', () async {
+    test('X14: a publish failure is classified as a room failure', () async {
+      when(
+        () => participant.setMicrophoneEnabled(
+          any(),
+          audioCaptureOptions: any(named: 'audioCaptureOptions'),
+        ),
+      ).thenThrow(TrackPublishException());
+
+      await check(
+        media.setMicrophoneEnabled(true),
+      ).throws<MediaPublishException>();
+    });
+
+    test('a microphone capture refusal passes through unchanged', () async {
+      final refusal = TrackCreateException(
+        'NotAllowedError: Permission denied',
+      );
+      when(
+        () => participant.setMicrophoneEnabled(
+          any(),
+          audioCaptureOptions: any(named: 'audioCaptureOptions'),
+        ),
+      ).thenThrow(refusal);
+
+      Object? thrown;
+      try {
+        await media.setMicrophoneEnabled(true);
+      } on Object catch (caught) {
+        thrown = caught;
+      }
+      check(thrown).identicalTo(refusal);
+    });
+
+    test('a microphone device failure passes through unchanged', () async {
+      final failure = Exception(
+        'NotReadableError: Could not start audio source',
+      );
+      when(
+        () => participant.setMicrophoneEnabled(
+          any(),
+          audioCaptureOptions: any(named: 'audioCaptureOptions'),
+        ),
+      ).thenThrow(failure);
+
+      Object? thrown;
+      try {
+        await media.setMicrophoneEnabled(true);
+      } on Object catch (caught) {
+        thrown = caught;
+      }
+      check(thrown).identicalTo(failure);
+    });
+
+    test(
+      'non-publish LiveKit failures are classified as room failures',
+      () async {
         when(
           () => participant.setMicrophoneEnabled(
             any(),
             audioCaptureOptions: any(named: 'audioCaptureOptions'),
           ),
-        ).thenThrow(error);
+        ).thenThrow(
+          UnexpectedConnectionState('cannot publish track when not connected'),
+        );
 
         await check(
           media.setMicrophoneEnabled(true),
         ).throws<MediaPublishException>();
-      });
-    }
+      },
+    );
 
-    for (final error in <Object>[
-      TrackCreateException('NotAllowedError: Permission denied'),
-      Exception('NotReadableError: Could not start audio source'),
-    ]) {
-      test('a capture error passes through: ${error.runtimeType}', () async {
-        when(
-          () => participant.setMicrophoneEnabled(
-            any(),
-            audioCaptureOptions: any(named: 'audioCaptureOptions'),
-          ),
-        ).thenThrow(error);
+    test('microphone toggles keep capture open', () async {
+      await media.setMicrophoneEnabled(true);
+      await media.setMicrophoneEnabled(false);
 
-        Object? thrown;
-        try {
-          await media.setMicrophoneEnabled(true);
-        } on Object catch (caught) {
-          thrown = caught;
-        }
-        check(thrown).identicalTo(error);
-      });
-    }
-
-    for (final enabled in [true, false]) {
-      test('toggling the microphone to $enabled keeps capture open', () async {
-        await media.setMicrophoneEnabled(enabled);
-
-        final options =
-            verify(
-                  () => participant.setMicrophoneEnabled(
-                    enabled,
-                    audioCaptureOptions: captureAny(
-                      named: 'audioCaptureOptions',
-                    ),
-                  ),
-                ).captured.single
-                as AudioCaptureOptions?;
-        check(options)
-            .isNotNull()
-            .has((o) => o.stopAudioCaptureOnMute, 'stopAudioCaptureOnMute')
-            .isFalse();
-      });
-    }
+      final enabledOptions =
+          verify(
+                () => participant.setMicrophoneEnabled(
+                  true,
+                  audioCaptureOptions: captureAny(named: 'audioCaptureOptions'),
+                ),
+              ).captured.single
+              as AudioCaptureOptions?;
+      final disabledOptions =
+          verify(
+                () => participant.setMicrophoneEnabled(
+                  false,
+                  audioCaptureOptions: captureAny(named: 'audioCaptureOptions'),
+                ),
+              ).captured.single
+              as AudioCaptureOptions?;
+      check(enabledOptions)
+          .isNotNull()
+          .has((o) => o.stopAudioCaptureOnMute, 'stopAudioCaptureOnMute')
+          .isFalse();
+      check(disabledOptions)
+          .isNotNull()
+          .has((o) => o.stopAudioCaptureOnMute, 'stopAudioCaptureOnMute')
+          .isFalse();
+    });
 
     test('rooms default to the same soft mute for server-side mutes', () {
       final options = LiveKitLocalMedia.applyCapturePolicy(

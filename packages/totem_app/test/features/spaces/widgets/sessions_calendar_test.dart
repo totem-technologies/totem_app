@@ -3,11 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:totem_app/features/spaces/widgets/sessions_calendar.dart';
 import 'package:totem_core/core/api/api_client/api_client.dart';
-import 'package:totem_core/shared/totem_icons.dart';
-
-Finder _totemIcon(String icon) => find.byWidgetPredicate(
-  (widget) => widget is TotemIcon && widget.icon == icon,
-);
 
 NextSessionSchema _session(
   DateTime start, {
@@ -59,14 +54,14 @@ void main() {
         _session(DateTime(2025, 2, 10)),
       ]);
       check(tester.widgetList(find.text('January 2025'))).length.equals(1);
-      await tester.tap(_totemIcon(TotemIcons.arrowBack));
+      await tester.tap(find.bySemanticsLabel('Previous month'));
       await tester.pump();
       check(tester.widgetList(find.text('December 2024'))).length.equals(1);
-      await tester.tap(_totemIcon(TotemIcons.arrowForward));
+      await tester.tap(find.bySemanticsLabel('Next month'));
       await tester.pump();
       check(tester.widgetList(find.text('January 2025'))).length.equals(1);
 
-      await tester.tap(_totemIcon(TotemIcons.arrowForward));
+      await tester.tap(find.bySemanticsLabel('Next month'));
       await tester.pump();
       check(tester.widgetList(find.text('February 2025'))).length.equals(1);
     },
@@ -81,7 +76,7 @@ void main() {
       await _pumpCalendar(tester, [_session(DateTime(2025, 3, 15))]);
       check(tester.widgetList(find.text('March 2025'))).length.equals(1);
 
-      await tester.tap(_totemIcon(TotemIcons.arrowForward));
+      await tester.tap(find.bySemanticsLabel('Next month'));
       await tester.pump();
       check(tester.widgetList(find.text('April 2025'))).length.equals(1);
 

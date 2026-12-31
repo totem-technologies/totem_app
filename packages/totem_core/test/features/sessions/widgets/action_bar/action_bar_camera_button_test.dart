@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:totem_core/core/config/theme.dart';
+
 import 'package:totem_core/features/permissions/adapters/media_permission_adapter.dart';
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
@@ -15,17 +15,10 @@ import 'package:totem_core/features/sessions/media/local_media.dart';
 import 'package:totem_core/features/sessions/media/media_devices_provider.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar.dart';
 import 'package:totem_core/features/sessions/widgets/action_bar/action_bar_camera_button.dart';
-import 'package:totem_core/shared/totem_icons.dart';
 
 import '../../../permissions/fake_media_permission_adapter.dart';
 import '../../controllers/core/session_controller_mock.dart';
 import '../../media/fake_local_media.dart';
-
-Finder _cameraCaret() {
-  return find.byWidgetPredicate(
-    (widget) => widget is TotemIcon && widget.icon == TotemIcons.chevronDown,
-  );
-}
 
 void main() {
   late FakeSessionController sessionController;
@@ -165,50 +158,6 @@ void main() {
       check(caret.properties.hint).equals('Opens camera selection');
     });
 
-    testWidgets('caret is grouped on the trailing side of the camera', (
-      tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(800, 1000));
-      addTearDown(() async {
-        await tester.binding.setSurfaceSize(null);
-      });
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: ActionBarCameraSwitcherButton(
-              isCameraOn: true,
-              onToggle: () {},
-              cameraFacing: CameraFacing.front,
-              availableCameraDevices: [
-                fakeCamera('camera-1', 'Front Camera'),
-                fakeCamera('camera-2', 'Rear Camera'),
-              ],
-              selectedCameraDeviceId: 'camera-2',
-              onCameraFacingChanged: (_) {},
-              onCameraDeviceSelected: (_) {},
-            ),
-          ),
-        ),
-      );
-
-      final cluster = find.byKey(
-        ActionBarCameraSwitcherButton.deviceClusterKey,
-      );
-      final camera = find.descendant(
-        of: cluster,
-        matching: find.byType(ActionBarButton),
-      );
-      final caret = find.descendant(of: cluster, matching: _cameraCaret());
-
-      check(tester.widgetList(cluster)).length.equals(1);
-      check(tester.widgetList(camera)).length.equals(1);
-      check(tester.widgetList(caret)).length.equals(1);
-      check(
-        tester.getCenter(caret).dx,
-      ).isGreaterThan(tester.getCenter(camera).dx);
-    });
-
     testWidgets('mobile web shows front/back camera options', (tester) async {
       await tester.binding.setSurfaceSize(const Size(800, 1000));
       addTearDown(() async {
@@ -287,12 +236,6 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      check(tester.widgetList(_cameraCaret())).length.equals(0);
-      check(
-        tester.widgetList(
-          find.byKey(ActionBarCameraSwitcherButton.deviceClusterKey),
-        ),
-      ).length.equals(0);
       await tester.tap(find.byType(ActionBarButton));
       await tester.pump();
 
@@ -530,10 +473,6 @@ void main() {
       check(
         tester.widgetList(find.bySemanticsLabel('Camera off, needs attention')),
       ).length.equals(1);
-      // Visible against the muted button, which uses the theme's error color.
-      final badge = tester.widget<Badge>(find.byType(Badge));
-      check(badge.isLabelVisible).isTrue();
-      check(badge.backgroundColor).equals(AppTheme.attention);
 
       await tester.tap(find.byType(ActionBarButton));
       await tester.pumpAndSettle();

@@ -4,26 +4,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:totem_core/features/sessions/providers/session_scope_provider.dart';
 
 void main() {
-  test('panel replacement and stale dismissal are atomic', () {
+  test('replacing chat with prompts rejects a stale dismissal', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
-    final controller = container.read(sessionPresentationProvider.notifier);
-    for (final panel in SessionPanel.values.where(
-      (panel) => panel != SessionPanel.none,
-    )) {
-      controller.openPanel(panel);
-      final selected = container.read(sessionPresentationProvider);
-      controller.openPanel(panel);
-      check(
-        container.read(sessionPresentationProvider).revision,
-      ).equals(selected.revision);
-      controller.closePanel(expectedRevision: selected.revision - 1);
-      check(container.read(sessionPresentationProvider).panel).equals(panel);
-      controller.togglePanel(panel);
-      check(
-        container.read(sessionPresentationProvider).panel,
-      ).equals(SessionPanel.none);
-    }
+    final controller = container.read(sessionPresentationProvider.notifier)
+      ..openPanel(SessionPanel.chat);
+    final chat = container.read(sessionPresentationProvider);
+    controller.openPanel(SessionPanel.chat);
+    check(
+      container.read(sessionPresentationProvider).revision,
+    ).equals(chat.revision);
+
+    controller.openPanel(SessionPanel.prompts);
+    final prompts = container.read(sessionPresentationProvider);
+    controller.closePanel(expectedRevision: chat.revision);
+    check(
+      container.read(sessionPresentationProvider).panel,
+    ).equals(SessionPanel.prompts);
+    check(
+      container.read(sessionPresentationProvider).revision,
+    ).equals(prompts.revision);
+
+    controller.togglePanel(SessionPanel.prompts);
+    check(
+      container.read(sessionPresentationProvider).panel,
+    ).equals(SessionPanel.none);
   });
   test('a replacement entry has fresh panels and unread threads', () {
     final root = ProviderContainer();

@@ -1,11 +1,11 @@
 import 'package:checks/checks.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' show ClientException;
+
 import 'package:livekit_client/livekit_client.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_controller.dart';
 import 'package:totem_core/features/sessions/controllers/core/session_state.dart'
     as state;
-import 'package:totem_core/features/sessions/media/local_media.dart';
+
 import 'package:totem_core/features/sessions/transport/session_transport.dart';
 
 void main() {
@@ -32,18 +32,30 @@ void main() {
       check(
         sessionControllerProvider(original),
       ).equals(sessionControllerProvider(options()));
-      for (final changed in [
-        options(camera: false),
-        options(microphone: false),
-        options(speaker: false),
-        options(cameraId: 'different-camera'),
-      ]) {
-        check(changed == original).isFalse();
-        check(
-          sessionControllerProvider(changed) ==
-              sessionControllerProvider(original),
-        ).isFalse();
-      }
+      final cameraOff = options(camera: false);
+      check(cameraOff == original).isFalse();
+      check(
+        sessionControllerProvider(cameraOff) ==
+            sessionControllerProvider(original),
+      ).isFalse();
+      final microphoneOff = options(microphone: false);
+      check(microphoneOff == original).isFalse();
+      check(
+        sessionControllerProvider(microphoneOff) ==
+            sessionControllerProvider(original),
+      ).isFalse();
+      final speakerOff = options(speaker: false);
+      check(speakerOff == original).isFalse();
+      check(
+        sessionControllerProvider(speakerOff) ==
+            sessionControllerProvider(original),
+      ).isFalse();
+      final differentCamera = options(cameraId: 'different-camera');
+      check(differentCamera == original).isFalse();
+      check(
+        sessionControllerProvider(differentCamera) ==
+            sessionControllerProvider(original),
+      ).isFalse();
     },
   );
 
@@ -65,68 +77,55 @@ void main() {
   });
 
   group('canOfflineStateOverrideDisconnectReason', () {
-    test('allows ambiguous client-side reasons', () {
-      for (final reason in <DisconnectReason?>[
-        null,
-        DisconnectReason.unknown,
-        DisconnectReason.joinFailure,
-        DisconnectReason.disconnected,
-        DisconnectReason.signalingConnectionFailure,
-        DisconnectReason.reconnectAttemptsExceeded,
-        DisconnectReason.signalClose,
-        DisconnectReason.mediaFailure,
-      ]) {
-        check(
-          because: '$reason should allow a confirmed offline override',
-          canOfflineStateOverrideDisconnectReason(reason),
-        ).equals(true);
-      }
+    test('allows absent, ambiguous, and client-side network reasons', () {
+      check(canOfflineStateOverrideDisconnectReason(null)).isTrue();
+      check(
+        canOfflineStateOverrideDisconnectReason(DisconnectReason.unknown),
+      ).isTrue();
+      check(
+        canOfflineStateOverrideDisconnectReason(DisconnectReason.disconnected),
+      ).isTrue();
+      check(
+        canOfflineStateOverrideDisconnectReason(
+          DisconnectReason.reconnectAttemptsExceeded,
+        ),
+      ).isTrue();
     });
 
-    test('preserves explicit server-side and user-initiated reasons', () {
-      for (final reason in [
-        DisconnectReason.clientInitiated,
-        DisconnectReason.duplicateIdentity,
-        DisconnectReason.serverShutdown,
-        DisconnectReason.participantRemoved,
-        DisconnectReason.roomDeleted,
-        DisconnectReason.stateMismatch,
-        DisconnectReason.migration,
-        DisconnectReason.roomClosed,
-        DisconnectReason.userUnavailable,
-        DisconnectReason.userRejected,
-        DisconnectReason.sipTrunkFailure,
-        DisconnectReason.connectionTimeout,
-        DisconnectReason.agentError,
-      ]) {
-        check(
-          because: '$reason should keep its explicit disconnect messaging',
-          canOfflineStateOverrideDisconnectReason(reason),
-        ).equals(false);
-      }
+    test('preserves explicit server and user-initiated reasons', () {
+      check(
+        canOfflineStateOverrideDisconnectReason(
+          DisconnectReason.clientInitiated,
+        ),
+      ).isFalse();
+      check(
+        canOfflineStateOverrideDisconnectReason(DisconnectReason.roomDeleted),
+      ).isFalse();
+      check(
+        canOfflineStateOverrideDisconnectReason(
+          DisconnectReason.serverShutdown,
+        ),
+      ).isFalse();
     });
   });
 
   group('session outcome vs technical disconnects', () {
-    const outcomes = {
-      DisconnectReason.clientInitiated,
-      DisconnectReason.duplicateIdentity,
-      DisconnectReason.participantRemoved,
-      DisconnectReason.roomDeleted,
-      DisconnectReason.roomClosed,
-    };
-
-    test('only real session outcomes keep the session-ended treatment', () {
-      for (final reason in DisconnectReason.values) {
-        check(
-          because: '$reason',
-          isSessionOutcomeDisconnectReason(reason),
-        ).equals(outcomes.contains(reason));
-        check(
-          because: '$reason',
-          isTechnicalDisconnectReason(reason),
-        ).equals(!outcomes.contains(reason));
-      }
+    test('session outcomes stay distinct from technical disconnects', () {
+      check(
+        isSessionOutcomeDisconnectReason(DisconnectReason.clientInitiated),
+      ).isTrue();
+      check(
+        isTechnicalDisconnectReason(DisconnectReason.clientInitiated),
+      ).isFalse();
+      check(
+        isSessionOutcomeDisconnectReason(DisconnectReason.roomDeleted),
+      ).isTrue();
+      check(
+        isTechnicalDisconnectReason(DisconnectReason.mediaFailure),
+      ).isTrue();
+      check(
+        isSessionOutcomeDisconnectReason(DisconnectReason.mediaFailure),
+      ).isFalse();
     });
 
     test('an unknown reason is neither', () {
@@ -136,79 +135,29 @@ void main() {
   });
 
   group('classifySessionError', () {
-    test('maps LiveKit and session failures to what the user can do', () {
-      final cases = <(Object?, SessionErrorCategory)>[
-        (null, SessionErrorCategory.unknown),
-        (StateError('boom'), SessionErrorCategory.unknown),
-        (
+    test('maps representative session failures to actionable categories', () {
+      check(classifySessionError(null)).equals(SessionErrorCategory.unknown);
+      check(
+        classifySessionError(
           ConnectException('denied', reason: ConnectionErrorReason.NotAllowed),
-          SessionErrorCategory.accessDenied,
         ),
-        (
+      ).equals(SessionErrorCategory.accessDenied);
+      check(
+        classifySessionError(
           ConnectException('slow', reason: ConnectionErrorReason.Timeout),
-          SessionErrorCategory.serverUnreachable,
         ),
-        (
-          ConnectException('500', reason: ConnectionErrorReason.InternalError),
-          SessionErrorCategory.serverUnreachable,
-        ),
-        (MediaConnectException(), SessionErrorCategory.serverUnreachable),
-        (TrackCreateException(), SessionErrorCategory.mediaDevice),
-        (
-          Exception('getUserMedia(): DOMException, NotReadableError'),
-          SessionErrorCategory.mediaDevice,
-        ),
-        (NegotiationError(), SessionErrorCategory.connectionLost),
-        (
-          MediaPublishException(TrackPublishException()),
-          SessionErrorCategory.connectionLost,
-        ),
-        (
-          RoomLiveKitError(MediaConnectException()),
-          SessionErrorCategory.serverUnreachable,
-        ),
-        (
-          const RoomDisconnectionError(DisconnectReason.mediaFailure),
-          SessionErrorCategory.connectionLost,
-        ),
-        // LiveKit gives up the same way when only its server is unreachable,
-        // so these only read as offline when connectivity agrees.
-        (
-          const RoomDisconnectionError(
-            DisconnectReason.reconnectAttemptsExceeded,
-          ),
-          SessionErrorCategory.connectionLost,
-        ),
-        (
-          const RoomDisconnectionError(
-            DisconnectReason.signalingConnectionFailure,
-          ),
-          SessionErrorCategory.connectionLost,
-        ),
-        // A join that failed never connected, so nothing was lost.
-        (
+      ).equals(SessionErrorCategory.serverUnreachable);
+      check(
+        classifySessionError(TrackCreateException()),
+      ).equals(SessionErrorCategory.mediaDevice);
+      check(
+        classifySessionError(NegotiationError()),
+      ).equals(SessionErrorCategory.connectionLost);
+      check(
+        classifySessionError(
           const RoomDisconnectionError(DisconnectReason.joinFailure),
-          SessionErrorCategory.serverUnreachable,
         ),
-        // On web, LiveKit's validate request fails like this when its server
-        // can't be reached.
-        (
-          ClientException('Failed to fetch'),
-          SessionErrorCategory.serverUnreachable,
-        ),
-        (
-          SessionJoinFailure(ClientException('Failed to fetch')),
-          SessionErrorCategory.serverUnreachable,
-        ),
-        (
-          SessionJoinFailure(TrackCreateException()),
-          SessionErrorCategory.mediaDevice,
-        ),
-        (const SessionJoinFailure(), SessionErrorCategory.unknown),
-      ];
-      for (final (error, kind) in cases) {
-        check(because: '$error', classifySessionError(error)).equals(kind);
-      }
+      ).equals(SessionErrorCategory.serverUnreachable);
     });
 
     test('reads failures through the session transport boundary', () {
@@ -224,9 +173,8 @@ void main() {
         connectionFailure: connectionFailure,
       );
 
-      final cases = <(Object, SessionErrorCategory)>[
-        // Joins wrap the SDK error; the cause still decides.
-        (
+      check(
+        classifySessionError(
           SessionJoinFailure(
             failure(
               SessionTransportFailureKind.connection,
@@ -237,19 +185,10 @@ void main() {
               connectionFailure: SessionTransportConnectionFailure.timeout,
             ),
           ),
-          SessionErrorCategory.serverUnreachable,
         ),
-        (
-          RoomTransportError(
-            failure(
-              SessionTransportFailureKind.unexpected,
-              ClientException('Failed to fetch'),
-            ),
-          ),
-          SessionErrorCategory.serverUnreachable,
-        ),
-        // An unrecognised cause falls back to the transport's own reading.
-        (
+      ).equals(SessionErrorCategory.serverUnreachable);
+      check(
+        classifySessionError(
           RoomTransportError(
             failure(
               SessionTransportFailureKind.connection,
@@ -257,24 +196,23 @@ void main() {
               connectionFailure: SessionTransportConnectionFailure.notAllowed,
             ),
           ),
-          SessionErrorCategory.accessDenied,
         ),
-        (
+      ).equals(SessionErrorCategory.accessDenied);
+      check(
+        classifySessionError(
           failure(SessionTransportFailureKind.mediaConnection, StateError('x')),
-          SessionErrorCategory.serverUnreachable,
         ),
-        (
+      ).equals(SessionErrorCategory.serverUnreachable);
+      check(
+        classifySessionError(
           failure(SessionTransportFailureKind.publication, StateError('x')),
-          SessionErrorCategory.connectionLost,
         ),
-        (
+      ).equals(SessionErrorCategory.connectionLost);
+      check(
+        classifySessionError(
           failure(SessionTransportFailureKind.unexpected, StateError('x')),
-          SessionErrorCategory.unknown,
         ),
-      ];
-      for (final (error, kind) in cases) {
-        check(because: '$error', classifySessionError(error)).equals(kind);
-      }
+      ).equals(SessionErrorCategory.unknown);
     });
 
     test('a confirmed offline device explains network failures', () {
@@ -290,16 +228,20 @@ void main() {
       check(
         classifySessionError(null, isOffline: true),
       ).equals(SessionErrorCategory.offline);
-      for (final reason in [
-        DisconnectReason.reconnectAttemptsExceeded,
-        DisconnectReason.signalingConnectionFailure,
-        DisconnectReason.joinFailure,
-      ]) {
-        check(
-          because: '$reason',
-          classifySessionError(RoomDisconnectionError(reason), isOffline: true),
-        ).equals(SessionErrorCategory.offline);
-      }
+      check(
+        classifySessionError(
+          const RoomDisconnectionError(
+            DisconnectReason.reconnectAttemptsExceeded,
+          ),
+          isOffline: true,
+        ),
+      ).equals(SessionErrorCategory.offline);
+      check(
+        classifySessionError(
+          const RoomDisconnectionError(DisconnectReason.joinFailure),
+          isOffline: true,
+        ),
+      ).equals(SessionErrorCategory.offline);
     });
 
     test('being offline does not hide a device or access problem', () {

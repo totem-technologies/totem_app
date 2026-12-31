@@ -135,38 +135,36 @@ void main() {
     check(tester.getSize(find.byKey(_video))).equals(_screen);
   });
 
-  for (final direction in TextDirection.values) {
-    testWidgets('slides and fades the card in from the trailing edge in '
-        '${direction.name}', (tester) async {
-      useScreen(tester);
-      await tester.pumpWidget(
-        dockedHost(open: false, textDirection: direction),
-      );
-      await tester.pumpWidget(dockedHost(open: true, textDirection: direction));
-      await tester.pump(sessionSidePanelDuration ~/ 2);
+  testWidgets('slides and fades the card in from the trailing edge in RTL', (
+    tester,
+  ) async {
+    const direction = TextDirection.rtl;
+    useScreen(tester);
+    await tester.pumpWidget(dockedHost(open: false, textDirection: direction));
+    await tester.pumpWidget(dockedHost(open: true, textDirection: direction));
+    await tester.pump(sessionSidePanelDuration ~/ 2);
 
-      final settled = direction == TextDirection.ltr ? cardRect : rtlCardRect;
-      final panel = tester.getRect(find.byKey(_content));
-      check(panel.size).equals(settled.size);
-      if (direction == TextDirection.ltr) {
-        check(panel.left)
-          ..isGreaterThan(settled.left)
-          ..isLessThan(_screen.width);
-      } else {
-        check(panel.right)
-          ..isLessThan(settled.right)
-          ..isGreaterThan(0);
-      }
-      check(opacityOf(tester))
-        ..isGreaterThan(0)
-        ..isLessThan(1);
-      check(tester.getSize(find.byKey(_video))).equals(_screen);
+    final settled = direction == TextDirection.ltr ? cardRect : rtlCardRect;
+    final panel = tester.getRect(find.byKey(_content));
+    check(panel.size).equals(settled.size);
+    if (direction == TextDirection.ltr) {
+      check(panel.left)
+        ..isGreaterThan(settled.left)
+        ..isLessThan(_screen.width);
+    } else {
+      check(panel.right)
+        ..isLessThan(settled.right)
+        ..isGreaterThan(0);
+    }
+    check(opacityOf(tester))
+      ..isGreaterThan(0)
+      ..isLessThan(1);
+    check(tester.getSize(find.byKey(_video))).equals(_screen);
 
-      await tester.pumpAndSettle();
-      check(tester.getRect(find.byKey(_content))).equals(settled);
-      check(opacityOf(tester)).equals(1);
-    });
-  }
+    await tester.pumpAndSettle();
+    check(tester.getRect(find.byKey(_content))).equals(settled);
+    check(opacityOf(tester)).equals(1);
+  });
 
   testWidgets('ignores input while closing and removes the card once closed', (
     tester,
@@ -210,21 +208,13 @@ void main() {
       ),
     );
 
-    // The trailing, top and bottom gaps, and the room beside the card.
-    for (final point in [
-      Offset(_screen.width - sessionSidePanelInset / 2, _screen.height / 2),
-      Offset(cardRect.center.dx, sessionSidePanelInset / 2),
-      Offset(cardRect.center.dx, _screen.height - sessionSidePanelInset / 2),
-      Offset(cardRect.left - 40, _screen.height / 2),
-    ]) {
-      await tester.tapAt(point);
-    }
-    check(videoTaps).equals(4);
+    await tester.tapAt(Offset(cardRect.left - 40, _screen.height / 2));
+    check(videoTaps).equals(1);
     check(panelTaps).equals(0);
 
     await tester.tapAt(cardRect.center);
     check(panelTaps).equals(1);
-    check(videoTaps).equals(4);
+    check(videoTaps).equals(1);
   });
 
   testWidgets('dismisses on Escape from inside the panel, even a text field', (

@@ -28,12 +28,9 @@ RoomState _roomState(List<String> banned) => RoomState(
   roundNumber: 1,
 );
 
-typedef _Layout = ({String name, Size size, bool sheet});
+typedef _Layout = ({Size size, bool sheet});
 
-const List<_Layout> _layouts = [
-  (name: 'phone sheet', size: Size(400, 800), sheet: true),
-  (name: 'desktop panel', size: Size(1600, 1000), sheet: false),
-];
+const _Layout _phoneSheet = (size: Size(400, 800), sheet: true);
 
 Widget _bannedHost(Widget child) => ProviderScope(
   overrides: [
@@ -118,106 +115,105 @@ void main() {
     );
   }
 
-  for (final layout in _layouts) {
-    group('BannedParticipantsPanel on ${layout.name}', () {
-      testWidgets('removes tile after successful unban', (tester) async {
-        final unbanCompleter = Completer<void>();
-        when(
-          () => keeper.unbanParticipant(any()),
-        ).thenAnswer((_) => unbanCompleter.future);
+  group('BannedParticipantsPanel on phone sheet', () {
+    const layout = _phoneSheet;
+    testWidgets('removes tile after successful unban', (tester) async {
+      final unbanCompleter = Completer<void>();
+      when(
+        () => keeper.unbanParticipant(any()),
+      ).thenAnswer((_) => unbanCompleter.future);
 
-        await pumpPanel(tester, layout: layout, banned: ['user-1', 'user-2']);
+      await pumpPanel(tester, layout: layout, banned: ['user-1', 'user-2']);
 
-        check(tester.widgetList(find.text('User user-1'))).length.equals(1);
-        check(tester.widgetList(find.text('User user-2'))).length.equals(1);
-        final unbanButtons = find.text('Unban');
-        check(tester.widgetList(unbanButtons)).length.equals(2);
+      check(tester.widgetList(find.text('User user-1'))).length.equals(1);
+      check(tester.widgetList(find.text('User user-2'))).length.equals(1);
+      final unbanButtons = find.text('Unban');
+      check(tester.widgetList(unbanButtons)).length.equals(2);
 
-        await tester.tap(unbanButtons.first);
-        await tester.pump();
+      await tester.tap(unbanButtons.first);
+      await tester.pump();
 
-        check(
-          tester.widgetList(find.byType(CircularProgressIndicator)),
-        ).length.equals(1);
-        verify(() => keeper.unbanParticipant('user-1')).called(1);
+      check(
+        tester.widgetList(find.byType(CircularProgressIndicator)),
+      ).length.equals(1);
+      verify(() => keeper.unbanParticipant('user-1')).called(1);
 
-        unbanCompleter.complete();
-        await tester.pumpAndSettle();
+      unbanCompleter.complete();
+      await tester.pumpAndSettle();
 
-        check(tester.widgetList(find.text('User user-1'))).isEmpty();
-        check(tester.widgetList(find.text('User user-2'))).length.equals(1);
-        check(tester.widgetList(find.text('Unban'))).length.equals(1);
-      });
-
-      testWidgets('shows empty state when no banned participants', (
-        tester,
-      ) async {
-        await pumpPanel(tester, layout: layout, banned: []);
-
-        check(
-          tester.widgetList(find.text('No participants have been banned')),
-        ).length.equals(1);
-        check(tester.widgetList(find.text('Unban'))).isEmpty();
-      });
-
-      testWidgets('close button closes the banned participants panel', (
-        tester,
-      ) async {
-        final container = await pumpPanel(
-          tester,
-          layout: layout,
-          banned: ['user-1'],
-        );
-        container
-            .read(sessionPresentationProvider.notifier)
-            .openPanel(SessionPanel.banned);
-
-        await tester.tap(
-          find.byKey(const Key('close-banned-participants-modal')),
-        );
-        await tester.pump();
-
-        check(
-          container.read(sessionPresentationProvider).panel,
-        ).equals(SessionPanel.none);
-      });
-
-      testWidgets('shows error dialog and keeps tile on unban failure', (
-        tester,
-      ) async {
-        final errorCompleter = Completer<void>();
-        when(
-          () => keeper.unbanParticipant(any()),
-        ).thenAnswer((_) => errorCompleter.future);
-
-        await pumpPanel(tester, layout: layout, banned: ['user-1']);
-
-        await tester.tap(find.text('Unban'));
-        await tester.pump();
-
-        errorCompleter.completeError(Exception('unban failed'));
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-
-        check(tester.widgetList(find.text('User user-1'))).length.equals(1);
-        check(tester.widgetList(find.text('Unban'))).length.equals(1);
-        check(
-          tester.widgetList(
-            find.text('Something went wrong!\nPlease try again later'),
-          ),
-        ).length.equals(1);
-
-        await tester.tap(find.text('Ok'));
-        await tester.pumpAndSettle();
-
-        check(
-          tester.widgetList(
-            find.text('Something went wrong!\nPlease try again later'),
-          ),
-        ).isEmpty();
-      });
+      check(tester.widgetList(find.text('User user-1'))).isEmpty();
+      check(tester.widgetList(find.text('User user-2'))).length.equals(1);
+      check(tester.widgetList(find.text('Unban'))).length.equals(1);
     });
-  }
+
+    testWidgets('shows empty state when no banned participants', (
+      tester,
+    ) async {
+      await pumpPanel(tester, layout: layout, banned: []);
+
+      check(
+        tester.widgetList(find.text('No participants have been banned')),
+      ).length.equals(1);
+      check(tester.widgetList(find.text('Unban'))).isEmpty();
+    });
+
+    testWidgets('close button closes the banned participants panel', (
+      tester,
+    ) async {
+      final container = await pumpPanel(
+        tester,
+        layout: layout,
+        banned: ['user-1'],
+      );
+      container
+          .read(sessionPresentationProvider.notifier)
+          .openPanel(SessionPanel.banned);
+
+      await tester.tap(
+        find.byKey(const Key('close-banned-participants-modal')),
+      );
+      await tester.pump();
+
+      check(
+        container.read(sessionPresentationProvider).panel,
+      ).equals(SessionPanel.none);
+    });
+
+    testWidgets('shows error dialog and keeps tile on unban failure', (
+      tester,
+    ) async {
+      final errorCompleter = Completer<void>();
+      when(
+        () => keeper.unbanParticipant(any()),
+      ).thenAnswer((_) => errorCompleter.future);
+
+      await pumpPanel(tester, layout: layout, banned: ['user-1']);
+
+      await tester.tap(find.text('Unban'));
+      await tester.pump();
+
+      errorCompleter.completeError(Exception('unban failed'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      check(tester.widgetList(find.text('User user-1'))).length.equals(1);
+      check(tester.widgetList(find.text('Unban'))).length.equals(1);
+      check(
+        tester.widgetList(
+          find.text('Something went wrong!\nPlease try again later'),
+        ),
+      ).length.equals(1);
+
+      await tester.tap(find.text('Ok'));
+      await tester.pumpAndSettle();
+
+      check(
+        tester.widgetList(
+          find.text('Something went wrong!\nPlease try again later'),
+        ),
+      ).isEmpty();
+    });
+  });
 
   group('BannedParticipants', () {
     testWidgets('someone unbanned and then banned again shows up again', (

@@ -1028,14 +1028,7 @@ void main() {
       check(tester.widgetList(find.text('Try Joining Again'))).length.equals(1);
     });
 
-    for (final reason in [
-      DisconnectReason.disconnected,
-      DisconnectReason.mediaFailure,
-      DisconnectReason.signalClose,
-      DisconnectReason.stateMismatch,
-      DisconnectReason.unknown,
-      DisconnectReason.serverShutdown,
-    ]) {
+    void testOnlineDisconnectReason(DisconnectReason reason) {
       testWidgets('offers a rejoin instead of "Session Ended" after a $reason '
           'disconnect while online', (tester) async {
         final event = _createSessionEventWithElapsed(
@@ -1074,16 +1067,14 @@ void main() {
       });
     }
 
-    for (final (reason, offline) in [
-      for (final reason in [
-        DisconnectReason.clientInitiated,
-        DisconnectReason.duplicateIdentity,
-        DisconnectReason.participantRemoved,
-        DisconnectReason.roomDeleted,
-        DisconnectReason.roomClosed,
-      ])
-        for (final offline in [true, false]) (reason, offline),
-    ]) {
+    testOnlineDisconnectReason(DisconnectReason.disconnected);
+    testOnlineDisconnectReason(DisconnectReason.mediaFailure);
+    testOnlineDisconnectReason(DisconnectReason.signalClose);
+    testOnlineDisconnectReason(DisconnectReason.stateMismatch);
+    testOnlineDisconnectReason(DisconnectReason.unknown);
+    testOnlineDisconnectReason(DisconnectReason.serverShutdown);
+
+    void testEndedDisconnectReason(DisconnectReason reason, bool offline) {
       testWidgets('preserves $reason messaging while device is '
           '${offline ? 'offline' : 'online'}', (tester) async {
         final event = _createSessionEventWithElapsed(
@@ -1113,6 +1104,17 @@ void main() {
         await _unmountRoomScreen(tester);
       });
     }
+
+    testEndedDisconnectReason(DisconnectReason.clientInitiated, true);
+    testEndedDisconnectReason(DisconnectReason.clientInitiated, false);
+    testEndedDisconnectReason(DisconnectReason.duplicateIdentity, true);
+    testEndedDisconnectReason(DisconnectReason.duplicateIdentity, false);
+    testEndedDisconnectReason(DisconnectReason.participantRemoved, true);
+    testEndedDisconnectReason(DisconnectReason.participantRemoved, false);
+    testEndedDisconnectReason(DisconnectReason.roomDeleted, true);
+    testEndedDisconnectReason(DisconnectReason.roomDeleted, false);
+    testEndedDisconnectReason(DisconnectReason.roomClosed, true);
+    testEndedDisconnectReason(DisconnectReason.roomClosed, false);
 
     testWidgets('mounting a room preserves its entry presentation state', (
       tester,
@@ -1145,14 +1147,7 @@ void main() {
       ).equals('keeper-1');
     });
 
-    for (final panel in [
-      SessionPanel.chat,
-      SessionPanel.prompts,
-      SessionPanel.admission,
-      SessionPanel.reorder,
-      SessionPanel.banned,
-      SessionPanel.declined,
-    ]) {
+    void testPanelClosesOnResize(SessionPanel panel) {
       testWidgets(
         '$panel closes on layout changes in both directions without losing unread state',
         (tester) async {
@@ -1218,12 +1213,7 @@ void main() {
             controller.openPanel(panel);
             await tester.pumpAndSettle();
           }
-          for (final size in [
-            const Size(1600, 1200),
-            const Size(900, 900),
-            const Size(1600, 1200),
-            const Size(400, 900),
-          ]) {
+          Future<void> resizeAndCheck(Size size, {required bool reopen}) async {
             if (panel == SessionPanel.prompts) {
               await tester.tap(find.text('Add Prompt'));
               await tester.pumpAndSettle();
@@ -1239,8 +1229,7 @@ void main() {
             check(
               container.read(sessionPresentationProvider).panel,
             ).equals(SessionPanel.none);
-            // Only a new explicit action opens a panel at the new size.
-            if (size.width != 400) {
+            if (reopen) {
               controller.openPanel(panel);
               await tester.pumpAndSettle();
               check(finder.evaluate()).length.equals(1);
@@ -1252,6 +1241,9 @@ void main() {
               container.read(sessionChatThreadTargetProvider),
             ).equals('keeper-1');
           }
+
+          await resizeAndCheck(const Size(1600, 1200), reopen: true);
+          await resizeAndCheck(const Size(400, 900), reopen: false);
           // A later resize cannot reopen an already dismissed panel.
           tester.view.physicalSize = const Size(1600, 1200);
           await tester.pumpAndSettle();
@@ -1267,11 +1259,14 @@ void main() {
       );
     }
 
-    for (final size in const [
-      Size(400, 900),
-      Size(900, 900),
-      Size(1600, 1200),
-    ]) {
+    testPanelClosesOnResize(SessionPanel.chat);
+    testPanelClosesOnResize(SessionPanel.prompts);
+    testPanelClosesOnResize(SessionPanel.admission);
+    testPanelClosesOnResize(SessionPanel.reorder);
+    testPanelClosesOnResize(SessionPanel.banned);
+    testPanelClosesOnResize(SessionPanel.declined);
+
+    void testKeeperOnlyPanelsClosedAtSize(Size size) {
       testWidgets(
         'keeper-only panels stay closed for a participant at ${size.width.toInt()} wide',
         (tester) async {
@@ -1294,11 +1289,7 @@ void main() {
             tester.element(find.byType(VideoSessionScreen)),
             listen: false,
           );
-          for (final (panel, finder) in [
-            (SessionPanel.reorder, find.byType(ParticipantReorderWidget)),
-            (SessionPanel.banned, find.byType(BannedParticipantsPanel)),
-            (SessionPanel.declined, find.byType(DeclinedParticipantsPanel)),
-          ]) {
+          Future<void> expectClosed(SessionPanel panel, Finder finder) async {
             container
                 .read(sessionPresentationProvider.notifier)
                 .openPanel(panel);
@@ -1308,12 +1299,29 @@ void main() {
               container.read(sessionPresentationProvider).panel,
             ).equals(SessionPanel.none);
           }
+
+          await expectClosed(
+            SessionPanel.reorder,
+            find.byType(ParticipantReorderWidget),
+          );
+          await expectClosed(
+            SessionPanel.banned,
+            find.byType(BannedParticipantsPanel),
+          );
+          await expectClosed(
+            SessionPanel.declined,
+            find.byType(DeclinedParticipantsPanel),
+          );
           await _unmountRoomScreen(tester);
         },
       );
     }
 
-    for (final increasing in [false, true]) {
+    testKeeperOnlyPanelsClosedAtSize(const Size(400, 900));
+    testKeeperOnlyPanelsClosedAtSize(const Size(900, 900));
+    testKeeperOnlyPanelsClosedAtSize(const Size(1600, 1200));
+
+    void testPopupResize({required bool increasing}) {
       testWidgets(
         '${increasing ? 'widening' : 'shrinking'} closes session popups and preserves app dialogs',
         (tester) async {
@@ -1364,6 +1372,9 @@ void main() {
         },
       );
     }
+
+    testPopupResize(increasing: true);
+    testPopupResize(increasing: false);
 
     testWidgets('docks the chat sidebar on a wide viewport when open', (
       tester,
@@ -2882,11 +2893,11 @@ void main() {
       },
     );
 
-    for (final (kind, problem, title) in [
-      (MediaKind.microphone, DeviceProblem.lost, 'Your microphone stopped'),
-      (MediaKind.camera, DeviceProblem.lost, 'Your camera stopped'),
-      (MediaKind.microphone, null, "Your microphone isn't on"),
-    ]) {
+    void testDeviceNeedsAttention(
+      MediaKind kind,
+      DeviceProblem? problem,
+      String title,
+    ) {
       testWidgets('X13: tells the user when the ${kind.name} needs attention '
           '(${problem?.name ?? 'not on'})', (tester) async {
         final notices = StreamController<MediaKind>.broadcast();
@@ -2923,32 +2934,43 @@ void main() {
       });
     }
 
-    for (final (blocker, title) in [
-      (TurnOnBlocker.connection, "Couldn't turn on your microphone"),
-    ]) {
-      testWidgets('explains a turn-on blocked by ${blocker.name}', (
+    testDeviceNeedsAttention(
+      MediaKind.microphone,
+      DeviceProblem.lost,
+      'Your microphone stopped',
+    );
+    testDeviceNeedsAttention(
+      MediaKind.camera,
+      DeviceProblem.lost,
+      'Your camera stopped',
+    );
+    testDeviceNeedsAttention(
+      MediaKind.microphone,
+      null,
+      "Your microphone isn't on",
+    );
+
+    testWidgets('explains a turn-on blocked by connection', (tester) async {
+      final blocked = StreamController<(MediaKind, TurnOnBlocker)>.broadcast();
+      addTearDown(blocked.close);
+      devices.turnOnBlockedStream = blocked.stream;
+
+      await _pumpRoomScreenForResolvedScreen(
         tester,
-      ) async {
-        final blocked =
-            StreamController<(MediaKind, TurnOnBlocker)>.broadcast();
-        addTearDown(blocked.close);
-        devices.turnOnBlockedStream = blocked.stream;
+        session: session,
+        event: _createSessionEventWithElapsed(
+          _testNow(tester),
+          elapsed: const Duration(minutes: 5),
+        ),
+        screen: RoomScreen.listening,
+      );
+      blocked.add((MediaKind.microphone, TurnOnBlocker.connection));
+      await tester.pump(const Duration(seconds: 1));
 
-        await _pumpRoomScreenForResolvedScreen(
-          tester,
-          session: session,
-          event: _createSessionEventWithElapsed(
-            _testNow(tester),
-            elapsed: const Duration(minutes: 5),
-          ),
-          screen: RoomScreen.listening,
-        );
-        blocked.add((MediaKind.microphone, blocker));
-        await tester.pump(const Duration(seconds: 1));
-
-        check(tester.widgetList(find.text(title))).length.equals(1);
-      });
-    }
+      check(
+        tester.widgetList(find.text("Couldn't turn on your microphone")),
+      ).length.equals(1);
+    });
 
     testWidgets('X13: tapping the notice turns the device on again', (
       tester,
@@ -3660,7 +3682,7 @@ void main() {
   });
 
   group('VideoRoomScreen - notification blocking on disconnected screens', () {
-    for (final screen in [RoomScreen.disconnected, RoomScreen.error]) {
+    void testDisconnectedScreenNotifications(RoomScreen screen) {
       testWidgets(
         'blocks Keeper pause notices on $screen, including later disconnect events',
         (tester) async {
@@ -3715,6 +3737,9 @@ void main() {
         await _unmountRoomScreen(tester);
       });
     }
+
+    testDisconnectedScreenNotifications(RoomScreen.disconnected);
+    testDisconnectedScreenNotifications(RoomScreen.error);
 
     testWidgets(
       'blocks keeper paused notification when event ended but screen active',

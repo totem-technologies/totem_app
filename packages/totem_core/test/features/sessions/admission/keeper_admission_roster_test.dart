@@ -140,31 +140,73 @@ void main() {
     check(malformed.read(provider).hasError).isTrue();
   });
 
-  test('rejects invalid persisted roster data', () async {
+  test('rejects an unsupported roster schema version', () async {
     final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');
-
-    for (final payload in [
-      _payload(generation: ''),
-      _payload(revision: -1),
-      _payload(members: ['keeper-a']),
-      _payload(members: ['x' * 257]),
-      {
+    final preferences = _FakePreferences()
+      ..values[_key('session-a', 'keeper-a')] = jsonEncode({
+        ..._payload(),
         'version': 2,
-        'generation': 'generation-a',
-        'revision': 0,
-        'members': <String>[],
-        'awaitingReadiness': <String>[],
-      },
-    ]) {
-      final preferences = _FakePreferences()
-        ..values[_key('session-a', 'keeper-a')] = jsonEncode(payload);
-      final container = _container(preferences);
-      addTearDown(container.dispose);
-      await check(
-        container.read(provider.future),
-      ).throws<CorruptSessionAdmissionData>();
-    }
+      });
+    final container = _container(preferences);
+    addTearDown(container.dispose);
+
+    await check(
+      container.read(provider.future),
+    ).throws<CorruptSessionAdmissionData>();
   });
+
+  test('rejects an invalid roster generation and revision', () async {
+    final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');
+    final emptyGeneration = _container(
+      _FakePreferences()
+        ..values[_key('session-a', 'keeper-a')] = jsonEncode(
+          _payload(generation: ''),
+        ),
+    );
+    addTearDown(emptyGeneration.dispose);
+    await check(
+      emptyGeneration.read(provider.future),
+    ).throws<CorruptSessionAdmissionData>();
+
+    final negativeRevision = _container(
+      _FakePreferences()
+        ..values[_key('session-a', 'keeper-a')] = jsonEncode(
+          _payload(revision: -1),
+        ),
+    );
+    addTearDown(negativeRevision.dispose);
+    await check(
+      negativeRevision.read(provider.future),
+    ).throws<CorruptSessionAdmissionData>();
+  });
+
+  test(
+    'rejects keeper and oversized identities in the member roster',
+    () async {
+      final provider = keeperAdmissionRosterProvider('session-a', 'keeper-a');
+      final keeperMember = _container(
+        _FakePreferences()
+          ..values[_key('session-a', 'keeper-a')] = jsonEncode(
+            _payload(members: ['keeper-a']),
+          ),
+      );
+      addTearDown(keeperMember.dispose);
+      await check(
+        keeperMember.read(provider.future),
+      ).throws<CorruptSessionAdmissionData>();
+
+      final oversizedMember = _container(
+        _FakePreferences()
+          ..values[_key('session-a', 'keeper-a')] = jsonEncode(
+            _payload(members: ['x' * 257]),
+          ),
+      );
+      addTearDown(oversizedMember.dispose);
+      await check(
+        oversizedMember.read(provider.future),
+      ).throws<CorruptSessionAdmissionData>();
+    },
+  );
 
   test(
     'removes ended roster after queued writes without resurrecting it',

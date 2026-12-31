@@ -756,43 +756,69 @@ void main() {
       ).equals(RouteNames.spaceSession('garden', 'gathering'));
     });
 
-    for (final confirmed in [true, false]) {
-      testWidgets(
-        'clearing handler while confirmation is pending honors $confirmed',
-        (tester) async {
-          final router = await _pumpRouter(
-            tester,
-            authState: AuthState.authenticated(
-              user: _testUser(slug: 'user', name: 'Alex'),
-            ),
-            hasSeenWelcome: true,
-            extraOverrides: _notificationRouteOverrides(),
-          );
-          final owner = TotemRouter.instance as AppTotemRouter;
-          final confirmation = Completer<bool>();
-          Future<bool> handler() => confirmation.future;
-          owner.setActiveSessionNotificationHandlerForSession(
-            'another-session',
-            handler,
-          );
-          const currentLocation = RouteNames.home;
+    testWidgets(
+      'clearing handler while confirmation is pending honors confirmation',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        final confirmation = Completer<bool>();
+        Future<bool> handler() => confirmation.future;
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
 
-          owner.handleSessionNotification(payload);
-          owner.clearActiveSessionNotificationHandlerForSession(
-            'another-session',
-            handler,
-          );
-          confirmation.complete(confirmed);
-          await tester.pumpAndSettle();
+        owner.handleSessionNotification(payload);
+        owner.clearActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        confirmation.complete(true);
+        await tester.pumpAndSettle();
 
-          check(router.state.uri.path).equals(
-            confirmed
-                ? RouteNames.spaceSession('garden', 'gathering')
-                : currentLocation,
-          );
-        },
-      );
-    }
+        check(
+          router.state.uri.path,
+        ).equals(RouteNames.spaceSession('garden', 'gathering'));
+      },
+    );
+
+    testWidgets(
+      'clearing handler while confirmation is pending honors cancellation',
+      (tester) async {
+        final router = await _pumpRouter(
+          tester,
+          authState: AuthState.authenticated(
+            user: _testUser(slug: 'user', name: 'Alex'),
+          ),
+          hasSeenWelcome: true,
+          extraOverrides: _notificationRouteOverrides(),
+        );
+        final owner = TotemRouter.instance as AppTotemRouter;
+        final confirmation = Completer<bool>();
+        Future<bool> handler() => confirmation.future;
+        owner.setActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+
+        owner.handleSessionNotification(payload);
+        owner.clearActiveSessionNotificationHandlerForSession(
+          'another-session',
+          handler,
+        );
+        confirmation.complete(false);
+        await tester.pumpAndSettle();
+
+        check(router.state.uri.path).equals(RouteNames.home);
+      },
+    );
 
     testWidgets('notification during prejoin navigates without a handler', (
       tester,

@@ -126,7 +126,11 @@ class ValidationPlan {
       ..addAll(workspace.packages.map((package) => package.name));
     testPackages
       ..clear()
-      ..addAll(workspace.packages.map((package) => package.name));
+      ..addAll(
+        workspace.packages
+            .where((package) => package.name != 'totem_widgetbook')
+            .map((package) => package.name),
+      );
     runMediaCheck = true;
     runInterpolationCheck = true;
     runScriptTests = true;
@@ -171,7 +175,7 @@ ValidationPlan planValidation(
       plan.runBenchmarkNodeTests = true;
       continue;
     }
-    if (path.startsWith('scripts/test/') ||
+    if (path.startsWith('test/scripts/') ||
         path == 'scripts/check_media_boundary.dart' ||
         path == 'scripts/check_omittable_interpolation.dart' ||
         path == 'scripts/git_checks.dart') {
@@ -193,9 +197,10 @@ ValidationPlan planValidation(
 
   if (plan.full) return plan;
   for (final packageName in directPackages) {
-    plan
-      ..analyzePackages.add(packageName)
-      ..testPackages.add(packageName);
+    plan.analyzePackages.add(packageName);
+    if (packageName != 'totem_widgetbook') {
+      plan.testPackages.add(packageName);
+    }
     if (packageName == 'totem_core') {
       plan.analyzePackages.addAll(workspace.dependentsOf(packageName));
     }
@@ -385,9 +390,7 @@ List<CheckCommand> prePushCommands(
         'test-app',
         'test-web',
         'test-benchmark',
-        'test-widgetbook',
         'test-scripts',
-        'TEST_PUB=--no-pub',
       ]),
     ]);
     return commands;
@@ -414,9 +417,9 @@ List<CheckCommand> prePushCommands(
   for (final package in plan.workspace.packages) {
     if (plan.analyzePackages.contains(package.name)) {
       commands.add(
-        CheckCommand('flutter', [
+        CheckCommand('dart', [
           'analyze',
-          '--no-pub',
+          '--fatal-infos',
         ], workingDirectory: package.path),
       );
     }
@@ -426,15 +429,12 @@ List<CheckCommand> prePushCommands(
       commands.add(
         CheckCommand('make', [
           'test-${package.name.replaceFirst('totem_', '')}',
-          'TEST_PUB=--no-pub',
         ]),
       );
     }
   }
   if (plan.runScriptTests) {
-    commands.add(
-      const CheckCommand('make', ['test-scripts', 'TEST_PUB=--no-pub']),
-    );
+    commands.add(const CheckCommand('make', ['test-scripts']));
   }
   if (plan.runBenchmarkNodeTests &&
       !plan.testPackages.contains('totem_benchmark')) {

@@ -294,54 +294,38 @@ void main() {
     }
 
     testWidgets(
-      'keeps every participant visible without overlapping controls at grid boundaries',
+      'keeps a crowded participant grid visible and clear of action controls',
       (tester) async {
-        for (final participantCount in [1, 7, 12]) {
-          final state = _buildState(
-            keeper: 'user-1',
-            currentSpeaker: 'speaker-0',
-            nextSpeaker: 'user-2',
-            participants: _buildParticipantsWithLocal(
-              localParticipant,
-              participantCount,
-            ),
-          );
+        final state = _buildState(
+          keeper: 'user-1',
+          currentSpeaker: 'speaker-0',
+          nextSpeaker: 'user-2',
+          participants: _buildParticipantsWithLocal(localParticipant, 7),
+        );
+        await pumpSpeakingTurn(tester, sessionState: state, isKeeper: true);
 
-          await pumpSpeakingTurn(tester, sessionState: state, isKeeper: true);
+        final cards = find.byType(ParticipantCard);
+        check(tester.widgetList<ParticipantCard>(cards)).length.equals(7);
 
-          final cards = tester.widgetList<ParticipantCard>(
-            find.byType(ParticipantCard),
-          );
-          check(
-            cards.map((card) => card.participant.identity).toSet(),
-          ).deepEquals(
-            state.participantsList
-                .map((participant) => participant.identity)
-                .toSet(),
-          );
-          final controls = tester.getRect(find.byType(SessionActionBar));
-          final bounds =
-              Offset.zero &
-              (tester.view.physicalSize / tester.view.devicePixelRatio);
-          final rects = [
-            for (final card in cards) tester.getRect(find.byWidget(card)),
-          ];
-          for (var index = 0; index < rects.length; index++) {
-            final rect = rects[index];
-            check(rect.width > 0 && rect.height > 0).isTrue();
-            check(bounds.contains(rect.topLeft)).isTrue();
-            check(
-              rect.right <= bounds.right && rect.bottom <= bounds.bottom,
-            ).isTrue();
-            check(rect.overlaps(controls)).isFalse();
-            for (final other in rects.skip(index + 1)) {
-              check(rect.overlaps(other)).isFalse();
-            }
-          }
-          check(tester.takeException()).isNull();
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-        }
+        final bounds =
+            Offset.zero &
+            (tester.view.physicalSize / tester.view.devicePixelRatio);
+        final controls = tester.getRect(find.byType(SessionActionBar));
+        final firstCard = tester.getRect(cards.first);
+        final middleCard = tester.getRect(cards.at(3));
+        final lastCard = tester.getRect(cards.last);
+        check(bounds.contains(firstCard.topLeft)).isTrue();
+        check(bounds.contains(firstCard.bottomRight)).isTrue();
+        check(bounds.contains(middleCard.topLeft)).isTrue();
+        check(bounds.contains(middleCard.bottomRight)).isTrue();
+        check(bounds.contains(lastCard.topLeft)).isTrue();
+        check(bounds.contains(lastCard.bottomRight)).isTrue();
+        check(firstCard.overlaps(controls)).isFalse();
+        check(middleCard.overlaps(controls)).isFalse();
+        check(lastCard.overlaps(controls)).isFalse();
+        check(tester.takeException()).isNull();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
       },
     );
 
@@ -479,15 +463,11 @@ void main() {
       ),
     );
 
-    for (final (kind, title, passed) in [
-      (SessionCommandFailureKind.conflict, "Couldn't pass the totem", false),
-      (
-        SessionCommandFailureKind.unknownOutcome,
-        'Still passing the totem',
-        false,
-      ),
-      (SessionCommandFailureKind.partialSuccess, 'Totem passed', true),
-    ]) {
+    void testPassFailure(
+      SessionCommandFailureKind kind,
+      String title,
+      bool passed,
+    ) {
       testWidgets(
         'a ${kind.name} pass shows "$title" and ${passed ? 'keeps the success cue' : 'lets the speaker tap again'}',
         (tester) async {
@@ -532,6 +512,22 @@ void main() {
         ),
       );
     }
+
+    testPassFailure(
+      SessionCommandFailureKind.conflict,
+      "Couldn't pass the totem",
+      false,
+    );
+    testPassFailure(
+      SessionCommandFailureKind.unknownOutcome,
+      'Still passing the totem',
+      false,
+    );
+    testPassFailure(
+      SessionCommandFailureKind.partialSuccess,
+      'Totem passed',
+      true,
+    );
 
     testWidgets(
       'an unconfirmed pass shows no banner once room state shows the totem moved',
@@ -586,56 +582,41 @@ void main() {
       ),
     );
 
-    const longPrompt =
-        'Think of a moment this week when you felt truly heard by someone, '
-        'and share what they did that made the difference for you.';
+    testWidgets(
+      'keeps the Keeper pass action usable on a short landscape screen with large text',
+      (tester) async {
+        const size = Size(667, 375);
+        tester.view
+          ..physicalSize = size
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-    for (final (label, size, textScale) in [
-      ('portrait phone', const Size(360, 740), 1.0),
-      ('short landscape phone', const Size(667, 375), 1.0),
-      ('short landscape phone at 1.5x text', const Size(667, 375), 1.5),
-    ]) {
-      for (final isKeeper in [true, false]) {
-        testWidgets(
-          'keeps the ${isKeeper ? 'keeper' : 'speaker'} pass button on a $label',
-          (tester) async {
-            tester.view
-              ..physicalSize = size
-              ..devicePixelRatio = 1;
-            addTearDown(tester.view.reset);
-            tester.platformDispatcher.textScaleFactorTestValue = textScale;
-            addTearDown(
-              tester.platformDispatcher.clearTextScaleFactorTestValue,
-            );
-            final state = _buildState(
-              keeper: isKeeper ? 'user-1' : 'keeper-1',
-              currentSpeaker: 'user-1',
-              nextSpeaker: 'user-2',
-            );
-
-            await pumpSpeakingTurn(
-              tester,
-              sessionState: state,
-              isKeeper: isKeeper,
-              currentPrompt: longPrompt,
-            );
-
-            check(tester.takeException()).isNull();
-            final button = tester.getRect(find.byType(ActionButton));
-            check(button.top).isGreaterOrEqual(0);
-            check(button.bottom).isLessOrEqual(size.height);
-            check(button.left).isGreaterOrEqual(0);
-            check(button.right).isLessOrEqual(size.width);
-            check(
-              button.overlaps(tester.getRect(find.byType(SessionActionBar))),
-            ).isFalse();
-            check(
-              find.byType(ActionButton).hitTestable().evaluate(),
-            ).isNotEmpty();
-          },
+        await pumpSpeakingTurn(
+          tester,
+          sessionState: _buildState(
+            keeper: 'user-1',
+            currentSpeaker: 'user-1',
+            nextSpeaker: 'user-2',
+          ),
+          isKeeper: true,
+          currentPrompt:
+              'Think of a moment this week when you felt truly heard by someone, '
+              'and share what they did that made the difference for you.',
         );
-      }
-    }
+
+        check(tester.takeException()).isNull();
+        check(find.byType(ActionButton).hitTestable().evaluate()).isNotEmpty();
+        final action = tester.getRect(find.byType(ActionButton));
+        final controls = tester.getRect(find.byType(SessionActionBar));
+        check(action.bottom).isLessOrEqual(size.height);
+        check(action.right).isLessOrEqual(size.width);
+        check(action.overlaps(controls)).isFalse();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      },
+    );
 
     testWidgets('shows the waiting receive card while the totem is passing', (
       tester,

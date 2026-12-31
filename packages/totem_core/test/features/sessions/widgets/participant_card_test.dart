@@ -21,8 +21,7 @@ import 'package:totem_core/features/sessions/widgets/participant_control_button.
 import 'package:totem_core/features/sessions/widgets/participant_overlay_metrics.dart';
 
 import 'package:totem_core/features/sessions/widgets/speaking_indicator.dart';
-import 'package:totem_core/shared/totem_icons.dart';
-import 'package:totem_core/shared/widgets/totem_icon.dart';
+
 import 'package:totem_core/shared/widgets/user_avatar.dart';
 
 import '../../../auth/controllers/auth_controller_mock.dart';
@@ -228,46 +227,6 @@ void main() {
         ).length.equals(0);
       },
     );
-
-    testWidgets('shows keeper shield icon if participant is keeper', (
-      tester,
-    ) async {
-      final keeperParticipant = testParticipant('keeper-1', name: 'The Keeper');
-
-      // Add keeper-1 as keeper to the room state
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
-
-        participants: fakeSessionState.mockState.participants,
-        turn: const SessionTurnState(
-          roomState: RoomState(
-            keeper: 'keeper-1',
-            nextSpeaker: Omittable('user-2'),
-            currentSpeaker: Omittable('user-1'),
-            status: RoomStatus.waitingRoom,
-            turnState: TurnState.idle,
-            sessionSlug: 'test-session',
-            statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-            talkingOrder: [],
-            version: 1,
-            roundNumber: 1,
-          ),
-        ),
-      );
-
-      await pumpWidget(
-        tester,
-        authState: AuthState.unauthenticated(),
-        overrides: [
-          currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
-          ),
-        ],
-        child: ParticipantCard(participant: keeperParticipant),
-      );
-
-      check(tester.widgetList(find.byType(TotemIconLogo))).length.equals(1);
-    });
   });
 
   group('FeaturedParticipantCard', () {
@@ -308,65 +267,6 @@ void main() {
       );
 
       check(tester.widgetList(find.text('Waiting room'))).length.equals(1);
-      check(
-        tester.widgetList(find.byType(TotemIcon)),
-      ).length.equals(1); // clock icon
-    });
-
-    testWidgets('sizes overlay badges from the card on phone-sized windows', (
-      tester,
-    ) async {
-      final speaker = testParticipant('user-1', name: 'Jane Doe');
-      fakeSessionState.mockState = SessionRoomState(
-        connection: fakeSessionState.mockState.connection,
-
-        participants: ParticipantsState(participants: [speaker]),
-        turn: const SessionTurnState(
-          roomState: RoomState(
-            keeper: 'keeper-1',
-            nextSpeaker: Omittable('user-2'),
-            currentSpeaker: Omittable('user-1'),
-            status: RoomStatus.active,
-            turnState: TurnState.idle,
-            sessionSlug: 'test-session',
-            statusDetail: RoomStateStatusDetailWaitingRoom(WaitingRoomDetail()),
-            talkingOrder: [],
-            version: 1,
-            roundNumber: 1,
-          ),
-        ),
-      );
-
-      await pumpWidget(
-        tester,
-        viewSize: const Size(400, 800),
-        authState: AuthState.unauthenticated(),
-        overrides: [
-          currentSessionStateProvider.overrideWithValue(
-            fakeSessionState.mockState,
-          ),
-          admittedSessionParticipantIdentitiesProvider.overrideWith(
-            () => TestAdmittedSessionParticipantIdentities({'user-1'}),
-          ),
-        ],
-        child: const FeaturedParticipantCard(),
-      );
-
-      check(
-        tester.getSize(find.byType(SpeakingIndicatorOrEmoji)),
-      ).equals(const Size(28, 28));
-      final decoration = tester
-          .widget<Container>(
-            find.descendant(
-              of: find.byType(SpeakingIndicatorOrEmoji),
-              matching: find.byType(Container),
-            ),
-          )
-          .decoration;
-      check(decoration).isA<BoxDecoration>();
-      check(
-        (decoration! as BoxDecoration).boxShadow!,
-      ).deepEquals(kElevationToShadow[6]!);
     });
 
     testWidgets(

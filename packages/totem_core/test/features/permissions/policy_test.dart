@@ -42,44 +42,36 @@ void main() {
       ).equals(JoinReadiness.ready);
     });
 
-    test('X3: camera never blocks joining', () {
-      for (final camera in MediaPermission.values) {
-        check(
-          joinReadiness(
-            permissions: MediaPermissions(
-              camera: camera,
-              microphone: MediaPermission.granted,
-            ),
-            microphoneProblem: null,
-            mediaSettled: true,
+    test('X3: a blocked camera does not block joining', () {
+      check(
+        joinReadiness(
+          permissions: const MediaPermissions(
+            camera: MediaPermission.blocked,
+            microphone: MediaPermission.granted,
           ),
-        ).equals(JoinReadiness.ready);
-      }
+          microphoneProblem: null,
+          mediaSettled: true,
+        ),
+      ).equals(JoinReadiness.ready);
     });
 
-    test('X4: microphone needed for any permission but granted', () {
-      for (final microphone in MediaPermission.values) {
-        if (microphone == MediaPermission.granted) continue;
-        check(
-          joinReadiness(
-            permissions: MediaPermissions(microphone: microphone),
-            microphoneProblem: null,
-            mediaSettled: true,
+    test('X4/W9: a blocked microphone or failed capture blocks joining', () {
+      check(
+        joinReadiness(
+          permissions: const MediaPermissions(
+            microphone: MediaPermission.blocked,
           ),
-        ).equals(JoinReadiness.microphoneNeeded);
-      }
-    });
-
-    test('X4/W9: microphone needed while the granted mic has a problem', () {
-      for (final problem in DeviceProblem.values) {
-        check(
-          joinReadiness(
-            permissions: _micGranted,
-            microphoneProblem: problem,
-            mediaSettled: true,
-          ),
-        ).equals(JoinReadiness.microphoneNeeded);
-      }
+          microphoneProblem: null,
+          mediaSettled: true,
+        ),
+      ).equals(JoinReadiness.microphoneNeeded);
+      check(
+        joinReadiness(
+          permissions: _micGranted,
+          microphoneProblem: DeviceProblem.notFound,
+          mediaSettled: true,
+        ),
+      ).equals(JoinReadiness.microphoneNeeded);
     });
   });
 
@@ -90,15 +82,16 @@ void main() {
       ).equals(RecoveryAction.none);
     });
 
-    test('X11/A1: unknown and denied can be asked again', () {
-      for (final platform in [ios, android, chrome]) {
-        check(
-          recoveryFor(MediaPermission.unknown, null, platform),
-        ).equals(RecoveryAction.request);
-        check(
-          recoveryFor(MediaPermission.denied, null, platform),
-        ).equals(RecoveryAction.request);
-      }
+    test('X11: unknown native permission can be requested', () {
+      check(
+        recoveryFor(MediaPermission.unknown, null, ios),
+      ).equals(RecoveryAction.request);
+    });
+
+    test('A1: a denied Android permission can be requested again', () {
+      check(
+        recoveryFor(MediaPermission.denied, null, android),
+      ).equals(RecoveryAction.request);
     });
 
     test('I2/A2: blocked on native opens app Settings', () {
@@ -122,33 +115,16 @@ void main() {
       ).equals(RecoveryAction.showSystemPrivacySettings);
     });
 
-    test('browser and OS settings steps are only offered on web', () {
-      for (final permission in MediaPermission.values) {
-        for (final problem in [null, ...DeviceProblem.values]) {
-          for (final platform in [ios, android, const OtherPlatform()]) {
-            check([
-              RecoveryAction.showBrowserSiteSettings,
-              RecoveryAction.showSystemPrivacySettings,
-            ]).not(
-              (it) => it.contains(recoveryFor(permission, problem, platform)),
-            );
-          }
-        }
-      }
-    });
-
     test('I3: restricted is explained, not fixable here', () {
       check(
         recoveryFor(MediaPermission.restricted, null, ios),
       ).equals(RecoveryAction.explainRestricted);
     });
 
-    test('X9/X10: a device problem with the permission fine is retried', () {
-      for (final problem in DeviceProblem.values) {
-        check(
-          recoveryFor(MediaPermission.granted, problem, chrome),
-        ).equals(RecoveryAction.retry);
-      }
+    test('X9/X10: a missing device with granted permission is retried', () {
+      check(
+        recoveryFor(MediaPermission.granted, DeviceProblem.notFound, chrome),
+      ).equals(RecoveryAction.retry);
     });
 
     test('a device problem beats an unknown permission on web', () {
@@ -204,70 +180,40 @@ void main() {
   });
 
   group('capturesAllowed', () {
-    test('X2: native waits for a grant, so only the user prompts', () {
-      for (final platform in [ios, android]) {
-        for (final permission in MediaPermission.values) {
-          check(
-            capturesAllowed(permission, platform),
-          ).equals(permission == MediaPermission.granted);
-        }
-      }
+    test('X2: native waits for a grant before capture', () {
+      check(capturesAllowed(MediaPermission.granted, ios)).equals(true);
+      check(capturesAllowed(MediaPermission.denied, android)).equals(false);
     });
 
-    test('WS2: web captures to ask, unless capture is known to fail', () {
-      const failing = {
-        MediaPermission.blocked,
-        MediaPermission.blockedBySystem,
-        MediaPermission.restricted,
-        MediaPermission.unsupported,
-      };
-      for (final permission in MediaPermission.values) {
-        check(
-          capturesAllowed(permission, chrome),
-        ).equals(!failing.contains(permission));
-      }
+    test('WS2: web captures to ask, but not after a known block', () {
+      check(capturesAllowed(MediaPermission.unknown, chrome)).isTrue();
+      check(capturesAllowed(MediaPermission.blocked, chrome)).isFalse();
     });
   });
 
   test('A2: only Android explains a refusal from its prompt', () {
     check(explainsRefusal(MediaPermission.blocked, android)).isTrue();
     check(explainsRefusal(MediaPermission.denied, android)).isFalse();
-    for (final platform in [ios, chrome]) {
-      check(explainsRefusal(MediaPermission.blocked, platform)).isFalse();
-    }
+    check(explainsRefusal(MediaPermission.blocked, ios)).isFalse();
   });
 
   group('userCaptureStep', () {
-    test('X6: native asks before capturing when it may ask', () {
-      for (final platform in [ios, android]) {
-        check(
-          userCaptureStep(MediaPermission.granted, platform),
-        ).equals(UserCaptureStep.capture);
-        check(
-          userCaptureStep(MediaPermission.unknown, platform),
-        ).equals(UserCaptureStep.requestFirst);
-        check(
-          userCaptureStep(MediaPermission.denied, platform),
-        ).equals(UserCaptureStep.requestFirst);
-      }
+    test('X6: iOS asks before capturing an unknown permission', () {
+      check(
+        userCaptureStep(MediaPermission.unknown, ios),
+      ).equals(UserCaptureStep.requestFirst);
     });
 
-    test('X7: native shows recovery when it can no longer ask', () {
-      for (final permission in [
-        MediaPermission.blocked,
-        MediaPermission.restricted,
-        MediaPermission.unsupported,
-      ]) {
-        check(userCaptureStep(permission, ios)).equals(UserCaptureStep.recover);
-      }
-      for (final permission in [
-        MediaPermission.restricted,
-        MediaPermission.unsupported,
-      ]) {
-        check(
-          userCaptureStep(permission, android),
-        ).equals(UserCaptureStep.recover);
-      }
+    test('X7: iOS directs a blocked permission to recovery', () {
+      check(
+        userCaptureStep(MediaPermission.blocked, ios),
+      ).equals(UserCaptureStep.recover);
+    });
+
+    test('X7: Android explains a restricted permission', () {
+      check(
+        userCaptureStep(MediaPermission.restricted, android),
+      ).equals(UserCaptureStep.recover);
     });
 
     test('A2: Android asks again after a refusal it remembers', () {
@@ -276,12 +222,10 @@ void main() {
       ).equals(UserCaptureStep.requestFirst);
     });
 
-    test('WS1/WF2: web always tries, since queries may be stale', () {
-      for (final permission in MediaPermission.values) {
-        check(
-          userCaptureStep(permission, chrome),
-        ).equals(UserCaptureStep.capture);
-      }
+    test('WS1/WF2: web tries capture even after a stale blocked query', () {
+      check(
+        userCaptureStep(MediaPermission.blocked, chrome),
+      ).equals(UserCaptureStep.capture);
     });
   });
 

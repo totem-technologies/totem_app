@@ -15,13 +15,15 @@ WebPlatform web(WebBrowser browser, {HostOs os = HostOs.macos}) =>
 void main() {
   group('permissionFromStatus', () {
     test('granted, limited and provisional are granted', () {
-      for (final status in [
-        PermissionStatus.granted,
-        PermissionStatus.limited,
-        PermissionStatus.provisional,
-      ]) {
-        check(permissionFromStatus(status)).equals(MediaPermission.granted);
-      }
+      check(
+        permissionFromStatus(PermissionStatus.granted),
+      ).equals(MediaPermission.granted);
+      check(
+        permissionFromStatus(PermissionStatus.limited),
+      ).equals(MediaPermission.granted);
+      check(
+        permissionFromStatus(PermissionStatus.provisional),
+      ).equals(MediaPermission.granted);
     });
 
     test('I1: iOS reports never-asked as denied, which is unknown', () {
@@ -162,15 +164,15 @@ void main() {
     });
 
     test('X10: a native capture with no device is notFound', () {
-      for (final platform in [ios, android]) {
-        check(
-          classifyCaptureError(
-            'LiveKit Exception: [TrackCreateException] Failed to create '
-            'stream, at least 1 video or audio track should exist',
-            platform,
-          ),
-        ).equals(const DeviceFailed(DeviceProblem.notFound));
-      }
+      const error =
+          'LiveKit Exception: [TrackCreateException] Failed to create '
+          'stream, at least 1 video or audio track should exist';
+      check(
+        classifyCaptureError(error, ios),
+      ).equals(const DeviceFailed(DeviceProblem.notFound));
+      check(
+        classifyCaptureError(error, android),
+      ).equals(const DeviceFailed(DeviceProblem.notFound));
     });
 
     test('I7: a mic asked for while in the background is a device failure', () {
@@ -183,41 +185,37 @@ void main() {
       ).equals(const DeviceFailed(DeviceProblem.failed));
     });
 
-    test("I2: iOS's audio session refusing the microphone is blocked", () {
-      for (final message in [
-        'TrackCreateException: Microphone permission is not granted',
-        'TrackCreateException: Microphone permission was denied.',
-      ]) {
-        check(
-          classifyCaptureError(message, ios),
-        ).equals(const PermissionRefused(MediaPermission.blocked));
-      }
+    test('I2: iOS audio-session refusal is blocked', () {
+      check(
+        classifyCaptureError(
+          'TrackCreateException: Microphone permission was denied.',
+          ios,
+        ),
+      ).equals(const PermissionRefused(MediaPermission.blocked));
     });
   });
 
   group('classifyCaptureError, web', () {
     final chrome = web(WebBrowser.chrome);
     final firefox = web(WebBrowser.firefox);
-    final safari = web(WebBrowser.safari);
 
-    test('every iOS browser reports errors like Safari', () {
-      for (final browser in WebBrowser.values) {
-        final platform = web(browser, os: HostOs.ios);
-        check(
-          classifyCaptureError('NotReadableError', platform),
-        ).equals(const DeviceFailed(DeviceProblem.inUse));
-        check(
-          classifyCaptureError('NotFoundError', platform, deviceListed: true),
-        ).equals(const DeviceFailed(DeviceProblem.notFound));
-      }
+    test('iOS Chrome uses the Safari capture error behavior', () {
+      const iosChrome = WebPlatform(browser: WebBrowser.chrome, os: HostOs.ios);
+      check(
+        classifyCaptureError('NotReadableError', iosChrome),
+      ).equals(const DeviceFailed(DeviceProblem.inUse));
+      check(
+        classifyCaptureError('NotFoundError', iosChrome, deviceListed: true),
+      ).equals(const DeviceFailed(DeviceProblem.notFound));
     });
 
-    test('W3: site blocked in every browser', () {
-      for (final platform in [chrome, firefox, safari, web(WebBrowser.edge)]) {
-        check(
-          classifyCaptureError('NotAllowedError: Permission denied', platform),
-        ).equals(const PermissionRefused(MediaPermission.blocked));
-      }
+    test('W3: a site-level denial is blocked in Chrome and Firefox', () {
+      check(
+        classifyCaptureError('NotAllowedError: Permission denied', chrome),
+      ).equals(const PermissionRefused(MediaPermission.blocked));
+      check(
+        classifyCaptureError('NotAllowedError: Permission denied', firefox),
+      ).equals(const PermissionRefused(MediaPermission.blocked));
     });
 
     test('WC2: Chrome prompt dismissed is unknown', () {

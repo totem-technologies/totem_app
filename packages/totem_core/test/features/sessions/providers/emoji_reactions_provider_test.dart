@@ -82,10 +82,27 @@ void main() {
     test('emitIncomingReaction limits history to 10 items (FIFO)', () async {
       final notifier = container.read(emojiReactionsProvider.notifier);
 
-      for (int i = 0; i < 11; i++) {
-        await notifier.emitIncomingReaction('user1', 'emoji_$i');
-        now = now.add(const Duration(milliseconds: 310));
-      }
+      await notifier.emitIncomingReaction('user1', 'emoji_0');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_1');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_2');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_3');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_4');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_5');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_6');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_7');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_8');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_9');
+      now = now.add(const Duration(milliseconds: 310));
+      await notifier.emitIncomingReaction('user1', 'emoji_10');
 
       final state = container.read(emojiReactionsProvider);
       check(state).length.equals(10);

@@ -304,48 +304,33 @@ void main() {
       });
     });
 
-    for (final (label, size, textScale, prompt) in [
-      ('portrait phone', const Size(360, 740), 1.0, 'Breathe and share'),
-      ('landscape phone', const Size(844, 390), 1.0, 'Breathe and share'),
-      (
-        'short portrait phone with a long prompt at 1.5x text',
-        const Size(360, 640),
-        1.5,
-        'Think of a moment this week when you felt truly heard by someone, '
-            'and share what they did that made the difference for you.',
-      ),
-      (
-        'short landscape phone with a long prompt at 1.5x text',
-        const Size(667, 375),
-        1.5,
-        'Think of a moment this week when you felt truly heard by someone, '
-            'and share what they did that made the difference for you.',
-      ),
-    ]) {
-      testWidgets('keeps the receive pill on screen on a $label', (
-        tester,
-      ) async {
+    testWidgets(
+      'keeps the receive action usable in short landscape with large text',
+      (tester) async {
+        const size = Size(667, 375);
         tester.view
           ..physicalSize = size
           ..devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-        await pumpReceiveTotem(tester, roundMessage: prompt);
+        await pumpReceiveTotem(
+          tester,
+          roundMessage:
+              'Think of a moment this week when you felt truly heard by someone, '
+              'and share what they did that made the difference for you.',
+        );
 
         check(tester.takeException()).isNull();
-        final button = tester.getRect(find.byType(ActionButton));
-        check(button.left).isGreaterOrEqual(0);
-        check(button.top).isGreaterOrEqual(0);
-        check(button.right).isLessOrEqual(size.width);
-        check(button.bottom).isLessOrEqual(size.height);
-        check(
-          button.overlaps(tester.getRect(find.byType(SessionActionBar))),
-        ).isFalse();
         check(find.byType(ActionButton).hitTestable().evaluate()).isNotEmpty();
-      });
-    }
+        final action = tester.getRect(find.byType(ActionButton));
+        final controls = tester.getRect(find.byType(SessionActionBar));
+        check(action.bottom).isLessOrEqual(size.height);
+        check(action.right).isLessOrEqual(size.width);
+        check(action.overlaps(controls)).isFalse();
+      },
+    );
 
     testWidgets('accepts the totem when the receive button is tapped', (
       tester,

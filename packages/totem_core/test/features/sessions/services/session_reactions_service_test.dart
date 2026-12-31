@@ -192,33 +192,56 @@ void main() {
     },
   );
 
-  for (final end in ['cancel', 'replace', 'dispose']) {
-    test('async local emission cannot publish after $end', () async {
-      final h = _Harness();
-      addTearDown(h.dispose);
-      h
-        ..emitStarted = Completer<void>()
-        ..emitCompletion = Completer<void>();
-      final oldConnection = h.connection;
-      final sending = h.service.send('👍');
-      await h.emitStarted!.future;
-      check(h.reactions).length.equals(1);
-      switch (end) {
-        case 'cancel':
-          h.service.cancelPending();
-        case 'replace':
-          h.connection = FakeSessionTransport()
-            ..connectionState = SessionTransportConnectionState.connected;
-        case 'dispose':
-          h.service.dispose();
-      }
-      h.emitCompletion!.complete();
-      await sending;
+  test('cancelled async local emission cannot publish', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h
+      ..emitStarted = Completer<void>()
+      ..emitCompletion = Completer<void>();
+    final sending = h.service.send('👍');
+    await h.emitStarted!.future;
+    check(h.reactions).length.equals(1);
+    h.service.cancelPending();
+    h.emitCompletion!.complete();
+    await sending;
 
-      check(oldConnection.publications).isEmpty();
-      check(h.connection.publications).isEmpty();
-      check(h.errors).isEmpty();
-      if (end == 'replace') await oldConnection.dispose();
-    });
-  }
+    check(h.connection.publications).isEmpty();
+    check(h.errors).isEmpty();
+  });
+
+  test('replaced transport cannot receive a late local emission', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h
+      ..emitStarted = Completer<void>()
+      ..emitCompletion = Completer<void>();
+    final oldConnection = h.connection;
+    final sending = h.service.send('👍');
+    await h.emitStarted!.future;
+    h.connection = FakeSessionTransport()
+      ..connectionState = SessionTransportConnectionState.connected;
+    h.emitCompletion!.complete();
+    await sending;
+
+    check(oldConnection.publications).isEmpty();
+    check(h.connection.publications).isEmpty();
+    check(h.errors).isEmpty();
+    await oldConnection.dispose();
+  });
+
+  test('disposed service cannot publish a late local emission', () async {
+    final h = _Harness();
+    addTearDown(h.dispose);
+    h
+      ..emitStarted = Completer<void>()
+      ..emitCompletion = Completer<void>();
+    final sending = h.service.send('👍');
+    await h.emitStarted!.future;
+    h.service.dispose();
+    h.emitCompletion!.complete();
+    await sending;
+
+    check(h.connection.publications).isEmpty();
+    check(h.errors).isEmpty();
+  });
 }

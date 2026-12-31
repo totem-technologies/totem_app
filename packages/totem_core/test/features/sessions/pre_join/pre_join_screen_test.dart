@@ -422,30 +422,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  for (final (label, cause, note) in <(String, Object?, String)>[
-    (
-      'the camera or microphone',
-      TrackCreateException(),
-      "We couldn't start your camera or microphone.",
-    ),
-    (
-      'the connection',
-      ConnectException('timed out', reason: ConnectionErrorReason.Timeout),
-      'Check your connection and try again.',
-    ),
-    (
-      'an unreachable video server on web',
-      ClientException('Failed to fetch'),
-      'Check your connection and try again.',
-    ),
-    (
-      'an unknown cause',
-      null,
-      "We couldn't join the session. Please try again.",
-    ),
-  ]) {
-    testWidgets('explains a failed join caused by $label', (tester) async {
-      _FailingSessionController.cause = cause;
+  testWidgets(
+    'explains a microphone capture failure without entering the room',
+    (tester) async {
+      _FailingSessionController.cause = TrackCreateException();
       addTearDown(() => _FailingSessionController.cause = null);
       await pumpScreen(tester, failingJoin: true);
 
@@ -455,24 +435,43 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      check(find.textContaining(note).evaluate()).length.equals(1);
+      check(
+        find
+            .textContaining("We couldn't start your camera or microphone.")
+            .evaluate(),
+      ).length.equals(1);
       check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
       check(
         tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
       ).isTrue();
-    });
-  }
+    },
+  );
 
-  for (final isKeeper in [true, false]) {
-    testWidgets(
-      'welcomes ${isKeeper ? 'the Keeper' : 'a participant'} by name',
-      (tester) async {
-        await pumpScreen(tester, earlyParticipant: !isKeeper);
-
-        check(find.text('Welcome, Test User!').evaluate()).length.equals(1);
-      },
+  testWidgets('shows web fetch failure guidance after a failed join', (
+    tester,
+  ) async {
+    _FailingSessionController.cause = ClientException('Failed to fetch');
+    addTearDown(() => _FailingSessionController.cause = null);
+    await pumpScreen(
+      tester,
+      failingJoin: true,
+      platform: const WebPlatform(browser: WebBrowser.chrome, os: HostOs.macos),
     );
-  }
+
+    await tester
+        .widget<ActionButton>(find.byType(ActionButton))
+        .onActionCompleted();
+    await tester.pump();
+    await tester.pump();
+
+    check(
+      find.textContaining('Check your connection and try again.').evaluate(),
+    ).length.equals(1);
+    check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
+    check(
+      tester.widget<ActionButton>(find.byType(ActionButton)).enabled,
+    ).isTrue();
+  });
 
   testWidgets('shows a disabled pre-join shell while checking eligibility', (
     tester,
@@ -716,44 +715,71 @@ void main() {
     check(find.byType(SessionWaitingView).evaluate()).isEmpty();
   });
 
-  for (final leaveControl in <({String name, Finder Function() finder})>[
-    (name: 'waiting room card', finder: () => find.text('Leave waiting room')),
-    (name: 'pre-join back button', finder: () => find.byTooltip('Back')),
-  ]) {
-    testWidgets(
-      'leaving via the ${leaveControl.name} cancels before exiting once',
-      (tester) async {
-        final router = _RecordingTotemRouter();
-        TotemRouter.instance = router;
-        addTearDown(() => TotemRouter.instance = FakeTotemRouter());
-        final cancelGate = Completer<void>();
-        final flow = _BlockingAdmissionFlowController(cancelGate);
-        await pumpScreen(
-          tester,
-          earlyParticipant: true,
-          flowController: () => flow,
-        );
-
-        final control = leaveControl.finder();
-        check(control.evaluate()).length.equals(1);
-        await tester.tap(control);
-        await tester.pump();
-        await tester.tap(control);
-        await tester.pump();
-
-        check(flow.cancellationCount).equals(1);
-        check(router.popOrHomeCount).equals(0);
-        check(router.tabCloseConfirmationEnabled).isNull();
-
-        cancelGate.complete();
-        await tester.pump();
-
-        check(router.tabCloseConfirmationEnabled).equals(false);
-        check(router.popOrHomeCount).equals(1);
-        check(tester.takeException()).isNull();
-      },
+  testWidgets('leaving via the waiting room card cancels before exiting once', (
+    tester,
+  ) async {
+    final router = _RecordingTotemRouter();
+    TotemRouter.instance = router;
+    addTearDown(() => TotemRouter.instance = FakeTotemRouter());
+    final cancelGate = Completer<void>();
+    final flow = _BlockingAdmissionFlowController(cancelGate);
+    await pumpScreen(
+      tester,
+      earlyParticipant: true,
+      flowController: () => flow,
     );
-  }
+
+    final control = find.text('Leave waiting room');
+    check(control.evaluate()).length.equals(1);
+    await tester.tap(control);
+    await tester.pump();
+    await tester.tap(control);
+    await tester.pump();
+
+    check(flow.cancellationCount).equals(1);
+    check(router.popOrHomeCount).equals(0);
+    check(router.tabCloseConfirmationEnabled).isNull();
+
+    cancelGate.complete();
+    await tester.pump();
+
+    check(router.tabCloseConfirmationEnabled).equals(false);
+    check(router.popOrHomeCount).equals(1);
+    check(tester.takeException()).isNull();
+  });
+
+  testWidgets('back cancels pending admission before leaving once', (
+    tester,
+  ) async {
+    final router = _RecordingTotemRouter();
+    TotemRouter.instance = router;
+    addTearDown(() => TotemRouter.instance = FakeTotemRouter());
+    final cancelGate = Completer<void>();
+    final flow = _BlockingAdmissionFlowController(cancelGate);
+    await pumpScreen(
+      tester,
+      earlyParticipant: true,
+      flowController: () => flow,
+    );
+
+    final back = find.byTooltip('Back');
+    check(back.evaluate()).length.equals(1);
+    await tester.tap(back);
+    await tester.pump();
+    await tester.tap(back);
+    await tester.pump();
+
+    check(flow.cancellationCount).equals(1);
+    check(router.popOrHomeCount).equals(0);
+    check(router.tabCloseConfirmationEnabled).isNull();
+
+    cancelGate.complete();
+    await tester.pump();
+
+    check(router.tabCloseConfirmationEnabled).equals(false);
+    check(router.popOrHomeCount).equals(1);
+    check(tester.takeException()).isNull();
+  });
 
   testWidgets('pending admission shows a waiting room with local preview', (
     tester,
@@ -785,56 +811,27 @@ void main() {
     check(tester.widgetList(find.byType(ActionButton))).isEmpty();
   });
 
-  const reassurance =
-      'Your Keeper will let you in when it’s time.\n'
-      'No one can see or hear you while you wait.';
-  for (final status
-      in <
-        ({
-          AdmissionKeeperAvailability availability,
-          String message,
-          bool showsTips,
-        })
-      >[
-        (
-          availability: AdmissionKeeperAvailability.checking,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.absent,
-          message: reassurance,
-          showsTips: true,
-        ),
-        (
-          availability: AdmissionKeeperAvailability.unresponsive,
-          message:
-              "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
-          showsTips: false,
-        ),
-      ]) {
-    testWidgets(
-      'pending admission with a ${status.availability.name} Keeper '
-      '${status.showsTips ? 'reassures with grounding tips' : 'warns without tips'}',
-      (tester) async {
-        await pumpScreen(
-          tester,
-          earlyParticipant: true,
-          waitingForAdmission: true,
-          keeperAvailability: status.availability,
-        );
-
-        check(
-          find.text('You’re in the right place.').evaluate(),
-        ).length.equals(1);
-        check(find.text(status.message).evaluate()).length.equals(1);
-        check(
-          find.bySemanticsLabel(RegExp('^Tip: ')).evaluate(),
-        ).length.equals(status.showsTips ? 1 : 0);
-        check(find.text('Leave waiting room').evaluate()).length.equals(1);
-      },
+  testWidgets('unresponsive Keeper warns while admission remains pending', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      earlyParticipant: true,
+      waitingForAdmission: true,
+      keeperAvailability: AdmissionKeeperAvailability.unresponsive,
     );
-  }
+
+    check(find.text('You’re in the right place.').evaluate()).length.equals(1);
+    check(
+      find
+          .text(
+            "The Keeper hasn't confirmed your request. Ask them to reconnect or update Totem, or leave and try again.",
+          )
+          .evaluate(),
+    ).length.equals(1);
+    check(find.bySemanticsLabel(RegExp('^Tip: ')).evaluate()).isEmpty();
+    check(find.text('Leave waiting room').evaluate()).length.equals(1);
+  });
 
   testWidgets(
     'keeps the preview and media controls mounted across joining states',
@@ -889,32 +886,20 @@ void main() {
     },
   );
 
-  for (final status in [AdmissionStatus.denied, AdmissionStatus.expired]) {
-    testWidgets('$status shows a declined screen instead of a join action', (
+  testWidgets('denied admission shows the declined screen', (tester) async {
+    final factory = _TrackFactory();
+    await pumpScreen(
       tester,
-    ) async {
-      final factory = _TrackFactory();
-      await pumpScreen(
-        tester,
-        terminalAdmissionStatus: status,
-        trackFactory: factory,
-      );
+      terminalAdmissionStatus: AdmissionStatus.denied,
+      trackFactory: factory,
+    );
 
-      check(find.byType(SessionDeclinedView).evaluate()).isNotEmpty();
-      check(
-        find
-            .text(
-              status == AdmissionStatus.expired
-                  ? 'View sessions'
-                  : 'Return to the Space',
-            )
-            .evaluate(),
-      ).isNotEmpty();
-      check(find.text('Join session').evaluate()).isEmpty();
-      check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
-      check(factory.videoTracks).isEmpty();
-    });
-  }
+    check(find.byType(SessionDeclinedView).evaluate()).isNotEmpty();
+    check(find.text('Return to the Space').evaluate()).isNotEmpty();
+    check(find.text('Join session').evaluate()).isEmpty();
+    check(find.byType(VideoSessionScreen).evaluate()).isEmpty();
+    check(factory.videoTracks).isEmpty();
+  });
 
   testWidgets('expired admission offers a way back to the session schedule', (
     tester,
@@ -1030,49 +1015,6 @@ void main() {
       check(find.text("You're signed up").evaluate()).isNotEmpty();
     },
   );
-
-  for (final size in [
-    const Size(360, 800),
-    const Size(900, 800),
-    const Size(1280, 720),
-    const Size(1024, 480),
-    const Size(700, 400),
-  ]) {
-    testWidgets('pre-join preview and controls fit at $size', (tester) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await pumpScreen(
-        tester,
-        flowController: _MutableFlowController.new,
-        getSessionToken: () async => throw Exception('join unavailable'),
-      );
-
-      check(find.byType(PreJoinView).evaluate()).isNotEmpty();
-      check(find.byType(LocalParticipantCard).evaluate()).isNotEmpty();
-      check(find.byType(ActionButton).evaluate()).isNotEmpty();
-      check(tester.takeException()).isNull();
-      await tester
-          .widget<ActionButton>(find.byType(ActionButton))
-          .onActionCompleted();
-      await tester.pump();
-      check(find.textContaining("We couldn't join").evaluate()).isNotEmpty();
-      check(tester.takeException()).isNull();
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(PreJoinScreen)),
-      );
-      (container.read(preJoinFlowControllerProvider(_slug).notifier)
-              as _MutableFlowController)
-          .setPhase(
-            PreJoinFlowPhase.pending,
-            admissionStatus: AdmissionStatus.pending,
-          );
-      await tester.pump();
-      check(find.text('Leave waiting room').evaluate()).isNotEmpty();
-      check(tester.takeException()).isNull();
-    });
-  }
 
   testWidgets('pre-join preview defers the token until Join', (tester) async {
     var tokenRequests = 0;

@@ -25,68 +25,77 @@ Widget _host({
   required List<AdmissionRequest> requests,
   required Widget child,
 }) => ProviderScope(
-  overrides: [
-    for (final request in requests)
-      userProfileProvider(request.senderIdentity).overrideWith(
-        (ref) => PublicUserSchema(
-          profileAvatarType: ProfileAvatarTypeEnum.td,
-          dateCreated: DateTime.utc(2024),
+  overrides: requests
+      .map(
+        (request) => userProfileProvider(request.senderIdentity).overrideWith(
+          (ref) => PublicUserSchema(
+            profileAvatarType: ProfileAvatarTypeEnum.td,
+            dateCreated: DateTime.utc(2024),
+          ),
         ),
-      ),
-  ],
+      )
+      .toList(),
   child: MaterialApp(home: Scaffold(body: child)),
 );
 
 void main() {
-  for (final count in [1, 8]) {
-    testWidgets(
-      'phone sheet at large text stacks actions under guest $count and admits',
-      (tester) async {
-        tester.view.physicalSize = const Size(320, 640);
-        tester.view.devicePixelRatio = 1;
-        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        final requests = _requests(count);
-        final decisions = <(AdmissionRequest, bool)>[];
-        await tester.pumpWidget(
-          _host(
-            requests: requests,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 640 * 0.9),
-                child: KeeperAdmissionPanel(
-                  requests: requests,
-                  onDecision: (request, approve) async =>
-                      decisions.add((request, approve)),
-                  onAdmitAll: () {},
-                  onClose: () {},
-                  busy: false,
-                  sheet: true,
-                ),
-              ),
+  Future<void> phoneSheetAtLargeTextStacksActionsAndAdmits(
+    WidgetTester tester,
+    int count,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final requests = _requests(count);
+    final decisions = <(AdmissionRequest, bool)>[];
+    await tester.pumpWidget(
+      _host(
+        requests: requests,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 640 * 0.9),
+            child: KeeperAdmissionPanel(
+              requests: requests,
+              onDecision: (request, approve) async =>
+                  decisions.add((request, approve)),
+              onAdmitAll: () {},
+              onClose: () {},
+              busy: false,
+              sheet: true,
             ),
           ),
-        );
-        check(tester.takeException()).isNull();
-
-        final admit = find.text('Admit').last;
-        await tester.ensureVisible(admit);
-        await tester.pump();
-        check(tester.getTopLeft(admit).dy).isGreaterOrEqual(
-          tester.getBottomLeft(find.text('Guest ${count - 1}')).dy,
-        );
-        await tester.tap(admit);
-        check(decisions.single.$1).identicalTo(requests.last);
-        check(decisions.single.$2).isTrue();
-        check(tester.takeException()).isNull();
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump();
-      },
+        ),
+      ),
     );
+    check(tester.takeException()).isNull();
+
+    final admit = find.text('Admit').last;
+    await tester.ensureVisible(admit);
+    await tester.pump();
+    check(tester.getTopLeft(admit).dy).isGreaterOrEqual(
+      tester.getBottomLeft(find.text('Guest ${count - 1}')).dy,
+    );
+    await tester.tap(admit);
+    check(decisions.single.$1).identicalTo(requests.last);
+    check(decisions.single.$2).isTrue();
+    check(tester.takeException()).isNull();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   }
+
+  testWidgets('phone sheet admits one guest at large text', (tester) async {
+    await phoneSheetAtLargeTextStacksActionsAndAdmits(tester, 1);
+  });
+
+  testWidgets('phone sheet admits the last guest in a crowded queue', (
+    tester,
+  ) async {
+    await phoneSheetAtLargeTextStacksActionsAndAdmits(tester, 8);
+  });
 
   testWidgets('desktop panel keeps a guest and their actions on one row', (
     tester,
@@ -169,12 +178,24 @@ void main() {
         tester.getSize(find.byType(KeeperAdmissionPanel)).height,
       ).equals(500);
       final surfaceLuminance = AppTheme.cream.computeLuminance();
-      for (final label in ['Waiting to join', '1 person', 'Guest']) {
-        final textColor = tester.widget<Text>(find.text(label)).style!.color!;
-        check(
-          (surfaceLuminance + 0.05) / (textColor.computeLuminance() + 0.05),
-        ).isGreaterOrEqual(4.5);
-      }
+      final headingColor = tester
+          .widget<Text>(find.text('Waiting to join'))
+          .style!
+          .color!;
+      final countColor = tester
+          .widget<Text>(find.text('1 person'))
+          .style!
+          .color!;
+      final guestColor = tester.widget<Text>(find.text('Guest')).style!.color!;
+      check(
+        (surfaceLuminance + 0.05) / (headingColor.computeLuminance() + 0.05),
+      ).isGreaterOrEqual(4.5);
+      check(
+        (surfaceLuminance + 0.05) / (countColor.computeLuminance() + 0.05),
+      ).isGreaterOrEqual(4.5);
+      check(
+        (surfaceLuminance + 0.05) / (guestColor.computeLuminance() + 0.05),
+      ).isGreaterOrEqual(4.5);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
@@ -258,13 +279,18 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          for (final request in requests)
-            userProfileProvider(request.senderIdentity).overrideWith(
-              (ref) => PublicUserSchema(
-                profileAvatarType: ProfileAvatarTypeEnum.td,
-                dateCreated: DateTime.utc(2024),
-              ),
+          userProfileProvider('alice').overrideWith(
+            (ref) => PublicUserSchema(
+              profileAvatarType: ProfileAvatarTypeEnum.td,
+              dateCreated: DateTime.utc(2024),
             ),
+          ),
+          userProfileProvider('bob').overrideWith(
+            (ref) => PublicUserSchema(
+              profileAvatarType: ProfileAvatarTypeEnum.td,
+              dateCreated: DateTime.utc(2024),
+            ),
+          ),
         ],
         child: MaterialApp(
           home: Scaffold(

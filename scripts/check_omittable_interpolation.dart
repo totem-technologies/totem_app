@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
@@ -45,6 +46,16 @@ Future<List<String>> findOmittableInterpolations(
       if (!path.endsWith('.dart') || !context.contextRoot.isAnalyzed(path)) {
         continue;
       }
+      final source = File(path).readAsStringSync();
+      if (!source.contains(r'$')) continue;
+      final parsed = parseString(
+        content: source,
+        path: path,
+        throwIfDiagnostics: false,
+      );
+      final finder = _InterpolationFinder();
+      parsed.unit.accept(finder);
+      if (!finder.found && parsed.errors.isEmpty) continue;
       final result = await context.currentSession.getResolvedUnit(path);
       if (result is! ResolvedUnitResult) continue;
       final visitor = _OmittableInterpolations();
@@ -65,6 +76,15 @@ String? _dartSdkPath() {
   if (flutterRoot == null) return null;
   final sdk = Directory('$flutterRoot/bin/cache/dart-sdk');
   return sdk.existsSync() ? sdk.path : null;
+}
+
+class _InterpolationFinder extends RecursiveAstVisitor<void> {
+  var found = false;
+
+  @override
+  void visitInterpolationExpression(InterpolationExpression node) {
+    found = true;
+  }
 }
 
 class _OmittableInterpolations extends RecursiveAstVisitor<void> {

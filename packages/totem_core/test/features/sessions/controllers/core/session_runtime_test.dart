@@ -71,7 +71,7 @@ class _Harness {
 }
 
 void main() {
-  for (final result in SessionJoinResult.values) {
+  void testConcurrentJoinsShareOutcome(SessionJoinResult result) {
     test('concurrent joins wait for the same $result', () async {
       final h = _Harness();
       final gate = Completer<SessionJoinResult>();
@@ -98,6 +98,10 @@ void main() {
       await h.runtime.dispose();
     });
   }
+
+  testConcurrentJoinsShareOutcome(SessionJoinResult.success);
+  testConcurrentJoinsShareOutcome(SessionJoinResult.retryableFailure);
+  testConcurrentJoinsShareOutcome(SessionJoinResult.fatalFailure);
 
   test(
     'join breadcrumbs reflect the completed single-flight outcome',

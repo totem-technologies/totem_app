@@ -8,19 +8,50 @@ import 'package:totem_core/features/sessions/widgets/level_bars.dart';
 import 'package:totem_core/features/sessions/widgets/participant_tile_surface.dart';
 
 void main() {
-  test('configuration rejects invalid workloads', () {
+  test('configuration defaults to six participants', () {
     check(BenchmarkConfig.fromQuery({}).participants).equals(6);
-    for (final query in [
-      {'participants': '0'},
-      {'participants': '13'},
-      {'notice': 'yes'},
-      {'overlays': 'yes'},
-      {'clip': 'typo'},
-      {'video': 'typo'},
-      {'unexpected': 'true'},
-    ]) {
-      check(() => BenchmarkConfig.fromQuery(query)).throws<Exception>();
-    }
+  });
+
+  test('configuration rejects zero participants', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'participants': '0'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects more than twelve participants', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'participants': '13'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects an invalid notice value', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'notice': 'yes'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects an invalid overlays value', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'overlays': 'yes'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects an invalid clip value', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'clip': 'typo'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects an invalid video value', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'video': 'typo'}),
+    ).throws<Exception>();
+  });
+
+  test('configuration rejects unknown query parameters', () {
+    check(
+      () => BenchmarkConfig.fromQuery({'unexpected': 'true'}),
+    ).throws<Exception>();
   });
 
   test('rendering controls round-trip through the query configuration', () {

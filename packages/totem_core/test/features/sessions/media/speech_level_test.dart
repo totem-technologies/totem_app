@@ -7,6 +7,32 @@ import 'package:totem_core/features/sessions/media/local_audio_level.dart';
 import 'package:totem_core/features/sessions/media/speech_level.dart';
 
 void main() {
+  group('heldSpeechLevel', () {
+    test('rises at once', () {
+      check(heldSpeechLevel(0.2, 0.8)).equals(0.8);
+    });
+
+    test('falls gradually between words and eventually reaches silence', () {
+      final first = heldSpeechLevel(0.8, 0);
+      final second = heldSpeechLevel(first, 0);
+      final third = heldSpeechLevel(second, 0);
+      final fourth = heldSpeechLevel(third, 0);
+      final fifth = heldSpeechLevel(fourth, 0);
+      final sixth = heldSpeechLevel(fifth, 0);
+
+      check(first).isGreaterThan(0.5);
+      check(second).isLessThan(first);
+      check(third).isLessThan(second);
+      check(fourth).isLessThan(third);
+      check(fifth).isGreaterThan(0);
+      check(sixth).equals(0);
+    });
+
+    test('stays on the speech level steps', () {
+      check(heldSpeechLevel(0.35, 0)).equals(0.2);
+    });
+  });
+
   group('SpeechLevelMeter', () {
     late Duration now;
     late SpeechLevelMeter meter;

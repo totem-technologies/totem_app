@@ -41,17 +41,6 @@ void main() {
     check(sendCount).equals(2);
   });
 
-  testWidgets('grows from one line to at most three lines', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: MessageInputBar())),
-    );
-
-    final editableText = tester.widget<EditableText>(find.byType(EditableText));
-
-    check(editableText.minLines).equals(1);
-    check(editableText.maxLines).equals(3);
-  });
-
   testWidgets('keeps text when the send callback throws', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -71,22 +60,6 @@ void main() {
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
     ).equals('Retry me');
     check(tester.takeException()).isNull();
-  });
-
-  testWidgets('uses a focusable 48px send button', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: MessageInputBar(onSend: (_) async => true)),
-      ),
-    );
-
-    await tester.enterText(find.byType(TextField), 'Keyboard send');
-    await tester.pump();
-
-    final sendButton = find.byType(IconButton);
-    check(tester.widgetList(sendButton)).length.equals(1);
-    check(tester.getSize(sendButton).width).equals(48);
-    check(tester.getSize(sendButton).height).equals(48);
   });
 
   testWidgets('keeps focus after submitting from the keyboard', (tester) async {

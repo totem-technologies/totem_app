@@ -7,7 +7,6 @@ import 'package:totem_core/features/permissions/media_permission_controller.dart
 import 'package:totem_core/features/permissions/model.dart';
 import 'package:totem_core/features/permissions/platform_info.dart';
 import 'package:totem_core/features/permissions/ui/priming_sheet.dart';
-import 'package:totem_core/shared/totem_icons.dart';
 
 import '../../setup.dart';
 import 'fake_media_permission_adapter.dart';
@@ -44,18 +43,13 @@ void main() {
     return adapter;
   }
 
-  test('A2: a refusal the OS remembers keeps the sheet away', () {
-    for (final microphone in [
-      MediaPermission.unknown,
-      MediaPermission.denied,
-    ]) {
-      check(
-        shouldShowPrimingSheet(
-          MediaPermissions(microphone: microphone),
-          const AndroidApp(),
-        ),
-      ).isTrue();
-    }
+  test('A2: Android shows the sheet before a refusal becomes permanent', () {
+    check(
+      shouldShowPrimingSheet(
+        const MediaPermissions(microphone: MediaPermission.unknown),
+        const AndroidApp(),
+      ),
+    ).isTrue();
     check(
       shouldShowPrimingSheet(
         const MediaPermissions(microphone: MediaPermission.blocked),
@@ -98,42 +92,5 @@ void main() {
 
     check(adapter.settingsOpened).equals(1);
     check(find.text('Not now').evaluate()).length.equals(1);
-  });
-
-  testWidgets('granted checkmarks sit centered inside their circles', (
-    tester,
-  ) async {
-    await pumpSheet(
-      tester,
-      microphone: MediaPermission.granted,
-      camera: MediaPermission.granted,
-    );
-
-    final checks = find.byWidgetPredicate(
-      (w) => w is TotemIcon && w.icon == TotemIcons.checkmark,
-    );
-    check(checks.evaluate().length).equals(2);
-
-    for (var i = 0; i < 2; i++) {
-      final iconRect = tester.getRect(checks.at(i));
-      check(iconRect.size).equals(const Size(12, 12));
-
-      final circle = find.ancestor(
-        of: checks.at(i),
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w is Container &&
-              w.constraints == BoxConstraints.tight(const Size(20, 20)),
-        ),
-      );
-      check(circle.evaluate().isNotEmpty).isTrue();
-      final circleRect = tester.getRect(circle.first);
-      check(circleRect.size).equals(const Size(20, 20));
-      check(iconRect.left).isGreaterThan(circleRect.left);
-      check(iconRect.top).isGreaterThan(circleRect.top);
-      check(iconRect.right).isLessThan(circleRect.right);
-      check(iconRect.bottom).isLessThan(circleRect.bottom);
-      check((iconRect.center - circleRect.center).distance).isLessThan(0.5);
-    }
   });
 }

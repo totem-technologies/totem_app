@@ -178,13 +178,19 @@ void main() {
     ).equals(CaptureEffect.start);
   });
 
-  test('a start that fails after the user turned it off leaves it off', () {
-    for (final failure in [
+  test('a device failure after turn-off leaves the device off', () {
+    final intent = afterStart(
+      wantOff(const DeviceIntent()),
       const DeviceFailed(DeviceProblem.inUse),
+    );
+    check(intent).equals(const DeviceIntent());
+  });
+
+  test('a permission refusal after turn-off leaves the device off', () {
+    final intent = afterStart(
+      wantOff(const DeviceIntent()),
       const PermissionRefused(MediaPermission.blocked),
-    ]) {
-      final intent = afterStart(wantOff(const DeviceIntent()), failure);
-      check(intent).equals(const DeviceIntent());
-    }
+    );
+    check(intent).equals(const DeviceIntent());
   });
 }

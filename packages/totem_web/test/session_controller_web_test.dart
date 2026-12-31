@@ -5,22 +5,45 @@ import 'package:totem_core/features/sessions/controllers/core/session_controller
 
 void main() {
   group('SessionController video codecs by platform', () {
-    for (final platform in [
-      (name: 'native', web: false, wasm: false, codec: 'h265'),
-      (name: 'JavaScript web', web: true, wasm: false, codec: 'h264'),
-      (name: 'Wasm web', web: true, wasm: true, codec: 'h264'),
-      (name: 'Wasm', web: false, wasm: true, codec: 'h264'),
-    ]) {
-      test('${platform.name} selects ${platform.codec} with h264 backup', () {
-        final options = SessionController.videoPublishOptionsForPlatform(
-          isWeb: platform.web,
-          isWasm: platform.wasm,
-        );
-        check(options.videoCodec).equals(platform.codec);
-        check(options.backupVideoCodec.enabled).isTrue();
-        check(options.backupVideoCodec.codec).equals('h264');
-      });
-    }
+    test('native selects h265 with h264 backup', () {
+      final options = SessionController.videoPublishOptionsForPlatform(
+        isWeb: false,
+        isWasm: false,
+      );
+      check(options.videoCodec).equals('h265');
+      check(options.backupVideoCodec.enabled).isTrue();
+      check(options.backupVideoCodec.codec).equals('h264');
+    });
+
+    test('JavaScript web selects h264 with h264 backup', () {
+      final options = SessionController.videoPublishOptionsForPlatform(
+        isWeb: true,
+        isWasm: false,
+      );
+      check(options.videoCodec).equals('h264');
+      check(options.backupVideoCodec.enabled).isTrue();
+      check(options.backupVideoCodec.codec).equals('h264');
+    });
+
+    test('Wasm web selects h264 with h264 backup', () {
+      final options = SessionController.videoPublishOptionsForPlatform(
+        isWeb: true,
+        isWasm: true,
+      );
+      check(options.videoCodec).equals('h264');
+      check(options.backupVideoCodec.enabled).isTrue();
+      check(options.backupVideoCodec.codec).equals('h264');
+    });
+
+    test('Wasm selects h264 with h264 backup', () {
+      final options = SessionController.videoPublishOptionsForPlatform(
+        isWeb: false,
+        isWasm: true,
+      );
+      check(options.videoCodec).equals('h264');
+      check(options.backupVideoCodec.enabled).isTrue();
+      check(options.backupVideoCodec.codec).equals('h264');
+    });
   });
 
   group('SessionController defaultVideoPublishOptions', () {

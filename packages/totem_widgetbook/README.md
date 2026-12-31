@@ -25,7 +25,6 @@ All commands run from the repo root with the pinned Flutter SDK:
 | `make widgetbook`       | Runs the catalog in Chrome on port 5174.                   |
 | `make widgetbook-gen`   | Regenerates story code. Run after editing any `*.stories.dart`. |
 | `make widgetbook-build` | Builds the release web bundle to deploy for review.        |
-| `make test-widgetbook`  | Renders every story and scenario.                          |
 
 Commit the generated `*.g.dart` files.
 
